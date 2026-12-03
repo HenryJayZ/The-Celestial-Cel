@@ -1,6 +1,6 @@
 {
-  "name": "",
-  "description": "",
+  "name": "The Amazing Cel: Apex Villain",
+  "description": "High-craft 3D open-world supervillain sandbox combining Prototype 2 devastation and twin Laser Eyes, GTA-style multi-district connected city physics and traffic, and Spider-Man 2 aerial swinging, web wings, and parry combat.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

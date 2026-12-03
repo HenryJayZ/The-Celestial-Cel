@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>The Amazing Cel — Hyper-Realism City, Combat & Bosses</title>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
+  <style>
+/*__INLINE_STYLES__*/
+  </style>
+</head>
+<body>
+  <div id="app">
+    <canvas id="webgl-canvas"></canvas>
+    <canvas id="speedlines-canvas"></canvas>
+    <div id="hitstop-flash"></div>
+    <div id="damage-vignette"></div>
+
+    <!-- 1st-Person Crosshair -->
+    <div id="fp-crosshair" class="hidden"></div>
+
+    <!-- 3D Projected Target Reticles -->
+    <div id="zip-reticle" class="hidden">
+      <div class="reticle-ring"></div>
+      <div class="reticle-core"></div>
+      <div class="reticle-label">[SHIFT] ZIP</div>
+    </div>
+
+    <div id="objective-marker" class="hidden">
+      <div class="obj-diamond"></div>
+      <span id="obj-dist">TARGET</span>
+    </div>
+
+    <!-- Top Glassmorphic Bar -->
+    <header id="hud-top" class="hud-layer">
+      <div class="brand-cluster glass-pill">
+        <div class="cel-emblem" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="22" height="22">
+            <polygon points="16,2 28,9 28,23 16,30 4,23 4,9" fill="rgba(139,92,246,0.28)" stroke="#c084fc" stroke-width="2"/>
+            <path d="M16 7 L21 15 L16 25 L11 15 Z" fill="#ffffff"/>
+            <path d="M9 11 L16 14 L23 11 M8 17 L16 16 L24 17 M10 23 L16 19 L22 23" stroke="#a855f7" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <span class="brand-title">THE AMAZING CEL</span>
+          <span class="brand-sub" id="telemetry-readout">60 FPS • 0 DRAW</span>
+        </div>
+      </div>
+
+      <div class="controls-cluster">
+        <button id="btn-cam-view" class="glass-btn accent-btn" title="Toggle 1st Person / 3rd Person View (V)">
+          <span id="cam-view-label">3RD PERSON [V]</span>
+        </button>
+
+        <button id="btn-mode" class="glass-btn" title="Switch Free Roam Combat / Auto Patrol Showcase (T)">
+          <span class="dot-live manual" id="mode-dot"></span>
+          <span id="mode-label">FREE PLAY</span>
+        </button>
+
+        <div class="segmented glass-pill" role="group" aria-label="Atmosphere">
+          <button class="seg-btn active" data-atmo="golden" title="Golden Dusk">Dusk</button>
+          <button class="seg-btn" data-atmo="neon" title="Midnight Rain">Rain Night</button>
+          <button class="seg-btn" data-atmo="noon" title="Overcast / Crisp Day">Day</button>
+        </div>
+
+        <div class="segmented glass-pill" role="group" aria-label="Graphics Quality">
+          <button class="seg-btn" data-quality="LOW">LOW</button>
+          <button class="seg-btn active" data-quality="HIGH">HIGH</button>
+          <button class="seg-btn" data-quality="ULTRA">ULTRA</button>
+        </div>
+
+        <button id="btn-missions" class="glass-btn" title="Missions, Bosses & Upgrades (J)">Missions</button>
+        <button id="btn-save" class="glass-btn" title="Save Progress (F5)">Save</button>
+
+        <button id="btn-photo" class="glass-btn icon-btn" title="Photo Mode (P)">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+            <circle cx="12" cy="13" r="4"/>
+          </svg>
+        </button>
+
+        <button id="btn-audio" class="glass-btn icon-btn" title="Toggle Audio (M)">
+          <svg id="icon-audio-on" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+          </svg>
+          <svg id="icon-audio-off" class="hidden" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+            <line x1="23" y1="9" x2="17" y2="15"/>
+            <line x1="17" y1="9" x2="23" y2="15"/>
+          </svg>
+        </button>
+
+        <button id="btn-help" class="glass-btn icon-btn" title="Controls & Moveset (H)">?</button>
+      </div>
+    </header>
+
+    <!-- Active Boss Health & Unique Defeat Mechanic Bar -->
+    <div id="boss-hud" class="hud-layer glass-card hidden">
+      <div class="boss-head">
+        <span class="boss-tag">BOSS THREAT</span>
+        <strong id="boss-name">TITAN BREAKER</strong>
+        <span id="boss-hp-num">100%</span>
+      </div>
+      <div class="boss-bar-track"><div id="boss-hp-fill"></div></div>
+      <div class="boss-mechanic" id="boss-mechanic">Shield blocks frontal hits — Zip behind [Shift] or Ground Slam [2/Q] to break shield!</div>
+    </div>
+
+    <!-- Save / Mission Notification Toast -->
+    <div id="status-toast" class="glass-pill">
+      <span id="status-toast-text">Welcome <strong>Cel</strong>! Walk into any glass building, smash furniture, press <kbd>V</kbd> for 1st-Person, or follow Mission 1!</span>
+      <button id="toast-close" aria-label="Dismiss">×</button>
+    </div>
+
+    <!-- Center Banner & Trick Feed -->
+    <div id="act-banner" class="hidden">
+      <div class="act-kicker" id="act-kicker">MISSION 1</div>
+      <div class="act-title" id="act-title">SYNDICATE LOBBY BREACH</div>
+    </div>
+    <div id="trick-feed"></div>
+
+    <!-- Bottom Left: Cel Vitals, Mission & Movement Telemetry -->
+    <section id="hud-bottom-left" class="hud-layer glass-card">
+      <div class="act-row">
+        <span class="act-badge" id="hud-mission-badge">MISSION 1/3</span>
+        <span class="state-badge" id="hud-state-badge">GROUND</span>
+      </div>
+      <div class="act-subtitle" id="hud-mission-obj">Infiltrate Obsidian Plaza Lobby &amp; defeat guards</div>
+
+      <div class="vital-row">
+        <span class="vital-label">HEALTH</span>
+        <div class="vital-track"><div id="hud-hp-bar"></div></div>
+        <span class="vital-num" id="hud-hp-val">100</span>
+      </div>
+      <div class="vital-row">
+        <span class="vital-label">CEL SURGE</span>
+        <div class="vital-track"><div id="hud-energy-bar"></div></div>
+        <span class="vital-num" id="hud-energy-val">100</span>
+      </div>
+
+      <div class="metrics-grid">
+        <div class="metric-block">
+          <div class="metric-value" id="hud-speed">0</div>
+          <div class="metric-label">MPH</div>
+        </div>
+        <div class="metric-block">
+          <div class="metric-value" id="hud-alt">0m</div>
+          <div class="metric-label">ALTITUDE</div>
+        </div>
+        <div class="metric-block">
+          <div class="metric-value" id="hud-interior">STREET</div>
+          <div class="metric-label">ZONE</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Bottom Center: Superpower Action Bar -->
+    <div id="power-bar" class="hud-layer glass-pill">
+      <button class="power-slot" data-power="strike" title="Melee Combo / Air Kick (LMB or F)">
+        <span class="p-key">LMB/F</span>
+        <span class="p-name">Strike</span>
+      </button>
+      <button class="power-slot" data-power="tether" title="Violet Web-Tether Yank (1 or E)">
+        <span class="p-key">1 / E</span>
+        <span class="p-name">Tether</span>
+        <div class="p-cd" id="cd-tether"></div>
+      </button>
+      <button class="power-slot" data-power="nova" title="Amethyst Kinetic Nova / Dive Slam (2 or Q)">
+        <span class="p-key">2 / Q</span>
+        <span class="p-name">Nova Slam</span>
+        <div class="p-cd" id="cd-nova"></div>
+      </button>
+      <button class="power-slot" data-power="bolts" title="Astral Phantom Bolts (3 or X)">
+        <span class="p-key">3 / X</span>
+        <span class="p-name">Astral Bolts</span>
+        <div class="p-cd" id="cd-bolts"></div>
+      </button>
+      <button class="power-slot" data-power="dodge" title="Shadow-Step Dodge (Ctrl or B)">
+        <span class="p-key">B / Ctrl</span>
+        <span class="p-name">Blink</span>
+        <div class="p-cd" id="cd-dodge"></div>
+      </button>
+    </div>
+
+    <!-- Bottom Right: Score, Combo & Key Summary -->
+    <section id="hud-bottom-right" class="hud-layer glass-card">
+      <div class="score-row">
+        <div>
+          <div class="score-label">HERO SCORE • LVL <span id="hud-level">1</span></div>
+          <div class="score-value" id="hud-score">0</div>
+        </div>
+        <div class="combo-pill">
+          <span class="combo-x" id="hud-combo">x1</span>
+          <span class="combo-sub" id="hud-xp-tag">0 XP</span>
+        </div>
+      </div>
+      <div class="combo-track"><div id="hud-combo-bar"></div></div>
+
+      <div class="key-hints">
+        <span><kbd>WASD</kbd> Walk</span>
+        <span><kbd>Shift</kbd> Sprint/Dash</span>
+        <span><kbd>R</kbd> Fly</span>
+        <span><kbd>Space</kbd> Jump/Glide/Wall-Jump</span>
+        <span><kbd>G</kbd> Consume/Hijack</span>
+        <span><kbd>V</kbd> 1st-Person</span>
+      </div>
+    </section>
+
+    <!-- Missions, Bosses & Upgrades Modal -->
+    <aside id="missions-modal" class="hidden glass-card">
+      <div class="help-header">
+        <h2>MISSIONS, BOSSES &amp; CEL UPGRADES</h2>
+        <button id="btn-missions-close" class="glass-btn">Close</button>
+      </div>
+      <div class="missions-layout">
+        <div class="mission-list" id="mission-list-container"></div>
+        <div class="upgrade-box">
+          <h3>Upgrades (Spend Score / XP)</h3>
+          <div id="upgrade-list-container"></div>
+          <div class="save-actions">
+            <button id="btn-modal-save" class="glass-btn accent-btn">Save Game Now</button>
+            <button id="btn-modal-reset-save" class="glass-btn">Reset Save</button>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Photo Mode Studio -->
+    <aside id="photo-panel" class="hidden glass-card">
+      <div class="photo-header">
+        <div class="photo-title">
+          <span class="badge-live">FREEZE-FRAME</span>
+          <strong>THE AMAZING CEL • PHOTO STUDIO</strong>
+        </div>
+        <button id="btn-photo-exit" class="glass-btn">Resume [P]</button>
+      </div>
+      <p class="photo-tip">Drag to orbit • Scroll to zoom • Right-drag to pan</p>
+      <div class="photo-row">
+        <label for="photo-fov">Lens FOV: <span id="photo-fov-val">62°</span></label>
+        <input id="photo-fov" type="range" min="25" max="95" value="62" />
+      </div>
+      <div class="photo-row">
+        <span>Filter:</span>
+        <div class="segmented glass-pill">
+          <button class="seg-btn active" data-filter="none">Clean</button>
+          <button class="seg-btn" data-filter="comic">Violet Pop</button>
+          <button class="seg-btn" data-filter="noir">Noir</button>
+          <button class="seg-btn" data-filter="golden">Cinema</button>
+        </div>
+      </div>
+      <div class="photo-actions">
+        <button id="btn-photo-snap" class="glass-btn accent-btn">Download PNG Snapshot</button>
+      </div>
+    </aside>
+
+    <!-- Help Modal -->
+    <aside id="help-modal" class="hidden glass-card">
+      <div class="help-header">
+        <h2>THE AMAZING CEL — PROTOTYPE 2 MECHANICS, INTERIORS &amp; BOSSES</h2>
+        <button id="btn-help-close" class="glass-btn">Close</button>
+      </div>
+      <div class="help-grid">
+        <div>
+          <h3>Prototype 2 Traversal, Flight &amp; Collapsing Buildings</h3>
+          <ul>
+            <li><kbd>R</kbd> — <strong>Start / Stop Superman Flight</strong> (<kbd>Shift</kbd> for Supersonic Flight — smash straight through skyscrapers to collapse them!)</li>
+            <li><kbd>W A S D</kbd> — Calm Everyday Walk (or drive hijacked vehicles!)</li>
+            <li><kbd>Hold Shift</kbd> / <kbd>CapsLock</kbd> — Superhuman Sprint &amp; Vertical Wall-Run (facing wall!)</li>
+            <li><kbd>Hold Space</kbd> (Ground) — Charged Super-Jump; (Air) — Cape Glide; (Wall) — <strong>Wall-Jump</strong>!</li>
+            <li><kbd>Right Click</kbd> — Violet Tendril Grapple-Swing | <strong>Click Viewport</strong> to Lock Cursor!</li>
+            <li><kbd>V</kbd> — 1st-Person / 3rd-Person | <strong>Every Manhattan Building is 100% Enterable &amp; Destructible!</strong></li>
+          </ul>
+        </div>
+        <div>
+          <h3>Superpowers, Consume, Hijack &amp; Saving</h3>
+          <ul>
+            <li><kbd>LMB</kbd> / <kbd>F</kbd> — 3-Hit Combo / Air Kick / <strong>Hurl Hijacked Car!</strong></li>
+            <li><kbd>G</kbd> — <strong>Consume Enemy</strong> (+HP/Surge) or <strong>Hijack &amp; Drive Any Car!</strong></li>
+            <li><kbd>1</kbd> / <kbd>E</kbd> — <strong>Tendril Blackhole</strong> (vortex pull + rip Valkyrie turbines)</li>
+            <li><kbd>2</kbd> / <kbd>Q</kbd> — <strong>Bio-Slam</strong> (shatter glass/furniture &amp; Titan Breaker shield!)</li>
+            <li><kbd>3</kbd> / <kbd>X</kbd> — <strong>Astral Bolts / Bio-Spike Devastator</strong> (65+ Surge!)</li>
+            <li><kbd>J</kbd> — Missions &amp; Upgrades | <kbd>F5</kbd> Save Progress</li>
+          </ul>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Mobile Touch Controls -->
+    <div id="mobile-controls" class="hidden">
+      <div id="touch-stick-zone">
+        <div id="touch-stick-base"><div id="touch-stick-knob"></div></div>
+      </div>
+      <div id="touch-actions">
+        <button class="touch-btn touch-swing" data-action="swing">SWING</button>
+        <button class="touch-btn touch-attack" data-action="attack">HIT</button>
+        <button class="touch-btn touch-zip" data-action="zip">ZIP</button>
+        <button class="touch-btn touch-nova" data-action="nova">NOVA</button>
+        <button class="touch-btn touch-bolts" data-action="bolts">BOLTS</button>
+      </div>
+    </div>
+
+    <div id="error-overlay" class="hidden">
+      <div class="error-box">
+        <h3>WebGL / Runtime Diagnostic</h3>
+        <pre id="error-message"></pre>
+        <button id="error-dismiss">Dismiss</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+/*__INLINE_SCRIPT__*/
+  </script>
+</body>
+</html>

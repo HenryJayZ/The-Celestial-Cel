@@ -1,0 +1,11 @@
+{
+  "name": "the-amazing-cel",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The Amazing Cel - Flagship 3D Manhattan Web-Swinging Engine & GTA-Alive Sandbox",
+  "scripts": {
+    "build": "node build.mjs",
+    "serve": "python -m http.server 8765"
+  }
+}
