@@ -114,8 +114,54 @@ export function evalBridgeProfile(spec: BridgeSpec, c: number): { y: number; dyD
 }
 
 /**
+ * Organic rolling terrain height evaluator for non-square GTA III / Vice City geography:
+ * - Rolling verdant hills in Oakwood Parklands & Midtown Coastal Headlands
+ * - Smoothly flattens to y = 0 along all paved avenues, intersections, and building lots
+ */
+export function getTerrainHeight(x: number, z: number): number {
+  // Smoothly flatten near Midtown avenues & downtown core
+  if (
+    x >= ISLAND_BOUNDS.midtown.minX && x <= ISLAND_BOUNDS.midtown.maxX &&
+    z >= ISLAND_BOUNDS.midtown.minZ && z <= ISLAND_BOUNDS.midtown.maxZ
+  ) {
+    // Organic rolling Celestial Park hills in Midtown outer corners away from main roads
+    const roadDistX = Math.min(Math.abs(x), Math.abs(x - 120), Math.abs(x + 120));
+    const roadDistZ = Math.min(Math.abs(z), Math.abs(z - 120), Math.abs(z + 120));
+    const clearOfRoads = Math.max(0, Math.min(1, (Math.min(roadDistX, roadDistZ) - 18) / 24));
+    // Park headland mounds near north-west & north-east waterfront
+    const parkMask = z < -155 ? Math.min(1, (-155 - z) / 38) : 0;
+    const hill = (Math.sin(x * 0.038) * Math.cos(z * 0.042) * 0.5 + 0.5) * 6.5;
+    return hill * clearOfRoads * parkMask;
+  }
+
+  // Oakwood Hills rolling suburban terrain (smoothly flattened along main roads X=-420, -560 & Z=0)
+  if (
+    x >= ISLAND_BOUNDS.oakwood.minX && x <= ISLAND_BOUNDS.oakwood.maxX &&
+    z >= ISLAND_BOUNDS.oakwood.minZ && z <= ISLAND_BOUNDS.oakwood.maxZ
+  ) {
+    const roadDistX = Math.min(Math.abs(x + 420), Math.abs(x + 560));
+    const roadDistZ = Math.abs(z);
+    const roadBlend = Math.max(0, Math.min(1, (Math.min(roadDistX, roadDistZ) - 16) / 28));
+    const edgeDist = Math.min(
+      x - ISLAND_BOUNDS.oakwood.minX,
+      ISLAND_BOUNDS.oakwood.maxX - x,
+      z - ISLAND_BOUNDS.oakwood.minZ,
+      ISLAND_BOUNDS.oakwood.maxZ - z,
+    );
+    const coastBlend = Math.max(0, Math.min(1, edgeDist / 26));
+    const rawHill =
+      1.6 +
+      (Math.sin(x * 0.024 + 0.8) * Math.cos(z * 0.026) * 0.5 + 0.5) * 6.8 +
+      (Math.sin((x + z) * 0.045) * 0.5 + 0.5) * 2.1;
+    return rawHill * roadBlend * coastBlend;
+  }
+
+  return 0;
+}
+
+/**
  * Unified road & terrain height/slope evaluator used by vehicles, pedestrians,
- * bridges, and player physics so vehicles sit flush on every bridge ramp.
+ * bridges, and player physics so vehicles sit flush on every bridge ramp and hill.
  */
 export function getRoadSurface(x: number, z: number): RoadSurface {
   // Check bridges first — bridges sit cleanly above water and meet island roads at y = 0.
@@ -139,26 +185,35 @@ export function getRoadSurface(x: number, z: number): RoadSurface {
     }
   }
 
-  // Island ground planes
+  // Island ground planes + sculpted hills
   if (
     x >= ISLAND_BOUNDS.midtown.minX && x <= ISLAND_BOUNDS.midtown.maxX &&
     z >= ISLAND_BOUNDS.midtown.minZ && z <= ISLAND_BOUNDS.midtown.maxZ
   ) {
-    return { y: 0, pitchX: 0, pitchZ: 0, onBridge: false, onLand: true, surfaceType: 'asphalt' };
+    const y = getTerrainHeight(x, z);
+    return {
+      y,
+      pitchX: 0,
+      pitchZ: 0,
+      onBridge: false,
+      onLand: true,
+      surfaceType: y > 0.25 ? 'grass' : 'asphalt',
+    };
   }
 
   if (
     x >= ISLAND_BOUNDS.vice.minX && x <= ISLAND_BOUNDS.vice.maxX &&
     z >= ISLAND_BOUNDS.vice.minZ && z <= ISLAND_BOUNDS.vice.maxZ
   ) {
-    // Beach slopes gently toward the eastern ocean past x = 620
-    if (x > 620) {
-      const u = Math.min(1, (x - 620) / 50);
-      const y = -u * 3.2;
+    // Organic sinuous sandy coastline curving east of x = 612..624
+    const beachStart = 616 + Math.sin(z * 0.022) * 8;
+    if (x > beachStart) {
+      const u = Math.min(1, (x - beachStart) / 54);
+      const y = -u * 3.4;
       return {
         y,
         pitchX: 0,
-        pitchZ: -Math.atan(3.2 / 50),
+        pitchZ: -Math.atan(3.4 / 54),
         onBridge: false,
         onLand: true,
         surfaceType: 'sand',
@@ -171,7 +226,8 @@ export function getRoadSurface(x: number, z: number): RoadSurface {
     x >= ISLAND_BOUNDS.oakwood.minX && x <= ISLAND_BOUNDS.oakwood.maxX &&
     z >= ISLAND_BOUNDS.oakwood.minZ && z <= ISLAND_BOUNDS.oakwood.maxZ
   ) {
-    return { y: 0, pitchX: 0, pitchZ: 0, onBridge: false, onLand: true, surfaceType: 'grass' };
+    const y = getTerrainHeight(x, z);
+    return { y, pitchX: 0, pitchZ: 0, onBridge: false, onLand: true, surfaceType: 'grass' };
   }
 
   if (

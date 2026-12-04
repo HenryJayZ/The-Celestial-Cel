@@ -51,18 +51,18 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
           viewBox="0 0 460 154"
           className="w-full max-w-[440px] h-auto mb-6 overflow-visible"
           role="img"
-          aria-label="The Amazing Cel: Apex Villain"
+          aria-label="The Celestial Cel"
         >
-          {/* Angular Obsidian-Crimson Crown Crest */}
+          {/* Angular Celestial-Amethyst Crown Crest */}
           <g transform="translate(4, 8)">
             <path
               d="M0 32 L16 6 L28 24 L42 0 L56 24 L68 6 L84 32 L74 44 L42 54 L10 44 Z"
               fill="#171026"
-              stroke="#ff2b57"
+              stroke="#c084fc"
               strokeWidth="2.4"
             />
             <polygon points="42,14 52,32 42,44 32,32" fill="#ff2b57" />
-            <line x1="98" y1="28" x2="430" y2="28" stroke="#ff2b57" strokeWidth="1.5" strokeOpacity="0.65" />
+            <line x1="98" y1="28" x2="430" y2="28" stroke="#c084fc" strokeWidth="1.5" strokeOpacity="0.65" />
             <text
               x="102"
               y="20"
@@ -72,7 +72,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
               fontWeight="700"
               letterSpacing="4.5"
             >
-              APEX VILLAIN SANDBOX
+              OPEN-WORLD SANDBOX
             </text>
           </g>
 
@@ -84,13 +84,13 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             fontFamily="'Barlow Condensed', sans-serif"
             fontWeight="800"
             fontStyle="italic"
-            fontSize="66"
+            fontSize="62"
             letterSpacing="2"
             stroke="#090612"
             strokeWidth="6"
             paintOrder="stroke fill"
           >
-            THE AMAZING CEL
+            THE CELESTIAL CEL
           </text>
 
           {/* Accent Underscore + Subtitle */}
@@ -98,13 +98,13 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
           <text
             x="134"
             y="130"
-            fill="#ff5c7c"
+            fill="#d8b4fe"
             fontFamily="'Barlow Condensed', sans-serif"
             fontWeight="700"
-            fontSize="22"
-            letterSpacing="4"
+            fontSize="21"
+            letterSpacing="3.8"
           >
-            REIGN OF TERROR · 4 DISTRICTS
+            4 DISTRICTS · ENTERABLE &amp; DESTRUCTIBLE
           </text>
         </svg>
 
@@ -164,7 +164,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
 
       {/* Single flat borderless inline control hint line along bottom safe margin */}
       <div className="relative z-10 font-mono-hud text-[11px] tracking-[0.14em] text-[#cfc5e3]/90 uppercase hud-stroke">
-        WASD Move · Hold E Laser Eyes · R / 2xSpace Flight · Shift Boost/Glide · RMB Swing/Parry · 1-3 Bio-Powers · G Hijack · Esc Pause
+        WASD Move · Hold Space Super-Jump · Hold E Laser Eyes · R / 2xSpace Flight · RMB Swing · T Weather · 1-3 Powers · G Hijack
       </div>
     </div>
   );

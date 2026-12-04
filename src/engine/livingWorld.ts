@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { PedestrianAiState } from '../game/types';
+import { stepPedestrianAi } from '../game/mechanics';
 import { createSeededRng, getRoadSurface } from '../game/worldMath';
 import { CityTextures } from './textures';
 
@@ -24,6 +26,7 @@ export interface TrafficVehicle {
   destroyed: boolean;
   thrown: boolean;
   hijacked: boolean;
+  parked: boolean;
   sirenBar?: THREE.Mesh;
   wheels: THREE.Mesh[];
 }
@@ -56,6 +59,8 @@ export interface PedestrianUnit {
   leftArm: THREE.Group;
   rightArm: THREE.Group;
   umbrella: THREE.Mesh;
+  panicMarker: THREE.Mesh;
+  aiState: PedestrianAiState;
   x: number;
   y: number;
   z: number;
@@ -90,12 +95,21 @@ export interface LivingWorld {
   vehicles: TrafficVehicle[];
   helicopters: HelicopterUnit[];
   pedestrians: PedestrianUnit[];
+  panickedCount: number;
   spawnBurst: (x: number, y: number, z: number, count: number, colorHex: number, speedScale?: number, sizeScale?: number) => void;
   spawnShockwave: (x: number, y: number, z: number, maxRadius: number, colorHex: number) => void;
   damageVehicle: (v: TrafficVehicle, amount: number, impulseX?: number, impulseY?: number, impulseZ?: number) => boolean;
-  panicPedestriansNear: (x: number, z: number, radius: number, knockback?: boolean) => void;
+  panicPedestriansNear: (x: number, z: number, radius: number, knockback?: boolean) => number;
   setRainUmbrellas: (raining: boolean) => void;
-  update: (dt: number, elapsed: number, playerX: number, playerY: number, playerZ: number, notoriety: number) => void;
+  update: (
+    dt: number,
+    elapsed: number,
+    playerX: number,
+    playerY: number,
+    playerZ: number,
+    playerSpeed: number,
+    notoriety: number,
+  ) => void;
   dispose: () => void;
 }
 
@@ -381,7 +395,7 @@ function buildPedestrian(rng: () => number): PedestrianUnit {
   const leftLeg = makeLimb(-0.095, 0.86, 0.66, 0.068, pantsMat);
   const rightLeg = makeLimb(0.095, 0.86, 0.66, 0.068, pantsMat);
 
-  // Rain umbrella (hidden unless night_rain)
+  // Rain umbrella (hidden unless rain/storm)
   const umbrella = new THREE.Mesh(
     new THREE.ConeGeometry(0.58, 0.24, 10),
     new THREE.MeshStandardMaterial({ color: jacketColors[Math.floor(rng() * jacketColors.length)], roughness: 0.5 }),
@@ -390,6 +404,16 @@ function buildPedestrian(rng: () => number): PedestrianUnit {
   umbrella.visible = false;
   group.add(umbrella);
 
+  // Glowing coral-amber panic exclamation diamond floating above head when fleeing
+  const panicMarker = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.14, 0),
+    new THREE.MeshBasicMaterial({ color: 0xff4d6d }),
+  );
+  panicMarker.scale.set(0.6, 1.55, 0.6);
+  panicMarker.position.set(0, 2.08, 0);
+  panicMarker.visible = false;
+  group.add(panicMarker);
+
   return {
     group,
     leftLeg,
@@ -397,6 +421,8 @@ function buildPedestrian(rng: () => number): PedestrianUnit {
     leftArm,
     rightArm,
     umbrella,
+    panicMarker,
+    aiState: 'stroll',
     x: 0,
     y: 0,
     z: 0,
@@ -426,20 +452,20 @@ export function createLivingWorld(
   const pedestrians: PedestrianUnit[] = [];
 
   // =========================================================================
-  // 1. TRAFFIC ACROSS ALL 4 CONNECTED DISTRICTS + BRIDGES (Exact Bridge Pitch!)
+  // 1. DENSE TRAFFIC ACROSS ALL 4 DISTRICTS + BRIDGES + CURB-PARKED CARS
   // =========================================================================
   const vehicleLanes: Array<{ axis: 'x' | 'z'; laneCoord: number; min: number; max: number; dir: 1 | -1; count: number }> = [
     // Continuous East-West Artery: Oakwood <-> West Bridge <-> Midtown <-> East Bridge <-> Vice Strip!
-    { axis: 'x', laneCoord: 5.5, min: -610, max: 590, dir: 1, count: 10 },
-    { axis: 'x', laneCoord: -5.5, min: -610, max: 590, dir: -1, count: 10 },
+    { axis: 'x', laneCoord: 5.2, min: -610, max: 590, dir: 1, count: 14 },
+    { axis: 'x', laneCoord: -5.2, min: -610, max: 590, dir: -1, count: 14 },
     // Continuous North-South Artery: Midtown <-> South Suspension Bridge <-> Harbor Docks!
-    { axis: 'z', laneCoord: 5.5, min: -220, max: 550, dir: 1, count: 8 },
-    { axis: 'z', laneCoord: -5.5, min: -220, max: 550, dir: -1, count: 8 },
+    { axis: 'z', laneCoord: 4.8, min: -220, max: 550, dir: 1, count: 12 },
+    { axis: 'z', laneCoord: -4.8, min: -220, max: 550, dir: -1, count: 12 },
     // Midtown Cross Avenues
-    { axis: 'z', laneCoord: 125.5, min: -220, max: 220, dir: 1, count: 4 },
-    { axis: 'z', laneCoord: -114.5, min: -220, max: 220, dir: -1, count: 4 },
+    { axis: 'z', laneCoord: 125.2, min: -220, max: 220, dir: 1, count: 6 },
+    { axis: 'z', laneCoord: -114.8, min: -220, max: 220, dir: -1, count: 6 },
     // Vice Strip Ocean Drive
-    { axis: 'z', laneCoord: 560, min: -195, max: 195, dir: 1, count: 4 },
+    { axis: 'z', laneCoord: 560, min: -195, max: 195, dir: 1, count: 6 },
   ];
 
   const carPalette = [0xc93b4b, 0x2a669e, 0xd8dce6, 0x262936, 0x16a39a, 0xd97706, 0x8b5cf6];
@@ -491,11 +517,55 @@ export function createLivingWorld(
         destroyed: false,
         thrown: false,
         hijacked: false,
+        parked: false,
         sirenBar,
         wheels,
       });
     }
   }
+
+  // 16 Curb-Parked Cars lining Grand Avenue curbs so the street looks genuinely lived-in (all hijackable & throwable!)
+  const parkedCoords: Array<[number, number, 1 | -1]> = [
+    [-9.5, 96, 1], [9.5, 94, -1], [-9.5, 62, 1], [9.5, 58, -1],
+    [-9.5, 36, 1], [9.5, 32, -1], [-9.5, -34, 1], [9.5, -38, -1],
+    [-9.5, -66, 1], [9.5, -72, -1], [-9.5, -96, 1], [9.5, -148, -1],
+    [-9.5, 146, 1], [9.5, 148, -1], [-9.5, 174, 1], [9.5, -172, -1],
+  ];
+  parkedCoords.forEach(([px, pz, dir], idx) => {
+    const kind: TrafficVehicle['kind'] = idx % 4 === 0 ? 'taxi' : idx % 3 === 0 ? 'sports' : 'sedan';
+    const color = kind === 'taxi' ? 0xf4bd22 : carPalette[(idx + 2) % carPalette.length];
+    const { group, wheels, sirenBar } = buildSculptedVehicleMesh(kind, color, textures.contactShadowTex, isSoftwareGl);
+    const yaw = dir === 1 ? 0 : Math.PI;
+    group.position.set(px, 0.02, pz);
+    group.rotation.y = yaw;
+    root.add(group);
+    vehicles.push({
+      id: `parked_${vId++}`,
+      kind,
+      group,
+      x: px,
+      y: 0.02,
+      z: pz,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      yaw,
+      speed: 0,
+      baseSpeed: 0,
+      axis: 'z',
+      dir,
+      laneCoord: px,
+      minLimit: -220,
+      maxLimit: 220,
+      hp: 100,
+      destroyed: false,
+      thrown: false,
+      hijacked: false,
+      parked: true,
+      sirenBar,
+      wheels,
+    });
+  });
 
   // =========================================================================
   // 2. PATROLLING HIJACKABLE HELICOPTERS OVER DISTRICTS
@@ -531,27 +601,47 @@ export function createLivingWorld(
   });
 
   // =========================================================================
-  // 3. ARTICULATED PEDESTRIANS ON SIDEWALKS (Midtown + Vice + Oakwood)
+  // 3. DENSE BUSTLING PEDESTRIAN CROWDS (140 Reactive Citizens!)
   // =========================================================================
-  const pedSpawns: Array<[number, number]> = [];
-  for (let i = 0; i < 34; i++) {
-    const side = i % 2 === 0 ? -15 : 15;
-    const z = -190 + (i * 13) % 380;
-    pedSpawns.push([side, z]);
+  const pedSpawns: Array<[number, number, number]> = [];
+  // Dense Grand Avenue sidewalks around spawn (z = 24..115) so city immediately feels alive!
+  for (let i = 0; i < 36; i++) {
+    const side = i % 2 === 0 ? -1 : 1;
+    const x = side * (12.6 + (i % 5) * 1.45);
+    const z = 24 + (i * 2.65);
+    pedSpawns.push([x, z, rng() > 0.5 ? 0 : Math.PI]);
   }
-  for (let i = 0; i < 12; i++) {
-    pedSpawns.push([570, -160 + i * 28]);
+  // Rest of Grand Avenue North & South
+  for (let i = 0; i < 46; i++) {
+    const side = i % 2 === 0 ? -1 : 1;
+    const x = side * (13.0 + (i % 4) * 1.4);
+    const z = -195 + (i * 8.4) % 390;
+    if (z > 20 && z < 118) continue;
+    pedSpawns.push([x, z, rng() > 0.5 ? 0 : Math.PI]);
   }
-  for (let i = 0; i < 10; i++) {
-    pedSpawns.push([-436, -140 + i * 30]);
+  // Midtown East-West Crosswalks & Sidewalks (Z = +-14.5)
+  for (let i = 0; i < 24; i++) {
+    const side = i % 2 === 0 ? -1 : 1;
+    const x = -185 + i * 16;
+    if (Math.abs(x) < 16) continue;
+    pedSpawns.push([x, side * (13.2 + (i % 3) * 1.3), rng() > 0.5 ? Math.PI / 2 : -Math.PI / 2]);
+  }
+  // Vice Strip Boardwalk & Ocean Drive
+  for (let i = 0; i < 20; i++) {
+    pedSpawns.push([568 + (i % 3) * 2.2, -175 + i * 18, rng() > 0.5 ? 0 : Math.PI]);
+  }
+  // Oakwood Suburbs Sidewalks
+  for (let i = 0; i < 14; i++) {
+    pedSpawns.push([-436 - (i % 2) * 3, -150 + i * 22, rng() > 0.5 ? 0 : Math.PI]);
   }
 
-  for (const [px, pz] of pedSpawns) {
+  for (const [px, pz, pyaw] of pedSpawns) {
     const ped = buildPedestrian(rng);
     ped.x = px;
     ped.z = pz;
-    ped.yaw = rng() > 0.5 ? 0 : Math.PI;
+    ped.yaw = pyaw;
     ped.group.position.set(px, 0, pz);
+    ped.group.rotation.y = pyaw;
     root.add(ped.group);
     pedestrians.push(ped);
   }
@@ -634,8 +724,8 @@ export function createLivingWorld(
       slot.vy = (3 + Math.random() * 10) * speedScale;
       slot.vz = Math.sin(theta) * spd;
       slot.age = 0;
-      slot.life = 0.45 + Math.random() * 0.65;
-      slot.scale = (0.5 + Math.random() * 1.1) * sizeScale;
+      slot.life = 0.4 + Math.random() * 0.55;
+      slot.scale = (0.18 + Math.random() * 0.42) * sizeScale;
       slot.gravity = 19;
       slot.rotSpeed = (Math.random() - 0.5) * 12;
       slot.color.setHex(colorHex);
@@ -685,30 +775,39 @@ export function createLivingWorld(
     return false;
   };
 
-  const panicPedestriansNear = (x: number, z: number, radius: number, knockback = false) => {
+  let activePowerEvent = { active: false, x: 0, z: 0, radius: 0 };
+  let panickedCount = 0;
+
+  const panicPedestriansNear = (x: number, z: number, radius: number, knockback = false): number => {
+    activePowerEvent = { active: true, x, z, radius };
     const rSq = radius * radius;
+    let spooked = 0;
     for (const p of pedestrians) {
       if (p.consumed) continue;
       const dx = p.x - x;
       const dz = p.z - z;
       const dSq = dx * dx + dz * dz;
       if (dSq < rSq) {
-        p.fleeTimer = 5.5;
+        p.fleeTimer = Math.max(p.fleeTimer, 6.5);
+        p.aiState = 'panic_flee';
         const dist = Math.sqrt(dSq) || 0.1;
         p.yaw = Math.atan2(dx, dz);
+        spooked++;
         if (knockback && dist < radius * 0.55) {
           p.knockedDown = 2.6;
+          p.aiState = 'knockdown';
           p.vx = (dx / dist) * 8.5;
           p.vz = (dz / dist) * 8.5;
           p.vy = 4.5;
         }
       }
     }
+    return spooked;
   };
 
   const setRainUmbrellas = (raining: boolean) => {
     for (const p of pedestrians) {
-      p.umbrella.visible = raining && p.knockedDown <= 0 && !p.consumed;
+      p.umbrella.visible = raining && p.knockedDown <= 0 && p.aiState !== 'panic_flee' && !p.consumed;
     }
   };
 
@@ -718,6 +817,7 @@ export function createLivingWorld(
     playerX: number,
     playerY: number,
     playerZ: number,
+    playerSpeed: number,
     notoriety: number,
   ) => {
     // 1. Update Vehicles (Exact bridge surface height & slope pitch!)
@@ -754,11 +854,15 @@ export function createLivingWorld(
           v.thrown = false;
           v.hp = v.kind === 'bus' ? 180 : 100;
           v.group.rotation.set(0, v.yaw, 0);
-          v.x = v.axis === 'x' ? v.minLimit : v.laneCoord;
-          v.z = v.axis === 'z' ? v.minLimit : v.laneCoord;
+          if (!v.parked) {
+            v.x = v.axis === 'x' ? v.minLimit : v.laneCoord;
+            v.z = v.axis === 'z' ? v.minLimit : v.laneCoord;
+          }
         }
         continue;
       }
+
+      if (v.parked) continue;
 
       // Brake smoothly if Cel is standing right in front on the road
       const dxP = playerX - v.x;
@@ -814,7 +918,8 @@ export function createLivingWorld(
       h.group.rotation.set(0.08, h.yaw, 0.14);
     }
 
-    // 3. Update Articulated Pedestrians (Ground-clamped knockdown, zero underground legs!)
+    // 3. Update Reactive NPC Pedestrians via stepPedestrianAi (stroll / watch / panic_flee / knockdown)
+    let fleeingNow = 0;
     for (const p of pedestrians) {
       if (p.consumed) {
         p.group.visible = false;
@@ -825,6 +930,8 @@ export function createLivingWorld(
 
       if (p.knockedDown > 0) {
         p.knockedDown = Math.max(0, p.knockedDown - dt);
+        p.aiState = 'knockdown';
+        p.panicMarker.visible = false;
         p.vy -= 22 * dt;
         p.x += p.vx * dt;
         p.y = Math.max(floorY + 0.16, p.y + p.vy * dt);
@@ -835,7 +942,6 @@ export function createLivingWorld(
           p.vy = 0;
         }
         p.group.position.set(p.x, p.y, p.z);
-        // Lie flat cleanly ABOVE floorY (never penetrating underground!)
         p.group.rotation.set(Math.PI / 2, p.yaw, 0);
         p.leftLeg.rotation.x = 0.12;
         p.rightLeg.rotation.x = -0.12;
@@ -844,26 +950,85 @@ export function createLivingWorld(
         continue;
       }
 
-      const spd = p.fleeTimer > 0 ? p.baseSpeed * 2.45 : p.baseSpeed;
-      if (p.fleeTimer > 0) p.fleeTimer = Math.max(0, p.fleeTimer - dt);
+      const ai = stepPedestrianAi({
+        state: p.aiState,
+        x: p.x,
+        z: p.z,
+        yaw: p.yaw,
+        fleeTimer: p.fleeTimer,
+        knockedDown: p.knockedDown,
+        playerX,
+        playerZ,
+        playerSpeed,
+        powerEventActive: activePowerEvent.active,
+        powerEventX: activePowerEvent.x,
+        powerEventZ: activePowerEvent.z,
+        powerEventRadius: activePowerEvent.radius,
+        dt,
+      });
 
-      p.x += Math.sin(p.yaw) * spd * dt;
-      p.z += Math.cos(p.yaw) * spd * dt;
-      // Keep pedestrians cleanly on sidewalks inside islands
-      if (Math.abs(p.z) > 205) p.yaw += Math.PI;
-      if (p.x > -245 && p.x < 245 && Math.abs(p.x) > 235) p.yaw += Math.PI;
+      p.aiState = ai.state;
+      p.fleeTimer = ai.fleeTimer;
+      p.yaw = ai.targetYaw;
+      if (ai.state === 'panic_flee') fleeingNow++;
+
+      const spd = p.baseSpeed * ai.speedMult;
+      if (spd > 0.01) {
+        p.x += Math.sin(p.yaw) * spd * dt;
+        p.z += Math.cos(p.yaw) * spd * dt;
+      }
+
+      // Keep pedestrians cleanly on island ground (turn back before ocean edges)
+      if (Math.abs(p.z) > 205) {
+        p.z = Math.sign(p.z) * 204;
+        p.yaw += Math.PI;
+      }
+      if (p.x > -245 && p.x < 245 && Math.abs(p.x) > 235) {
+        p.x = Math.sign(p.x) * 234;
+        p.yaw += Math.PI;
+      }
 
       p.y = floorY;
       p.group.position.set(p.x, p.y, p.z);
       p.group.rotation.set(0, p.yaw, 0);
 
-      p.walkPhase += dt * spd * 3.1;
-      const swing = Math.sin(p.walkPhase) * (p.fleeTimer > 0 ? 0.72 : 0.42);
-      p.leftLeg.rotation.x = swing;
-      p.rightLeg.rotation.x = -swing;
-      p.leftArm.rotation.x = -swing * 0.85;
-      p.rightArm.rotation.x = swing * 0.85;
+      // Animate legs & arms based on AI state
+      p.panicMarker.visible = ai.state === 'panic_flee';
+      if (ai.state === 'panic_flee') {
+        p.panicMarker.rotation.y = elapsed * 6;
+        p.panicMarker.position.y = 2.08 + Math.sin(elapsed * 14 + p.walkPhase) * 0.09;
+        p.umbrella.visible = false;
+      }
+
+      if (spd > 0.05) {
+        p.walkPhase += dt * spd * 3.1;
+        const swing = Math.sin(p.walkPhase) * (ai.state === 'panic_flee' ? 0.85 : 0.42);
+        p.leftLeg.rotation.x = swing;
+        p.rightLeg.rotation.x = -swing;
+        if (ai.armsRaised) {
+          // Raised panicked arms waving overhead while sprinting away!
+          p.leftArm.rotation.x = -2.55 + Math.sin(p.walkPhase * 1.4) * 0.35;
+          p.rightArm.rotation.x = -2.55 - Math.sin(p.walkPhase * 1.4) * 0.35;
+          p.leftArm.rotation.z = 0.35;
+          p.rightArm.rotation.z = -0.35;
+        } else {
+          p.leftArm.rotation.x = -swing * 0.85;
+          p.rightArm.rotation.x = swing * 0.85;
+          p.leftArm.rotation.z = 0;
+          p.rightArm.rotation.z = 0;
+        }
+      } else {
+        // Watching Cel calmly
+        p.leftLeg.rotation.x = 0;
+        p.rightLeg.rotation.x = 0;
+        p.leftArm.rotation.x = -0.15;
+        p.rightArm.rotation.x = -0.15;
+        p.leftArm.rotation.z = 0.08;
+        p.rightArm.rotation.z = -0.08;
+      }
     }
+    panickedCount = fleeingNow;
+    activePowerEvent.active = false;
 
     // 4. Update Zero-GC Pooled Particles
     let anyDirty = false;
@@ -917,6 +1082,9 @@ export function createLivingWorld(
     vehicles,
     helicopters,
     pedestrians,
+    get panickedCount() {
+      return panickedCount;
+    },
     spawnBurst,
     spawnShockwave,
     damageVehicle,

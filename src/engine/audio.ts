@@ -15,6 +15,8 @@ export class SoundEngine {
   private laserOsc1: OscillatorNode | null = null;
   private laserOsc2: OscillatorNode | null = null;
   private laserFilter: BiquadFilterNode | null = null;
+  private chargeGain: GainNode | null = null;
+  private chargeOsc: OscillatorNode | null = null;
 
   public muted = false;
   private initialized = false;
@@ -107,6 +109,18 @@ export class SoundEngine {
       this.laserFilter = lFilter;
       this.laserGain = lGain;
 
+      // Prototype 2 Jump Charge Kinetic Rising Hum
+      const cOsc = ctx.createOscillator();
+      cOsc.type = 'triangle';
+      cOsc.frequency.value = 88;
+      const cGain = ctx.createGain();
+      cGain.gain.value = 0;
+      cOsc.connect(cGain);
+      cGain.connect(master);
+      cOsc.start();
+      this.chargeOsc = cOsc;
+      this.chargeGain = cGain;
+
       this.initialized = true;
     } catch {
       // Audio unavailable in headless environments
@@ -120,7 +134,13 @@ export class SoundEngine {
     }
   }
 
-  public updateContinuous(speed: number, isRaining: boolean, laserActive: boolean, paused: boolean): void {
+  public updateContinuous(
+    speed: number,
+    rainIntensity: number,
+    laserActive: boolean,
+    paused: boolean,
+    chargePct = 0,
+  ): void {
     if (!this.ctx || !this.initialized) return;
     const now = this.ctx.currentTime;
 
@@ -128,6 +148,7 @@ export class SoundEngine {
       this.windGain?.gain.setTargetAtTime(0, now, 0.08);
       this.rainGain?.gain.setTargetAtTime(0, now, 0.08);
       this.laserGain?.gain.setTargetAtTime(0, now, 0.05);
+      this.chargeGain?.gain.setTargetAtTime(0, now, 0.04);
       return;
     }
 
@@ -135,7 +156,15 @@ export class SoundEngine {
     this.windGain?.gain.setTargetAtTime(windAmt, now, 0.08);
     this.windFilter?.frequency.setTargetAtTime(240 + Math.min(1800, speed * 24), now, 0.08);
 
-    this.rainGain?.gain.setTargetAtTime(isRaining ? 0.09 : 0, now, 0.15);
+    this.rainGain?.gain.setTargetAtTime(rainIntensity * 0.13, now, 0.15);
+
+    if (this.chargeGain && this.chargeOsc) {
+      const charging = chargePct > 0.05;
+      this.chargeGain.gain.setTargetAtTime(charging ? 0.07 + chargePct * 0.11 : 0, now, 0.03);
+      if (charging) {
+        this.chargeOsc.frequency.setTargetAtTime(92 + chargePct * 240, now, 0.03);
+      }
+    }
 
     if (this.laserGain && this.laserFilter && this.laserOsc1 && this.laserOsc2) {
       this.laserGain.gain.setTargetAtTime(laserActive ? 0.26 : 0, now, 0.03);
@@ -251,6 +280,17 @@ export class SoundEngine {
 
   public playTelegraph(isBlue: boolean): void {
     this.playTone(isBlue ? 640 : 320, isBlue ? 980 : 190, 0.18, 'sine', 0.14);
+  }
+
+  public playThunder(): void {
+    this.playTone(72, 24, 1.35, 'sawtooth', 0.34);
+    this.playNoise(1.45, 220, 'lowpass', 0.42);
+    this.playNoise(0.28, 1200, 'bandpass', 0.2);
+  }
+
+  public playCrowdPanic(): void {
+    this.playTone(540, 380, 0.16, 'triangle', 0.08);
+    this.playNoise(0.24, 1400, 'bandpass', 0.06);
   }
 
   public dispose(): void {

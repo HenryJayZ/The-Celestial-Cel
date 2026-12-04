@@ -307,6 +307,10 @@ export class SpatialHashGrid {
     };
   }
 
+  getAllBoxes(): AABB[] {
+    return Array.from(this.boxes.values());
+  }
+
   get size(): number {
     return this.boxes.size;
   }

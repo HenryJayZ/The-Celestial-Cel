@@ -133,7 +133,7 @@ export const MissionsUpgradesModal: React.FC<MissionsUpgradesModalProps> = ({
         <div className="flex items-center justify-between border-b border-white/10 pb-3 mb-5">
           <div>
             <div className="font-mono-hud text-[10px] tracking-[0.22em] text-[#ff8fa3]">
-              APEX VILLAIN COMMAND
+              THE CELESTIAL CEL COMMAND
             </div>
             <h2 className="font-display font-extrabold italic text-3xl tracking-[0.08em] text-white">
               DISTRICT CONQUESTS & UPGRADES

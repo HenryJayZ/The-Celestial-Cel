@@ -9,8 +9,16 @@ import {
   evalBridgeProfile,
   getDistrictAt,
   getRoadSurface,
+  getTerrainHeight,
   getUpgradeCost,
 } from './worldMath.ts';
+import {
+  computeChargedJump,
+  createWeatherState,
+  stepPedestrianAi,
+  stepWeatherState,
+} from './mechanics.ts';
+import { RapierPhysicsWorld } from '../engine/rapierPhysics.ts';
 
 test('SpatialHashGrid prevents high-speed swept wall tunneling', () => {
   const grid = new SpatialHashGrid(16);
@@ -99,6 +107,12 @@ test('getRoadSurface reports correct pitch on bridge ramps and district classifi
   assert.equal(getDistrictAt(-485, 0), 'OAKWOOD SUBURBS');
   assert.equal(getDistrictAt(0, 485), 'HARBOR DOCKS');
   assert.equal(getDistrictAt(300, 300), 'OCEAN');
+
+  // Organic terrain hills in Oakwood & Midtown Parklands while arterial avenues remain flush at y=0
+  assert.equal(getTerrainHeight(0, 84), 0, 'Grand Avenue spawn road must remain flush at y=0');
+  assert.equal(getTerrainHeight(-490, 0), 0, 'Oakwood main road must remain flush at y=0');
+  const oakwoodHill = getTerrainHeight(-490, -120);
+  assert.ok(oakwoodHill > 0.5, `Oakwood hills should rise organically off-road, got ${oakwoodHill}`);
 });
 
 test('Boss combat counterplay rewards Laser Eyes, flanking, parries, and pylon destruction', () => {
@@ -144,4 +158,115 @@ test('Boss combat counterplay rewards Laser Eyes, flanking, parries, and pylon d
   assert.equal(computeNotorietyStars(45), 3);
   assert.equal(computeNotorietyStars(95), 5);
   assert.ok(getUpgradeCost(2) > getUpgradeCost(1));
+});
+
+test('Prototype 2 charged jump distinguishes quick tap from full super-jump launch', () => {
+  const tap = computeChargedJump(0.05, false, 0);
+  const full = computeChargedJump(1.0, true, 0);
+  const upgraded = computeChargedJump(1.0, true, 2);
+
+  assert.equal(tap.isSuperJump, false);
+  assert.equal(tap.shockwaveRadius, 0);
+  assert.equal(full.isSuperJump, true);
+  assert.ok(full.vy > tap.vy * 2.5, `Full charge vy (${full.vy}) should greatly exceed tap (${tap.vy})`);
+  assert.ok(full.shockwaveRadius >= 12);
+  assert.ok(full.panicRadius >= 35);
+  assert.ok(upgraded.vy > full.vy);
+});
+
+test('Reactive NPC pedestrian AI strolls calmly, watches Cel, and panics/flees from powers', () => {
+  // Calm strolling far from player
+  const stroll = stepPedestrianAi({
+    state: 'stroll',
+    x: 40, z: 40, yaw: 0.5, fleeTimer: 0, knockedDown: 0,
+    playerX: 0, playerZ: 0, playerSpeed: 2,
+    powerEventActive: false, powerEventX: 0, powerEventZ: 0, powerEventRadius: 0,
+    dt: 0.016,
+  });
+  assert.equal(stroll.state, 'stroll');
+  assert.equal(stroll.armsRaised, false);
+
+  // Watches calmly when Cel walks close without powers
+  const watch = stepPedestrianAi({
+    state: 'stroll',
+    x: 5, z: 0, yaw: 0, fleeTimer: 0, knockedDown: 0,
+    playerX: 0, playerZ: 0, playerSpeed: 3,
+    powerEventActive: false, powerEventX: 0, powerEventZ: 0, powerEventRadius: 0,
+    dt: 0.016,
+  });
+  assert.equal(watch.state, 'watch');
+  assert.equal(watch.speedMult, 0);
+
+  // Immediately flees with raised arms when Cel uses powers nearby
+  const panic = stepPedestrianAi({
+    state: 'watch',
+    x: 12, z: 0, yaw: 0, fleeTimer: 0, knockedDown: 0,
+    playerX: 0, playerZ: 0, playerSpeed: 2,
+    powerEventActive: true, powerEventX: 0, powerEventZ: 0, powerEventRadius: 30,
+    dt: 0.016,
+  });
+  assert.equal(panic.state, 'panic_flee');
+  assert.equal(panic.armsRaised, true);
+  assert.ok(panic.speedMult > 2.0);
+  // Facing away from player (+X direction -> atan2(+12, 0) = +PI/2)
+  assert.ok(Math.abs(panic.targetYaw - Math.PI / 2) < 0.05);
+});
+
+test('Dynamic weather state machine cycles smoothly and triggers storm lightning & delayed thunder', () => {
+  const ws = createWeatherState('clear');
+  ws.cycleTimer = 0.5;
+  stepWeatherState(ws, 0.6, () => 0.5);
+  assert.equal(ws.current, 'fog');
+
+  ws.current = 'storm';
+  ws.autoCycle = false;
+  ws.lightningCooldown = 0.1;
+  stepWeatherState(ws, 0.2, () => 0.5);
+  assert.equal(ws.lightningFlash, 1.0);
+  assert.ok(ws.pendingThunderTimer > 0);
+
+  let thunderHeard = false;
+  for (let i = 0; i < 30; i++) {
+    stepWeatherState(ws, 0.05, () => 0.5);
+    if (ws.thunderTriggered) thunderHeard = true;
+  }
+  assert.equal(thunderHeard, true, 'Thunder should fire shortly after lightning flash');
+});
+
+test('Rapier3D Rust/WASM KinematicCharacterController blocks building walls and lands cleanly on rooftops', async () => {
+  const grid = new SpatialHashGrid(16);
+  grid.insert({
+    id: 'rapier_tower',
+    minX: 10,
+    maxX: 20,
+    minY: 0,
+    maxY: 18,
+    minZ: -5,
+    maxZ: 5,
+    tag: 'building',
+    buildingId: 'b_rapier',
+  });
+
+  const rapier = new RapierPhysicsWorld(grid);
+  await rapier.init(grid.getAllBoxes());
+  assert.equal(rapier.isWasmReady, true, 'Rapier3D WASM module must initialize');
+
+  // Move east into wall at x=10
+  const wallMove = rapier.moveCharacter(8.5, 0, 0, 5.0, 0, 0);
+  assert.equal(wallMove.hitWall, true);
+  assert.equal(wallMove.hitBuildingId, 'b_rapier');
+  assert.ok(wallMove.x < 9.7, `Hero should stop outside wall, got x=${wallMove.x}`);
+
+  // Drop down onto rooftop at y=18
+  const roofLand = rapier.moveCharacter(15, 19.0, 0, 0, -2.5, 0);
+  assert.equal(roofLand.grounded, true);
+  assert.ok(Math.abs(roofLand.y - 18.0) < 0.15, `Hero should stand flush on rooftop y=18, got y=${roofLand.y}`);
+
+  // Remove building and verify space is clear
+  rapier.removeBuilding('b_rapier');
+  const clearMove = rapier.moveCharacter(8.5, 0, 0, 5.0, 0, 0);
+  assert.equal(clearMove.hitWall, false);
+  assert.ok(clearMove.x > 13.0);
+
+  rapier.dispose();
 });

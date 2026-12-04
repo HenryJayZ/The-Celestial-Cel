@@ -10,8 +10,14 @@ import {
   MissionDef,
   SaveData,
   UpgradeState,
+  WeatherType,
 } from '../game/types';
 import { SpatialHashGrid } from '../game/spatialGrid';
+import {
+  computeChargedJump,
+  createWeatherState,
+  stepWeatherState,
+} from '../game/mechanics';
 import {
   computeNotorietyStars,
   getDistrictAt,
@@ -24,10 +30,12 @@ import {
 import { createRendererContext, RendererContext } from './renderer';
 import { createCityTextures, CityTextures } from './textures';
 import { createAtmosphere, AtmosphereSystem } from './atmosphere';
-import { buildCityWorld, CityWorld } from './cityBuilder';
+import { buildCityWorld, CityWorld, DestructibleProp } from './cityBuilder';
+import { createDestructionFx } from './destructionFx';
 import { createVillainRig, VillainRig } from './villainRig';
 import { createLivingWorld, HelicopterUnit, LivingWorld, TrafficVehicle } from './livingWorld';
 import { createCombatSystem, CombatSystem, EnemyUnit } from './combatMissions';
+import { RapierPhysicsWorld } from './rapierPhysics';
 import { SoundEngine } from './audio';
 import { Scratch } from './scratch';
 
@@ -37,6 +45,8 @@ export interface GameEngineAPI {
   restartRun: () => void;
   returnToTitle: () => void;
   setAtmosphere: (preset: AtmospherePreset) => void;
+  setWeather: (weather: WeatherType | 'auto') => void;
+  cycleWeather: () => void;
   toggleMute: () => void;
   toggleFirstPerson: () => void;
   togglePhotoMode: () => void;
@@ -64,6 +74,10 @@ export function createGameEngine(
   const textures: CityTextures = createCityTextures(renderer);
   const atmosphere: AtmosphereSystem = createAtmosphere(scene, renderer, isSoftwareGl);
   const city: CityWorld = buildCityWorld(scene, grid, textures, isSoftwareGl);
+  const destructionFx = createDestructionFx(scene);
+  const rapier = new RapierPhysicsWorld(grid);
+  void rapier.init(grid.getAllBoxes());
+
   const villain: VillainRig = createVillainRig(scene, textures, isSoftwareGl);
   const living: LivingWorld = createLivingWorld(scene, textures, isSoftwareGl);
   const sound = new SoundEngine();
@@ -75,20 +89,24 @@ export function createGameEngine(
     isSoftwareGl,
   );
 
+  const weather = createWeatherState(save.atmosphere === 'night_rain' ? 'rain' : 'clear');
+
   // Attach 1st-person gauntlet viewmodel to camera
   camera.add(villain.fpViewModel);
   scene.add(camera);
 
   atmosphere.setPreset(save.atmosphere, city.wetMaterials, city.emissiveMaterials);
-  living.setRainUmbrellas(save.atmosphere === 'night_rain');
+  living.setRainUmbrellas(weather.rainIntensity > 0.25);
 
   if (!isSoftwareGl) {
     renderer.compile(scene, camera);
   }
 
   // =========================================================================
-  // GAMEPLAY & PHYSICS STATE
+  // GAMEPLAY & PHYSICS STATE (Fixed 60Hz Rapier3D WASM Accumulator)
   // =========================================================================
+  const FIXED_DT = 1 / 60;
+  let physicsAccum = 0;
   let phase: GamePhase = 'title';
   let elapsed = 0;
   let hudEmitAcc = 0;
@@ -98,8 +116,9 @@ export function createGameEngine(
   let parryFlash = 0;
   let bannerText = '';
   let bannerTimer = 0;
+  let prevUmbrellaRain = weather.rainIntensity > 0.25;
 
-  // Player kinematic & villain power state (spawns on open Grand Central Avenue facing north skyline!)
+  // Player kinematic & power state (spawns on bustling Grand Central Avenue facing north skyline!)
   const SPAWN_X = 0;
   const SPAWN_Y = 0.06;
   const SPAWN_Z = 84;
@@ -111,7 +130,7 @@ export function createGameEngine(
     vx: 0,
     vy: 0,
     vz: 0,
-    yaw: Math.PI, // Facing north (-Z) directly toward Apex Spire & Midtown canyon
+    yaw: Math.PI, // Facing north (-Z) directly toward Midtown canyon
     pitch: -0.08,
     grounded: true,
     coyoteTimer: 0,
@@ -120,6 +139,7 @@ export function createGameEngine(
     isFlying: false,
     isGliding: false,
     isSwinging: false,
+    swingSide: 1 as -1 | 1,
     isWallRunning: false,
     wallNormalX: 0,
     wallNormalZ: 0,
@@ -184,11 +204,18 @@ export function createGameEngine(
 
   const syncBodyDataset = () => {
     const bodyState = phase === 'victory' ? 'gameover' : phase;
+    const interior = city.getInteriorAt(player.x, player.y, player.z);
     document.body.dataset.state = bodyState;
     document.body.dataset.district = getDistrictAt(player.x, player.z);
+    document.body.dataset.interior = interior?.name ?? '';
     document.body.dataset.flying = player.isFlying ? 'true' : 'false';
+    document.body.dataset.swinging = player.isSwinging ? 'true' : 'false';
     document.body.dataset.lasers = player.laserActive ? 'true' : 'false';
     document.body.dataset.atmosphere = atmosphere.preset;
+    document.body.dataset.weather = weather.current;
+    document.body.dataset.physics = rapier.isWasmReady ? 'rapier3d-wasm' : 'fallback';
+    document.body.dataset.panicked = String(living.panickedCount);
+    document.body.dataset.charge = String(Math.round(Math.min(1, player.chargeTime / 0.85) * 100));
   };
   syncBodyDataset();
 
@@ -276,7 +303,62 @@ export function createGameEngine(
     }
   };
 
-  const getAimTargetPoint = (maxRange = 140): { point: THREE.Vector3; enemy: EnemyUnit | null; vehicle: TrafficVehicle | null; buildingId: string | null } => {
+  const damageDestructibleProp = (prop: DestructibleProp, amount: number) => {
+    if (prop.destroyed) return;
+    prop.hp -= amount;
+    destructionFx.spawnDebrisBurst(
+      prop.x,
+      prop.y + 0.5,
+      prop.z,
+      prop.kind === 'core' ? 10 : 6,
+      prop.kind === 'core' ? 0xff2b57 : prop.kind === 'hydrant' ? 0x38bdf8 : 0x94a3b8,
+      1.0,
+    );
+    if (prop.hp > 0) return;
+
+    prop.destroyed = true;
+    prop.mesh.visible = false;
+
+    if (prop.kind === 'core') {
+      // Interior structural core meltdown -> colossal chain-reaction building collapse!
+      destructionFx.spawnExplosion(prop.x, prop.y + 0.6, prop.z, 2.35, 0xff2b57);
+      destructionFx.addTrauma(0.95, 0.055);
+      sound.playExplosion();
+      living.panicPedestriansNear(prop.x, prop.z, 46, true);
+      if (prop.buildingId && city.damageBuilding(prop.buildingId, 9999, prop.x, prop.z)) {
+        rapier.removeBuilding(prop.buildingId);
+        player.buildingsToppled++;
+        sound.playBuildingCollapse();
+        addScore(2400, 24);
+        setBanner('STRUCTURAL CORE DETONATED — BUILDING COLLAPSING!', 3.2);
+      } else {
+        addScore(500, 10);
+      }
+    } else if (prop.kind === 'hydrant') {
+      destructionFx.spawnExplosion(prop.x, prop.y + 0.5, prop.z, 0.9, 0x38bdf8);
+      living.spawnBurst(prop.x, prop.y + 1.2, prop.z, 24, 0x7dd3fc, 1.5, 1.4);
+      sound.playExplosion();
+      addScore(110, 3);
+    } else if (prop.kind === 'cart') {
+      destructionFx.spawnExplosion(prop.x, prop.y + 0.6, prop.z, 1.35, 0xff7b29);
+      sound.playExplosion();
+      addScore(180, 5);
+    } else {
+      destructionFx.spawnExplosion(prop.x, prop.y + 0.5, prop.z, 0.88, 0xff6a1a);
+      sound.playExplosion();
+      addScore(140, 4);
+    }
+  };
+
+  const getAimTargetPoint = (
+    maxRange = 140,
+  ): {
+    point: THREE.Vector3;
+    enemy: EnemyUnit | null;
+    vehicle: TrafficVehicle | null;
+    prop: DestructibleProp | null;
+    buildingId: string | null;
+  } => {
     // If locked onto an enemy, track them cleanly!
     if (combat.lockedTarget && !combat.lockedTarget.dead && combat.lockedTarget.koTimer <= 0) {
       const e = combat.lockedTarget;
@@ -284,6 +366,7 @@ export function createGameEngine(
         point: new THREE.Vector3(e.x, e.y + e.height * 0.55, e.z),
         enemy: e,
         vehicle: null,
+        prop: null,
         buildingId: null,
       };
     }
@@ -326,6 +409,25 @@ export function createGameEngine(
       }
     }
 
+    // Check destructible interior cores, furniture, hydrants & food carts!
+    let hitProp: DestructibleProp | null = null;
+    for (const p of city.destructibles) {
+      if (p.destroyed) continue;
+      const cx = p.x - origin.x;
+      const cy = p.y + (p.kind === 'core' ? 0.3 : 0.7) - origin.y;
+      const cz = p.z - origin.z;
+      const proj = cx * dir.x + cy * dir.y + cz * dir.z;
+      if (proj < 1.2 || proj > bestT) continue;
+      const perpSq = cx * cx + cy * cy + cz * cz - proj * proj;
+      const hitR = p.kind === 'core' ? 1.9 : 1.5;
+      if (perpSq <= hitR * hitR) {
+        bestT = proj;
+        hitProp = p;
+        hitEnemy = null;
+        hitVehicle = null;
+      }
+    }
+
     // Check static world & buildings via SpatialHashGrid
     const endX = origin.x + dir.x * bestT;
     const endY = origin.y + dir.y * bestT;
@@ -336,12 +438,13 @@ export function createGameEngine(
         point: new THREE.Vector3(wallHit.hitX, wallHit.hitY, wallHit.hitZ),
         enemy: null,
         vehicle: null,
+        prop: null,
         buildingId: wallHit.box.buildingId ?? null,
       };
     }
 
     // Check ground plane intersection
-    if (!hitEnemy && !hitVehicle && dir.y < -0.02) {
+    if (!hitEnemy && !hitVehicle && !hitProp && dir.y < -0.02) {
       const tG = (0.08 - origin.y) / dir.y;
       if (tG > 1 && tG < bestT) {
         bestT = tG;
@@ -352,6 +455,7 @@ export function createGameEngine(
       point: origin.addScaledVector(dir, bestT),
       enemy: hitEnemy,
       vehicle: hitVehicle,
+      prop: hitProp,
       buildingId: null,
     };
   };
@@ -390,7 +494,19 @@ export function createGameEngine(
       if (d < 5.5 && Math.abs(v.y - player.y) < 3.5) {
         const boom = living.damageVehicle(v, 45, fwdX * 22, 9, fwdZ * 22);
         addScore(boom ? 350 : 90, boom ? 8 : 3);
-        if (boom) sound.playExplosion();
+        if (boom) {
+          sound.playExplosion();
+          destructionFx.spawnExplosion(v.x, v.y + 0.8, v.z, 1.55);
+        }
+        hitAny = true;
+      }
+    }
+
+    // Smash nearby interior furniture, structural cores, hydrants & food carts!
+    for (const p of city.destructibles) {
+      if (p.destroyed) continue;
+      if (Math.hypot(p.x - player.x, p.z - player.z) < 5.2 && Math.abs(p.y - player.y) < 4.0) {
+        damageDestructibleProp(p, player.meleeCombo === 3 ? 65 : 38);
         hitAny = true;
       }
     }
@@ -398,6 +514,7 @@ export function createGameEngine(
     if (hitAny) {
       hitstopTimer = 0.045;
       trauma = Math.min(1, trauma + 0.32);
+      destructionFx.addTrauma(0.32, 0.036);
       player.surge = Math.min(player.maxSurge, player.surge + 10);
       living.panicPedestriansNear(player.x, player.z, 22);
     }
@@ -431,8 +548,19 @@ export function createGameEngine(
       if (v.hijacked || v.destroyed) continue;
       if (Math.hypot(v.x - player.x, v.z - player.z) < 28) {
         targets.push(new THREE.Vector3(v.x, v.y + 1, v.z));
-        living.damageVehicle(v, 55, (aim.x - v.x) * 1.2, 10, (aim.z - v.z) * 1.2);
+        const boom = living.damageVehicle(v, 55, (aim.x - v.x) * 1.2, 10, (aim.z - v.z) * 1.2);
+        if (boom) {
+          sound.playExplosion();
+          destructionFx.spawnExplosion(v.x, v.y + 0.8, v.z, 1.45);
+        }
         addScore(150, 5);
+      }
+    }
+    for (const p of city.destructibles) {
+      if (p.destroyed) continue;
+      if (Math.hypot(p.x - player.x, p.z - player.z) < 24) {
+        targets.push(new THREE.Vector3(p.x, p.y + 0.8, p.z));
+        damageDestructibleProp(p, 85);
       }
     }
     if (targets.length === 0) {
@@ -443,6 +571,8 @@ export function createGameEngine(
     }
     combat.triggerTendrilVfx(origin, targets.slice(0, 6));
     living.spawnShockwave(aim.x, Math.max(0.2, aim.y), aim.z, 14, 0xff2b57);
+    destructionFx.spawnExplosion(aim.x, Math.max(0.4, aim.y), aim.z, 1.15, 0xc084fc);
+    destructionFx.addTrauma(0.42);
     living.panicPedestriansNear(player.x, player.z, 34, true);
   };
 
@@ -450,6 +580,7 @@ export function createGameEngine(
     if (player.cdBioSlam > 0) return;
     player.cdBioSlam = 5.5;
     sound.playBioSlam();
+    sound.playExplosion();
     hitstopTimer = 0.06;
     trauma = Math.min(1, trauma + 0.65);
 
@@ -457,9 +588,12 @@ export function createGameEngine(
     if (!player.grounded) {
       player.vy = -38;
     }
-    living.spawnShockwave(player.x, Math.max(surf.y, player.y), player.z, 22, 0xc084fc);
-    living.spawnShockwave(player.x, Math.max(surf.y, player.y) + 0.2, player.z, 14, 0xff2b57);
+    const blastY = Math.max(surf.y, player.y);
+    living.spawnShockwave(player.x, blastY, player.z, 22, 0xc084fc);
+    living.spawnShockwave(player.x, blastY + 0.2, player.z, 14, 0xff2b57);
     living.spawnBurst(player.x, player.y + 0.8, player.z, 28, 0xc084fc, 1.5, 1.3);
+    destructionFx.spawnExplosion(player.x, blastY + 0.5, player.z, 1.85, 0xff6a1a);
+    destructionFx.addTrauma(0.82, 0.052);
     living.panicPedestriansNear(player.x, player.z, 36, true);
 
     for (const e of combat.enemies) {
@@ -478,8 +612,18 @@ export function createGameEngine(
       const d = Math.hypot(dx, dz) || 1;
       if (d < 22) {
         const boom = living.damageVehicle(v, 95, (dx / d) * 20, 13, (dz / d) * 20);
-        if (boom) sound.playExplosion();
+        if (boom) {
+          sound.playExplosion();
+          destructionFx.spawnExplosion(v.x, v.y + 0.8, v.z, 1.6);
+        }
         addScore(220, 6);
+      }
+    }
+    // Obliterate interior furniture, Power Cores, hydrants & food carts in blast radius!
+    for (const p of city.destructibles) {
+      if (p.destroyed) continue;
+      if (Math.hypot(p.x - player.x, p.z - player.z) < 20) {
+        damageDestructibleProp(p, 125);
       }
     }
     // Damage nearby buildings!
@@ -487,8 +631,10 @@ export function createGameEngine(
       if (b.collapsed) continue;
       if (Math.hypot(b.x - player.x, b.z - player.z) < Math.max(b.w, b.d) * 0.75 + 16) {
         if (city.damageBuilding(b.id, 140, player.x, player.z)) {
+          rapier.removeBuilding(b.id);
           player.buildingsToppled++;
           sound.playBuildingCollapse();
+          destructionFx.spawnExplosion(b.x, 8, b.z, 2.4);
           addScore(1500, 18);
           setBanner('SKYSCRAPER COLLAPSED!', 2.8);
         }
@@ -502,12 +648,15 @@ export function createGameEngine(
     player.surge = Math.max(0, player.surge - 35);
     player.animState = 'devastator';
     sound.playDevastator();
+    sound.playExplosion();
     hitstopTimer = 0.08;
     trauma = Math.min(1, trauma + 0.85);
 
     combat.triggerBioSpikesVfx(player.x, Math.max(0, player.y), player.z);
     living.spawnShockwave(player.x, player.y + 0.2, player.z, 28, 0xff1e4d);
     living.spawnBurst(player.x, player.y + 1.5, player.z, 36, 0xff2b57, 1.8, 1.4);
+    destructionFx.spawnExplosion(player.x, Math.max(0.5, player.y + 0.6), player.z, 2.35, 0xff244c);
+    destructionFx.addTrauma(0.95, 0.06);
     living.panicPedestriansNear(player.x, player.z, 45, true);
 
     for (const e of combat.enemies) {
@@ -525,16 +674,25 @@ export function createGameEngine(
       const dz = v.z - player.z;
       const d = Math.hypot(dx, dz) || 1;
       if (d < 28) {
-        living.damageVehicle(v, 140, (dx / d) * 26, 16, (dz / d) * 26);
+        const boom = living.damageVehicle(v, 140, (dx / d) * 26, 16, (dz / d) * 26);
+        if (boom) destructionFx.spawnExplosion(v.x, v.y + 0.8, v.z, 1.7);
         addScore(300, 8);
+      }
+    }
+    for (const p of city.destructibles) {
+      if (p.destroyed) continue;
+      if (Math.hypot(p.x - player.x, p.z - player.z) < 26) {
+        damageDestructibleProp(p, 220);
       }
     }
     for (const b of city.buildings) {
       if (b.collapsed) continue;
       if (Math.hypot(b.x - player.x, b.z - player.z) < Math.max(b.w, b.d) * 0.8 + 20) {
         if (city.damageBuilding(b.id, 260, player.x, player.z)) {
+          rapier.removeBuilding(b.id);
           player.buildingsToppled++;
           sound.playBuildingCollapse();
+          destructionFx.spawnExplosion(b.x, 10, b.z, 2.6);
           addScore(1800, 20);
           setBanner('DEVASTATOR BUILDING COLLAPSE!', 3.0);
         }
@@ -644,16 +802,18 @@ export function createGameEngine(
     if (!keysHeld.has(code)) {
       keysJustPressed.add(code);
 
-      // Double-Tap Spacebar toggles Superman Flight!
+      // Double-Tap Spacebar toggles Supersonic Flight!
       if (code === save.keybinds.jump) {
         const now = performance.now();
-        if (now - lastSpaceTap < 310 && !player.drivingVehicle && !player.pilotingHeli) {
+        if (now - lastSpaceTap < 280 && !player.drivingVehicle && !player.pilotingHeli) {
           player.isFlying = !player.isFlying;
           player.isSwinging = false;
           player.isGliding = false;
+          player.chargeTime = 0;
           if (player.isFlying) {
             player.vy = Math.max(player.vy, 9);
             sound.playJump(true);
+            living.panicPedestriansNear(player.x, player.z, 22);
             setBanner('SUPERSONIC FLIGHT ENGAGED', 1.5);
           }
           lastSpaceTap = 0;
@@ -668,22 +828,92 @@ export function createGameEngine(
     if (code === 'Space') e.preventDefault();
   };
 
+  // Real skyscraper web-anchor finder (picks nearest forward building facade + TRUE local-X hand side!)
+  const findBestSwingAnchor = (): { anchor: THREE.Vector3; side: -1 | 1 } => {
+    const camFwdX = -Math.sin(camYaw);
+    const camFwdZ = -Math.cos(camYaw);
+    const camRightX = Math.cos(camYaw);
+    const camRightZ = -Math.sin(camYaw);
+    // Cel's true local +X axis in world space (rightArm = +X, leftArm = -X)
+    const heroLocalX = Math.cos(player.yaw);
+    const heroLocalZ = -Math.sin(player.yaw);
+
+    let bestScore = -1e9;
+    let bestAnchor: THREE.Vector3 | null = null;
+    let bestSide: -1 | 1 = -1;
+
+    for (const b of city.buildings) {
+      if (b.collapsed || b.h < player.y + 8) continue;
+      const dx = b.x - player.x;
+      const dz = b.z - player.z;
+      const horizDist = Math.hypot(dx, dz);
+      if (horizDist < 12 || horizDist > 92) continue;
+
+      const fwdDot = (dx * camFwdX + dz * camFwdZ) / horizDist;
+      if (fwdDot < 0.15) continue;
+
+      // Pick building corner facing Cel for a crisp, realistic rooftop/facade attachment
+      const cornerX = b.x - Math.sign(dx) * (b.w * 0.46);
+      const cornerZ = b.z - Math.sign(dz) * (b.d * 0.46);
+      const anchorY = THREE.MathUtils.clamp(player.y + 22, Math.min(b.h - 2, 24), b.h - 1.5);
+      const score = fwdDot * 45 - Math.abs(horizDist - 36) * 0.8 + (anchorY - player.y) * 0.3;
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestAnchor = new THREE.Vector3(cornerX, anchorY, cornerZ);
+        const localXProj = dx * heroLocalX + dz * heroLocalZ;
+        bestSide = localXProj >= 0 ? 1 : -1;
+      }
+    }
+
+    if (bestAnchor) {
+      return { anchor: bestAnchor, side: bestSide };
+    }
+    const fallbackAnchor = new THREE.Vector3(
+      player.x + camFwdX * 34 + camRightX * 8,
+      Math.max(player.y + 24, 34),
+      player.z + camFwdZ * 34 + camRightZ * 8,
+    );
+    const fdx = fallbackAnchor.x - player.x;
+    const fdz = fallbackAnchor.z - player.z;
+    return {
+      anchor: fallbackAnchor,
+      side: fdx * heroLocalX + fdz * heroLocalZ >= 0 ? 1 : -1,
+    };
+  };
+
   const onKeyUp = (e: KeyboardEvent) => {
     const code = e.code;
     keysHeld.delete(code);
 
-    // Release charged super-jump
+    // Prototype 2 Charged Super-Jump: release Space to launch (tap = agile hop, hold = explosive skyscraper vault!)
     if (code === save.keybinds.jump && phase === 'playing' && !player.isFlying && !player.drivingVehicle && !player.pilotingHeli) {
-      if (player.grounded && player.chargeTime > 0.14) {
+      if (player.grounded || player.coyoteTimer > 0) {
         const pct = Math.min(1, player.chargeTime / 0.85);
-        player.vy = 13.5 + pct * 22;
+        const sprinting = keysHeld.has(save.keybinds.sprint) || keysHeld.has('ShiftRight');
+        const jump = computeChargedJump(pct, sprinting, save.upgrades.flightThrust);
+
+        player.vy = jump.vy;
+        const fwdX = Math.sin(player.yaw);
+        const fwdZ = Math.cos(player.yaw);
+        player.vx += fwdX * jump.forwardBoost;
+        player.vz += fwdZ * jump.forwardBoost;
         player.grounded = false;
         player.coyoteTimer = 0;
-        sound.playJump(pct > 0.35);
-        if (pct > 0.45) living.spawnShockwave(player.x, player.y, player.z, 6, 0xc084fc);
+        player.animState = 'jump_launch';
+        sound.playJump(jump.isSuperJump);
+
+        if (jump.isSuperJump) {
+          living.spawnShockwave(player.x, player.y, player.z, jump.shockwaveRadius, 0xc084fc);
+          living.spawnBurst(player.x, player.y + 0.3, player.z, 18, 0xe9d5ff, 1.25, 1.1);
+          trauma = Math.min(0.65, trauma + 0.25 + pct * 0.25);
+          const spooked = living.panicPedestriansNear(player.x, player.z, jump.panicRadius);
+          if (spooked > 0) sound.playCrowdPanic();
+          setBanner(`SUPER-JUMP LAUNCH (${Math.round(pct * 100)}%)`, 1.4);
+        }
       } else if (!player.grounded && player.vy > 4) {
-        // Variable jump cut
-        player.vy *= 0.55;
+        // Variable mid-air jump height trim
+        player.vy *= 0.65;
       }
       player.chargeTime = 0;
     }
@@ -702,13 +932,12 @@ export function createGameEngine(
         player.parryTimer = 0.42;
         sound.playParryClang();
       } else if (!player.drivingVehicle && !player.pilotingHeli) {
-        // Shoot XPBD Bio-Tendril Swing Anchor!
-        const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
-        const ax = player.x + dir.x * 38;
-        const ay = Math.max(player.y + 18, 28);
-        const az = player.z + dir.z * 38;
-        player.webAnchor.set(ax, ay, az);
-        player.webLength = Math.max(12, Math.min(34, Math.hypot(ax - player.x, ay - player.y, az - player.z) * 0.9));
+        // Shoot real skyscraper-anchored silk-violet web line from Cel's visible hand!
+        const { anchor, side } = findBestSwingAnchor();
+        player.webAnchor.copy(anchor);
+        player.swingSide = side;
+        const dist = Math.hypot(anchor.x - player.x, anchor.y - player.y, anchor.z - player.z);
+        player.webLength = Math.max(12, Math.min(46, dist * 0.92));
         player.isSwinging = true;
         player.isFlying = false;
         player.isGliding = false;
@@ -728,9 +957,9 @@ export function createGameEngine(
       if (player.isSwinging) {
         player.isSwinging = false;
         // Release boost sling forward & upward!
-        player.vy += 8;
-        player.vx *= 1.15;
-        player.vz *= 1.15;
+        player.vy = Math.max(player.vy + 10, 14);
+        player.vx *= 1.18;
+        player.vz *= 1.18;
       }
     }
   };
@@ -832,8 +1061,8 @@ export function createGameEngine(
     if (keysJustPressed.has(save.keybinds.photoMode)) {
       api.togglePhotoMode();
     }
-    if (keysJustPressed.has(save.keybinds.jump)) {
-      player.jumpBuffer = 0.13;
+    if (keysJustPressed.has('KeyT')) {
+      api.cycleWeather();
     }
     keysJustPressed.clear();
 
@@ -917,32 +1146,36 @@ export function createGameEngine(
       player.animState = 'driving';
     } else {
       // ---------------------------------------------------------------------
-      // B. ON-FOOT, FLIGHT, WEB-SWINGING, GLIDING & WALL-RUNNING (240Hz SUB-STEPS)
+      // B. FIXED 60Hz RAPIER3D RUST/WASM CHARACTER CONTROLLER PHYSICS!
+      //    Zero rooftop jitter, automatic curb stepping, wall sliding,
+      //    Prototype 2 hold-to-charge jump & real skyscraper pendulum swinging!
       // ---------------------------------------------------------------------
-      const SUB_STEPS = 4;
-      const subDt = dt / SUB_STEPS;
       const flightBonus = 1 + save.upgrades.flightThrust * 0.2;
+      physicsAccum = Math.min(0.1, physicsAccum + dt);
 
-      for (let step = 0; step < SUB_STEPS; step++) {
+      while (physicsAccum >= FIXED_DT) {
+        physicsAccum -= FIXED_DT;
+        const subDt = FIXED_DT;
+
         if (player.isFlying) {
           const flySpeed = (sprinting ? 64 : 32) * flightBonus;
           const camDir3 = Scratch.v1.set(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
-          let tvx = (camDir3.x * moveFwd + camRightX * moveRight) * flySpeed;
+          const tvx = (camDir3.x * moveFwd + camRightX * moveRight) * flySpeed;
           let tvy = camDir3.y * moveFwd * flySpeed;
-          let tvz = (camDir3.z * moveFwd + camRightZ * moveRight) * flySpeed;
+          const tvz = (camDir3.z * moveFwd + camRightZ * moveRight) * flySpeed;
           if (jumpHeld) tvy += 24 * flightBonus;
           if (keysHeld.has('KeyC')) tvy -= 22;
 
-          const accel = 1 - Math.exp(-6.5 * subDt);
+          const accel = 1 - Math.exp(-7.5 * subDt);
           player.vx += (tvx - player.vx) * accel;
           player.vy += (tvy - player.vy) * accel;
           player.vz += (tvz - player.vz) * accel;
           player.grounded = false;
         } else if (player.isSwinging) {
-          // XPBD Pendulum Rope Constraint
-          player.vy -= 24 * subDt;
-          player.vx += wishX * 26 * subDt;
-          player.vz += wishZ * 26 * subDt;
+          // Smooth Spider-Man 2 Pendulum Rope Constraint with bottom-arc pump!
+          player.vy -= 25.5 * subDt;
+          player.vx += (wishX * 28 + camFwdX * 8) * subDt;
+          player.vz += (wishZ * 28 + camFwdZ * 8) * subDt;
 
           const rx = player.x - player.webAnchor.x;
           const ry = player.y - player.webAnchor.y;
@@ -953,9 +1186,9 @@ export function createGameEngine(
             const ny = ry / dist;
             const nz = rz / dist;
             const pull = dist - player.webLength;
-            player.x -= nx * pull;
-            player.y -= ny * pull;
-            player.z -= nz * pull;
+            player.x -= nx * pull * 0.85;
+            player.y -= ny * pull * 0.85;
+            player.z -= nz * pull * 0.85;
             const radVel = player.vx * nx + player.vy * ny + player.vz * nz;
             if (radVel > 0) {
               player.vx -= nx * radVel;
@@ -963,43 +1196,38 @@ export function createGameEngine(
               player.vz -= nz * radVel;
             }
           }
+          // Floor safety while swinging low so Cel smoothly skims streets
+          const surfLow = getRoadSurface(player.x, player.z);
+          if (player.y < surfLow.y + 1.4 && player.vy < 0) {
+            player.vy = Math.max(player.vy, 2.5);
+          }
         } else {
-          // Ground, Wall-Run, or Glide Physics
           if (player.grounded) {
-            player.coyoteTimer = 0.11;
+            player.coyoteTimer = 0.12;
             player.airDashLeft = 2;
             player.isGliding = false;
             player.isWallRunning = false;
 
-            const groundMax = sprinting ? 17.5 : 8.5;
+            // Prototype 2: Hold Space to crouch-charge while still able to sprint/move!
+            if (jumpHeld) {
+              player.chargeTime = Math.min(0.85, player.chargeTime + subDt);
+            } else {
+              player.chargeTime = 0;
+            }
+
+            const chargingSlow = player.chargeTime > 0.14 ? 0.82 : 1.0;
+            const groundMax = (sprinting ? 17.5 : 8.5) * chargingSlow;
             const targetVx = wishX * groundMax;
             const targetVz = wishZ * groundMax;
-            const grip = moveLen > 0.05 ? 14 : 11;
+            const grip = moveLen > 0.05 ? 14 : 12;
             const blend = 1 - Math.exp(-grip * subDt);
             player.vx += (targetVx - player.vx) * blend;
             player.vz += (targetVz - player.vz) * blend;
-
-            // Charged Super-Jump hold
-            if (jumpHeld) {
-              player.chargeTime = Math.min(0.85, player.chargeTime + subDt);
-            }
-            if (player.jumpBuffer > 0 && player.chargeTime < 0.12) {
-              player.vy = 13.8;
-              player.grounded = false;
-              player.coyoteTimer = 0;
-              player.jumpBuffer = 0;
-              sound.playJump(false);
-            }
+            // Gentle downward grounding stick so Rapier snapToGround stays rock-steady
+            player.vy = -2.2;
           } else {
             player.coyoteTimer = Math.max(0, player.coyoteTimer - subDt);
-            player.jumpBuffer = Math.max(0, player.jumpBuffer - subDt);
-
-            if (player.jumpBuffer > 0 && player.coyoteTimer > 0) {
-              player.vy = 13.8;
-              player.coyoteTimer = 0;
-              player.jumpBuffer = 0;
-              sound.playJump(false);
-            }
+            player.chargeTime = 0;
 
             // Web Wings Gliding when holding Shift in mid-air while descending
             player.isGliding = sprinting && player.vy < 1 && !player.isWallRunning;
@@ -1013,7 +1241,6 @@ export function createGameEngine(
               player.vx += wishX * 15 * subDt;
               player.vz += wishZ * 15 * subDt;
             }
-            // Quadratic air drag
             const spdSq = player.vx * player.vx + player.vz * player.vz;
             if (spdSq > 2500) {
               const drag = 1 - 0.00025 * spdSq * subDt;
@@ -1042,8 +1269,10 @@ export function createGameEngine(
           }
         }
 
-        // Swept Minkowski Collision via SpatialHashGrid (ZERO wall tunneling!)
-        const sweep = grid.sweepHero(
+        // Rust-compiled WebAssembly Rapier3D KinematicCharacterController movement!
+        const prevVy = player.vy;
+        const wasGrounded = player.grounded;
+        const moveRes = rapier.moveCharacter(
           player.x,
           player.y,
           player.z,
@@ -1051,57 +1280,48 @@ export function createGameEngine(
           player.vy * subDt,
           player.vz * subDt,
         );
-        player.x = sweep.posX;
-        player.y = sweep.posY;
-        player.z = sweep.posZ;
+        player.x = moveRes.x;
+        player.y = moveRes.y;
+        player.z = moveRes.z;
 
-        if (sweep.hit) {
-          // Slide cleanly along wall/roof surface
-          const vn = player.vx * sweep.normalX + player.vy * sweep.normalY + player.vz * sweep.normalZ;
+        if (moveRes.hitWall) {
+          const vn = player.vx * moveRes.wallNormalX + player.vz * moveRes.wallNormalZ;
           if (vn < 0) {
-            player.vx -= sweep.normalX * vn;
-            player.vy -= sweep.normalY * vn;
-            player.vz -= sweep.normalZ * vn;
+            player.vx -= moveRes.wallNormalX * vn;
+            player.vz -= moveRes.wallNormalZ * vn;
           }
-          if (sweep.normalY > 0.7) {
-            player.grounded = true;
-            player.isFlying = false;
-            player.isWallRunning = false;
-          } else if (Math.abs(sweep.normalY) < 0.3 && sprinting && !player.isFlying) {
-            // Prototype 2 / Spider-Man Vertical Wall-Run!
+          if (sprinting && !player.isFlying && !player.isSwinging) {
             player.isWallRunning = true;
-            player.wallNormalX = sweep.normalX;
-            player.wallNormalZ = sweep.normalZ;
-            player.vy = Math.max(player.vy, 18);
+            player.wallNormalX = moveRes.wallNormalX;
+            player.wallNormalZ = moveRes.wallNormalZ;
+            player.vy = Math.max(player.vy, 18.5);
           }
         } else {
           player.isWallRunning = false;
         }
 
-        // Ground & Connected Bridge Surface Contact
         const surf = getRoadSurface(player.x, player.z);
-        const minFloorY = surf.onLand ? surf.y : OCEAN_SURFACE_Y + 0.35;
-        if (player.y <= minFloorY) {
-          if (!surf.onLand) {
-            // Hover smoothly over ocean rather than drowning out of bounds
-            player.y = minFloorY;
-            player.vy = Math.max(0, player.vy);
-            player.isFlying = true;
-          } else {
-            if (!player.grounded && player.vy < -24) {
-              // Heavy superhero landing crater shockwave!
-              living.spawnShockwave(player.x, minFloorY, player.z, 8.5, 0xc084fc);
-              sound.playBioSlam();
-              trauma = Math.min(1, trauma + 0.35);
-            }
-            player.y = minFloorY;
-            player.vy = 0;
-            player.grounded = true;
-            if (player.isFlying && !jumpHeld && moveFwd <= 0) {
-              player.isFlying = false;
-            }
+        if (!surf.onLand && player.y <= OCEAN_SURFACE_Y + 0.45) {
+          player.y = OCEAN_SURFACE_Y + 0.45;
+          player.vy = Math.max(0, player.vy);
+          player.isFlying = true;
+          player.grounded = false;
+        } else if (moveRes.grounded && player.vy <= 0.1) {
+          if (!wasGrounded && prevVy < -24) {
+            // Heavy superhero crater shockwave landing!
+            living.spawnShockwave(player.x, player.y, player.z, 9.5, 0xc084fc);
+            destructionFx.spawnExplosion(player.x, player.y + 0.25, player.z, 1.05, 0xc084fc);
+            destructionFx.addTrauma(0.45);
+            sound.playBioSlam();
+            trauma = Math.min(1, trauma + 0.35);
+            living.panicPedestriansNear(player.x, player.z, 26);
           }
-        } else if (player.y > minFloorY + 0.15 && !sweep.hit) {
+          player.grounded = true;
+          player.vy = 0;
+          if (player.isFlying && !jumpHeld && moveFwd <= 0) {
+            player.isFlying = false;
+          }
+        } else {
           player.grounded = false;
         }
 
@@ -1210,37 +1430,55 @@ export function createGameEngine(
       player.laserTickAcc += dt;
       if (player.laserTickAcc >= 0.08) {
         player.laserTickAcc = 0;
-        // Scorch sparks at laser contact point
-        living.spawnBurst(aimHit.point.x, aimHit.point.y, aimHit.point.z, 4, 0xff2b57, 0.75, 0.75);
+        // Scorch sparks & molten concrete chips at laser contact point
+        living.spawnBurst(aimHit.point.x, aimHit.point.y, aimHit.point.z, 5, 0xff2b57, 0.85, 0.8);
+        destructionFx.spawnDebrisBurst(aimHit.point.x, aimHit.point.y, aimHit.point.z, 3, 0xff5a24, 0.75);
+        destructionFx.addTrauma(0.06);
         trauma = Math.min(0.45, trauma + 0.04);
 
         if (aimHit.enemy) {
           const res = combat.applyAttackToEnemy(aimHit.enemy, 24, 'laser_eyes', player.x, player.z, save.upgrades);
           if (res.scoreGain > 0) addScore(res.scoreGain, 2);
-          if (res.killed) player.enemiesDefeated++;
+          if (res.killed) {
+            player.enemiesDefeated++;
+            destructionFx.spawnExplosion(aimHit.enemy.x, aimHit.enemy.y + 1, aimHit.enemy.z, 1.15, 0xff2b57);
+          }
           if (res.feedback) setBanner(res.feedback, 1.5);
         } else if (aimHit.vehicle) {
           const boom = living.damageVehicle(aimHit.vehicle, 32, 0, 2, 0);
           addScore(boom ? 380 : 35, boom ? 8 : 2);
           if (boom) {
             sound.playExplosion();
+            destructionFx.spawnExplosion(aimHit.vehicle.x, aimHit.vehicle.y + 0.8, aimHit.vehicle.z, 1.65);
             setBanner('VEHICLE DETONATED BY LASER EYES!', 1.8);
           }
+        } else if (aimHit.prop) {
+          damageDestructibleProp(aimHit.prop, 46 * beamPower);
         } else if (aimHit.buildingId) {
           if (city.damageBuilding(aimHit.buildingId, 34 * beamPower, player.x, player.z)) {
+            rapier.removeBuilding(aimHit.buildingId);
             player.buildingsToppled++;
             sound.playBuildingCollapse();
+            destructionFx.spawnExplosion(aimHit.point.x, Math.max(5, aimHit.point.y), aimHit.point.z, 2.35);
             addScore(1800, 18);
             setBanner('TOWER MELTED & COLLAPSED!', 2.8);
           }
         }
-        living.panicPedestriansNear(aimHit.point.x, aimHit.point.z, 18);
+        // Splash laser beam heat onto nearby destructible interior furniture/cores/hydrants
+        for (const p of city.destructibles) {
+          if (p.destroyed || p === aimHit.prop) continue;
+          if (Math.hypot(p.x - aimHit.point.x, p.y - aimHit.point.y, p.z - aimHit.point.z) < 3.2) {
+            damageDestructibleProp(p, 32 * beamPower);
+          }
+        }
+        living.panicPedestriansNear(aimHit.point.x, aimHit.point.z, 24);
+        living.panicPedestriansNear(player.x, player.z, 26);
       }
     } else {
       villain.setLaserBeams(false, Scratch.v1, 1);
     }
 
-    // Update villain rig position, animation, and Verlet cape
+    // Update rig position, chill suit animation, crouch-charge, visible swing hand & Verlet cape
     villain.root.position.set(player.x, player.y, player.z);
     const surfNow = getRoadSurface(player.x, player.z);
     const totalSpd = Math.hypot(player.vx, player.vy, player.vz);
@@ -1264,13 +1502,21 @@ export function createGameEngine(
       parryActive: player.parryTimer > 0,
       laserActive: player.laserActive,
       meleeTimer: player.meleeTimer,
+      swingSide: player.swingSide,
     });
-    villain.setWebAnchor(player.isSwinging, player.webAnchor);
+    villain.setWebAnchor(player.isSwinging, player.webAnchor, player.swingSide);
 
-    // Update City collapse, Living World traffic/peds/helis, and Combat AI
-    city.update(dt, elapsed, (x, y, z, count, color) => living.spawnBurst(x, y, z, count, color, 1.3, 1.5));
+    // Update City collapse/birds (with explosive chain-reaction fireballs!), Living World & Combat AI
+    city.update(dt, elapsed, (x, y, z, count, color, explosive) => {
+      living.spawnBurst(x, y, z, count, color, 1.3, 1.5);
+      if (explosive) {
+        destructionFx.spawnExplosion(x, y, z, 1.75);
+      } else {
+        destructionFx.spawnDebrisBurst(x, y, z, Math.min(18, count), color, 1.15);
+      }
+    });
     const notoriety = computeNotorietyStars(player.chaosHeat);
-    living.update(dt, elapsed, player.x, player.y, player.z, notoriety);
+    living.update(dt, elapsed, player.x, player.y, player.z, totalSpd, notoriety);
 
     // Spawn dynamic defense squads based on villain notoriety
     squadSpawnAcc += dt;
@@ -1334,21 +1580,21 @@ export function createGameEngine(
   // =========================================================================
   const updateCamera = (dt: number) => {
     if (phase === 'title') {
-      // Dramatic Hero Showcase on Right Third with glowing Midtown skyline behind!
-      const sway = Math.sin(elapsed * 0.35) * 0.9;
-      villain.root.position.set(SPAWN_X + 2.1, SPAWN_Y + 2.4 + Math.sin(elapsed * 2.1) * 0.14, SPAWN_Z);
+      // Heroic 3/4 Front-Side Showcase on Right Third: chill suit, visible Pearl-White gauntlets & HD boulevard!
+      const sway = Math.sin(elapsed * 0.42) * 0.35;
+      villain.root.position.set(SPAWN_X + 1.85, SPAWN_Y, SPAWN_Z);
       villain.updateAnimation({
         dt,
         elapsed,
-        animState: 'fly_hover',
-        speed: 4,
+        animState: 'idle',
+        speed: 0,
         vx: 0,
         vy: 0,
-        vz: -3,
-        yaw: Math.PI - 0.45,
+        vz: -1.6,
+        yaw: -0.38 + Math.sin(elapsed * 0.55) * 0.06,
         pitch: 0,
         floorY: 0,
-        grounded: false,
+        grounded: true,
         chargePct: 0,
         isGliding: false,
         isSonicBoom: false,
@@ -1358,8 +1604,8 @@ export function createGameEngine(
         laserActive: false,
         meleeTimer: 0,
       });
-      camera.position.set(SPAWN_X - 1.2 + sway * 0.35, 3.9 + Math.sin(elapsed * 0.5) * 0.15, SPAWN_Z + 5.8);
-      camera.lookAt(SPAWN_X + 0.4, 3.3, SPAWN_Z - 14);
+      camera.position.set(SPAWN_X - 0.95 + sway, 1.68 + Math.sin(elapsed * 0.65) * 0.05, SPAWN_Z + 4.35);
+      camera.lookAt(SPAWN_X + 0.48, 1.38, SPAWN_Z - 12);
       return;
     }
 
@@ -1424,7 +1670,14 @@ export function createGameEngine(
       camera.lookAt(camLook);
     }
 
-    // Decaying trauma^2 camera shake
+    // Heavy multi-frequency trauma^2 directional camera shake + roll from DestructionFx!
+    const dShake = destructionFx.sampleCameraShake(elapsed);
+    if (dShake.ox !== 0 || dShake.oy !== 0 || dShake.roll !== 0) {
+      camera.position.x += dShake.ox;
+      camera.position.y += dShake.oy;
+      camera.position.z += dShake.oz;
+      camera.rotation.z += dShake.roll;
+    }
     if (trauma > 0.001) {
       const shake = trauma * trauma;
       camera.position.x += (Math.random() - 0.5) * shake * 0.55;
@@ -1648,6 +1901,7 @@ export function createGameEngine(
 
     const totalSpd = Math.hypot(player.vx, player.vy, player.vz);
     const district = getDistrictAt(player.x, player.z);
+    const interior = city.getInteriorAt(player.x, player.y, player.z);
     syncBodyDataset();
 
     onHudUpdate({
@@ -1665,6 +1919,7 @@ export function createGameEngine(
       speedMph: Math.round(totalSpd * 2.237),
       altitudeM: Math.max(0, Math.round(player.y)),
       district,
+      interiorName: interior?.name ?? null,
       animState: player.animState,
       isFlying: player.isFlying,
       isSwinging: player.isSwinging,
@@ -1675,6 +1930,10 @@ export function createGameEngine(
       vehicleLabel: player.pilotingHeli ? 'ASSAULT HELI' : player.drivingVehicle ? player.drivingVehicle.kind.toUpperCase() : '',
       isSonicBoom: player.isFlying && totalSpd > 44,
       atmosphere: atmosphere.preset,
+      weather: weather.current,
+      weatherAuto: weather.autoCycle,
+      physicsEngine: rapier.isWasmReady ? 'rapier3d-wasm' : 'fallback',
+      panickedNpcCount: living.panickedCount,
       muted: sound.muted,
       photoMode: player.photoMode,
       chargePct: Math.min(1, player.chargeTime / 0.85),
@@ -1720,7 +1979,7 @@ export function createGameEngine(
   };
 
   // =========================================================================
-  // MAIN RENDER LOOP (Clamped dt + Sim-level Hitstop + Software-GL afterDraw)
+  // MAIN RENDER LOOP (Clamped dt + Sim-level Hitstop + Dynamic Weather + Software-GL afterDraw)
   // =========================================================================
   let lastTime = performance.now();
 
@@ -1732,24 +1991,48 @@ export function createGameEngine(
     const dt = Math.min(rawDt, 0.05);
     elapsed += dt;
 
+    // Step Dynamic 3D Weather System (Clear -> Fog -> Rain -> Thunderstorm)
+    stepWeatherState(weather, dt);
+    if (weather.thunderTriggered && phase === 'playing') {
+      sound.playThunder();
+      trauma = Math.min(0.4, trauma + 0.16);
+    }
+    const umbrellaRain = weather.rainIntensity > 0.25;
+    if (umbrellaRain !== prevUmbrellaRain) {
+      prevUmbrellaRain = umbrellaRain;
+      living.setRainUmbrellas(umbrellaRain);
+    }
+
+    destructionFx.update(dt);
+
     if (phase === 'playing' && !player.photoMode) {
       if (hitstopTimer > 0) {
         hitstopTimer = Math.max(0, hitstopTimer - dt);
-      } else {
+      } else if (destructionFx.hitstopTimer <= 0) {
         stepSimulation(dt);
       }
     } else if (phase === 'title') {
-      // Keep living traffic & ocean moving during live title showcase!
-      living.update(dt, elapsed, SPAWN_X, 2, SPAWN_Z, 0);
+      city.update(dt, elapsed, () => {});
+      living.update(dt, elapsed, SPAWN_X, 2, SPAWN_Z, 0, 0);
     }
 
     updateCamera(dt);
-    atmosphere.update(dt, elapsed, camera.position.x, camera.position.y, camera.position.z);
+    atmosphere.update(
+      dt,
+      elapsed,
+      camera.position.x,
+      camera.position.y,
+      camera.position.z,
+      weather,
+      city.wetMaterials,
+      camYaw,
+    );
     sound.updateContinuous(
       Math.hypot(player.vx, player.vy, player.vz),
-      atmosphere.preset === 'night_rain',
+      weather.rainIntensity,
       player.laserActive && phase === 'playing',
       phase !== 'playing',
+      Math.min(1, player.chargeTime / 0.85),
     );
 
     rctx.renderFrame();
@@ -1765,7 +2048,16 @@ export function createGameEngine(
 
   // Initial synchronous frame render & start loop (so Title Screen NEVER boots black!)
   updateCamera(0.016);
-  atmosphere.update(0.016, 0, camera.position.x, camera.position.y, camera.position.z);
+  atmosphere.update(
+    0.016,
+    0,
+    camera.position.x,
+    camera.position.y,
+    camera.position.z,
+    weather,
+    city.wetMaterials,
+    camYaw,
+  );
   rctx.renderFrame();
   emitHud();
   rctx.afterDraw(tick);
@@ -1785,7 +2077,7 @@ export function createGameEngine(
       }
       phase = 'playing';
       syncBodyDataset();
-      setBanner('APEX VILLAIN ONLINE — HOLD [E] LASER EYES · [R] FLIGHT', 3.0);
+      setBanner('THE CELESTIAL CEL — ENTER LIT BUILDINGS OR LEVEL THE SKYLINE', 3.0);
       emitHud();
     },
     togglePause: () => {
@@ -1820,8 +2112,36 @@ export function createGameEngine(
       save.atmosphere = preset;
       persistSaveData(save);
       atmosphere.setPreset(preset, city.wetMaterials, city.emissiveMaterials);
-      living.setRainUmbrellas(preset === 'night_rain');
+      if (preset === 'night_rain' && weather.current === 'clear') {
+        weather.current = 'rain';
+      }
       emitHud();
+    },
+    setWeather: (mode) => {
+      if (mode === 'auto') {
+        weather.autoCycle = true;
+        setBanner('DYNAMIC WEATHER: AUTO CYCLE', 1.6);
+      } else {
+        weather.autoCycle = false;
+        weather.current = mode;
+        if (mode === 'storm') {
+          weather.lightningCooldown = 0.25;
+          weather.rainIntensity = Math.max(weather.rainIntensity, 0.85);
+          weather.stormIntensity = Math.max(weather.stormIntensity, 0.75);
+        } else if (mode === 'rain') {
+          weather.rainIntensity = Math.max(weather.rainIntensity, 0.75);
+        } else if (mode === 'fog') {
+          weather.fogIntensity = Math.max(weather.fogIntensity, 0.85);
+        }
+        setBanner(`WEATHER: ${mode.toUpperCase()}`, 1.6);
+      }
+      syncBodyDataset();
+      emitHud();
+    },
+    cycleWeather: () => {
+      const order: WeatherType[] = ['clear', 'fog', 'rain', 'storm'];
+      const next = order[(order.indexOf(weather.current) + 1) % order.length];
+      api.setWeather(next);
     },
     toggleMute: () => {
       sound.unlock();
@@ -1887,7 +2207,10 @@ export function createGameEngine(
         exitVehicleIfAny();
         player.isFlying = !player.isFlying;
         player.isSwinging = false;
-        if (player.isFlying) player.vy = Math.max(player.vy, 9);
+        if (player.isFlying) {
+          player.vy = Math.max(player.vy, 9);
+          living.panicPedestriansNear(player.x, player.z, 22);
+        }
       } else if (slot === 'parry') {
         player.parryTimer = 0.42;
         sound.playParryClang();
@@ -1920,9 +2243,11 @@ export function createGameEngine(
       document.removeEventListener('visibilitychange', onVisibility);
       document.removeEventListener('pointerlockchange', onPointerLockChange);
       renderer.domElement.removeEventListener('click', onCanvasClick);
+      rapier.dispose();
       combat.dispose();
       living.dispose();
       villain.dispose();
+      destructionFx.dispose();
       city.dispose();
       atmosphere.dispose();
       textures.dispose();

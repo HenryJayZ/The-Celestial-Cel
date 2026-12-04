@@ -89,6 +89,7 @@ export default function App() {
           onAttachMinimap={handleAttachMinimap}
           onTriggerPower={handleTriggerPower}
           onCycleAtmosphere={handleSetAtmosphere}
+          onCycleWeather={() => engineRef.current?.cycleWeather()}
           onToggleMute={() => engineRef.current?.toggleMute()}
           onToggleView={() => engineRef.current?.toggleFirstPerson()}
           onTogglePhoto={() => engineRef.current?.togglePhotoMode()}

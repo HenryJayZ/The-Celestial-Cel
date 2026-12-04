@@ -6,6 +6,7 @@ interface GameHUDProps {
   onAttachMinimap: (canvas: HTMLCanvasElement | null) => void;
   onTriggerPower: (slot: 'laser' | 'tendrils' | 'bioSlam' | 'devastator' | 'flight' | 'parry' | 'dodge' | 'hijack') => void;
   onCycleAtmosphere: (next: AtmospherePreset) => void;
+  onCycleWeather: () => void;
   onToggleMute: () => void;
   onToggleView: () => void;
   onTogglePhoto: () => void;
@@ -25,6 +26,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onAttachMinimap,
   onTriggerPower,
   onCycleAtmosphere,
+  onCycleWeather,
   onToggleMute,
   onToggleView,
   onTogglePhoto,
@@ -353,6 +355,29 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           <button
             type="button"
             tabIndex={-1}
+            title={`Dynamic Weather: ${hud.weather.toUpperCase()} [T]`}
+            data-ui-interactive="true"
+            data-weather-btn="true"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onCycleWeather();
+            }}
+            className={`cut-corner-sm h-9 px-2.5 flex items-center justify-center gap-1 font-mono-hud text-[10px] font-bold tracking-wider uppercase cursor-pointer ${
+              hud.weather === 'storm'
+                ? 'bg-[#2563eb] text-white'
+                : hud.weather === 'rain'
+                  ? 'bg-[#0284c7] text-white'
+                  : hud.weather === 'fog'
+                    ? 'bg-[#475569] text-white'
+                    : 'villain-panel text-[#cbd5e1] hover:border-[#c084fc]'
+            }`}
+          >
+            {hud.weather}
+          </button>
+
+          <button
+            type="button"
+            tabIndex={-1}
             title="Toggle 1st / 3rd Person [V]"
             data-ui-interactive="true"
             onClick={(e) => {
@@ -447,6 +472,14 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           <div className="mt-1.5 villain-panel cut-corner-sm px-3 py-0.5 font-mono-hud text-[10px] font-bold tracking-[0.2em] text-[#e9d5ff] uppercase">
             {hud.district}
           </div>
+          {hud.interiorName && (
+            <div
+              data-interior-badge="true"
+              className="mt-1 bg-[#1e1036]/95 border border-[#fbbf24]/80 cut-corner-sm px-3 py-1 font-mono-hud text-[10px] font-bold tracking-[0.14em] text-[#fde68a] uppercase shadow-[0_0_16px_rgba(251,191,36,0.3)]"
+            >
+              INSIDE · {hud.interiorName}
+            </div>
+          )}
         </div>
       </div>
 
@@ -472,6 +505,25 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           />
         </svg>
       </div>
+
+      {/* Prototype 2 Charged Super-Jump Meter positioned cleanly above bottom dock (clear of Cel & reticle) */}
+      {hud.chargePct > 0.04 && (
+        <div
+          data-charge-bar="true"
+          className="fixed left-1/2 bottom-[96px] -translate-x-1/2 w-[212px] villain-panel cut-corner-sm px-3 py-1.5 pointer-events-none flex flex-col items-center gap-1"
+        >
+          <div className="w-full flex items-center justify-between font-mono-hud text-[10px] font-bold tracking-[0.16em] text-[#e9d5ff] uppercase">
+            <span>SUPER-JUMP</span>
+            <span className="text-white">{Math.round(hud.chargePct * 100)}%</span>
+          </div>
+          <div className="w-full h-2 bg-black/85 border border-[#c084fc]/70 overflow-hidden">
+            <div
+              className="h-full bg-gradient-to-r from-[#a855f7] via-[#d8b4fe] to-white"
+              style={{ width: `${Math.round(hud.chargePct * 100)}%` }}
+            />
+          </div>
+        </div>
+      )}
 
       {hud.lockOn.active && (
         <div
@@ -506,7 +558,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
       {/* Contextual Action Banner / Hijack Prompt */}
       {(hud.bannerText || hud.promptText) && (
-        <div className="fixed bottom-28 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 pointer-events-none">
+        <div
+          className={`fixed left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 pointer-events-none ${
+            hud.chargePct > 0.04 ? 'bottom-[152px]' : 'bottom-28'
+          }`}
+        >
           {hud.bannerText && (
             <div className="villain-panel-crimson cut-corner-sm px-5 py-1.5 font-display font-bold tracking-[0.16em] text-base text-white uppercase">
               {hud.bannerText}
@@ -645,8 +701,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
         )}
         <div className="villain-panel cut-corner-sm px-3.5 py-2 font-mono-hud text-[10px] leading-relaxed tracking-[0.12em] text-[#cfc5e3] text-right">
-          <div>LMB STRIKE · RMB SWING/PARRY</div>
-          <div>CTRL WARP · G HIJACK/CONSUME · TAB LOCK</div>
+          <div>HOLD SPACE SUPER-JUMP · RMB SWING/PARRY</div>
+          <div>E LASER EYES · T WEATHER · G HIJACK</div>
         </div>
       </div>
     </div>

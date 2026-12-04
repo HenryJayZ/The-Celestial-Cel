@@ -2,6 +2,10 @@ export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover' | 'victory';
 
 export type AtmospherePreset = 'dusk' | 'night_rain' | 'day';
 
+export type WeatherType = 'clear' | 'fog' | 'rain' | 'storm';
+
+export type PedestrianAiState = 'stroll' | 'watch' | 'panic_flee' | 'knockdown';
+
 export type DistrictId = 'MIDTOWN' | 'VICE STRIP' | 'OAKWOOD SUBURBS' | 'HARBOR DOCKS' | 'OCEAN';
 
 export type EnemyKind =
@@ -179,6 +183,7 @@ export interface HudSnapshot {
   speedMph: number;
   altitudeM: number;
   district: DistrictId;
+  interiorName: string | null;
   animState: HeroAnimState;
   isFlying: boolean;
   isSwinging: boolean;
@@ -189,6 +194,10 @@ export interface HudSnapshot {
   vehicleLabel: string;
   isSonicBoom: boolean;
   atmosphere: AtmospherePreset;
+  weather: WeatherType;
+  weatherAuto: boolean;
+  physicsEngine: string;
+  panickedNpcCount: number;
   muted: boolean;
   photoMode: boolean;
   chargePct: number;
