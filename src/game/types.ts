@@ -6,7 +6,7 @@ export type WeatherType = 'clear' | 'fog' | 'rain' | 'storm';
 
 export type PedestrianAiState = 'stroll' | 'watch' | 'panic_flee' | 'knockdown';
 
-export type DistrictId = 'MIDTOWN' | 'VICE STRIP' | 'OAKWOOD SUBURBS' | 'HARBOR DOCKS' | 'OCEAN';
+export type DistrictId = 'MIDTOWN' | 'VICE STRIP' | 'OAKWOOD SUBURBS' | 'HARBOR DOCKS' | 'OLD TOWN' | 'OCEAN';
 
 export type EnemyKind =
   | 'enforcer'      // Street trooper / tactical police chaser
@@ -23,6 +23,8 @@ export type TelegraphType = 'none' | 'parry_blue' | 'dodge_red';
 
 export type HeroAnimState =
   | 'idle'
+  | 'idle_rotate_left'
+  | 'idle_rotate_right'
   | 'walk_start'
   | 'walk'
   | 'walk_stop'
@@ -36,6 +38,7 @@ export type HeroAnimState =
   | 'jump_fall'
   | 'jump_fall_fast'
   | 'land'
+  | 'drop_run'
   | 'roll'
   | 'swing'
   | 'wall_run'
@@ -49,7 +52,9 @@ export type HeroAnimState =
   | 'melee_3'
   | 'parry'
   | 'devastator'
-  | 'driving';
+  | 'vehicle_enter'
+  | 'driving'
+  | 'vehicle_exit';
 
 export interface KeyBindings {
   forward: string;
@@ -111,6 +116,50 @@ export interface MissionDef {
   completed: boolean;
 }
 
+export type MiniTaskId =
+  | 'oldtown_circuit'
+  | 'rooftop_parkour'
+  | 'stunt_ramp_challenge'
+  | 'district_delivery';
+
+export type MiniTaskKind = 'circuit' | 'parkour' | 'stunt' | 'delivery';
+
+export interface MiniTaskSummary {
+  id: MiniTaskId;
+  title: string;
+  subtitle: string;
+  district: DistrictId;
+  kind: MiniTaskKind;
+  description: string;
+  startX: number;
+  startY: number;
+  startZ: number;
+  bestTimeSec: number | null;
+  bestScore: number | null;
+}
+
+export interface MiniTaskHudInfo {
+  active: boolean;
+  id: MiniTaskId | null;
+  title: string;
+  kind: MiniTaskKind | null;
+  status: 'idle' | 'running' | 'completed' | 'failed';
+  elapsedSec: number;
+  timeLimitSec: number | null;
+  checkpointIndex: number;
+  totalCheckpoints: number;
+  distanceToNextM: number;
+  currentJumpDistM: number;
+  bestJumpDistM: number;
+  targetJumpDistM: number;
+  score: number;
+  bestTimeSec: number | null;
+  bestScore: number | null;
+  summaryText: string;
+  nearbyTaskId: MiniTaskId | null;
+  nearbyTaskTitle: string;
+}
+
 export interface SaveData {
   bestScore: number;
   chaosPoints: number;
@@ -118,6 +167,8 @@ export interface SaveData {
   completedMissions: string[];
   keybinds: KeyBindings;
   atmosphere: AtmospherePreset;
+  miniTaskBestTimes: Record<string, number>;
+  miniTaskBestScores: Record<string, number>;
 }
 
 export interface AbilityCooldowns {
@@ -165,7 +216,7 @@ export interface ObjectiveMarkerInfo {
 export interface MinimapBlip {
   x: number;
   z: number;
-  kind: 'enemy' | 'boss' | 'police' | 'heli' | 'objective' | 'vehicle';
+  kind: 'enemy' | 'boss' | 'police' | 'heli' | 'objective' | 'vehicle' | 'task' | 'checkpoint';
 }
 
 export interface HudSnapshot {
@@ -220,4 +271,5 @@ export interface HudSnapshot {
   playerZ: number;
   playerYaw: number;
   minimapBlips: MinimapBlip[];
+  miniTask: MiniTaskHudInfo;
 }

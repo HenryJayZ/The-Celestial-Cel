@@ -63,6 +63,17 @@ export const BRIDGES: BridgeSpec[] = [
     deckY: 22,
     centerCross: 0,
   },
+  {
+    id: 'north_oldtown_bridge',
+    axis: 'z',
+    halfWidth: 14,
+    startCoord: -380,
+    deckStart: -330,
+    deckEnd: -270,
+    endCoord: -220,
+    deckY: 16,
+    centerCross: 0,
+  },
 ];
 
 export const ISLAND_BOUNDS = {
@@ -70,6 +81,7 @@ export const ISLAND_BOUNDS = {
   vice: { minX: 350, maxX: 670, minZ: -225, maxZ: 225 },
   oakwood: { minX: -670, maxX: -350, minZ: -225, maxZ: 225 },
   harbor: { minX: -230, maxX: 230, minZ: 350, maxZ: 620 },
+  oldtown: { minX: -240, maxX: 240, minZ: -670, maxZ: -350 },
 } as const;
 
 export const OCEAN_SURFACE_Y = -3.8;
@@ -237,6 +249,21 @@ export function getRoadSurface(x: number, z: number): RoadSurface {
     return { y: 0, pitchX: 0, pitchZ: 0, onBridge: false, onLand: true, surfaceType: 'asphalt' };
   }
 
+  if (
+    x >= ISLAND_BOUNDS.oldtown.minX && x <= ISLAND_BOUNDS.oldtown.maxX &&
+    z >= ISLAND_BOUNDS.oldtown.minZ && z <= ISLAND_BOUNDS.oldtown.maxZ
+  ) {
+    const inFields = x < -176 || x > 176 || z < -612;
+    return {
+      y: 0,
+      pitchX: 0,
+      pitchZ: 0,
+      onBridge: false,
+      onLand: true,
+      surfaceType: inFields ? 'grass' : 'asphalt',
+    };
+  }
+
   return {
     y: OCEAN_SURFACE_Y,
     pitchX: 0,
@@ -265,6 +292,12 @@ export function getDistrictAt(x: number, z: number): DistrictId {
     z >= ISLAND_BOUNDS.harbor.minZ - 45 && z <= ISLAND_BOUNDS.harbor.maxZ + 45
   ) {
     return 'HARBOR DOCKS';
+  }
+  if (
+    x >= ISLAND_BOUNDS.oldtown.minX - 35 && x <= ISLAND_BOUNDS.oldtown.maxX + 35 &&
+    z >= ISLAND_BOUNDS.oldtown.minZ - 35 && z <= ISLAND_BOUNDS.oldtown.maxZ + 45
+  ) {
+    return 'OLD TOWN';
   }
   if (
     x >= ISLAND_BOUNDS.midtown.minX - 30 && x <= ISLAND_BOUNDS.midtown.maxX + 30 &&
@@ -458,6 +491,8 @@ export function createDefaultSave(): SaveData {
     completedMissions: [],
     keybinds: { ...DEFAULT_KEYBINDS },
     atmosphere: 'dusk',
+    miniTaskBestTimes: {},
+    miniTaskBestScores: {},
   };
 }
 
@@ -475,6 +510,14 @@ export function loadSaveData(): SaveData {
       completedMissions: Array.isArray(parsed.completedMissions) ? parsed.completedMissions : [],
       keybinds: { ...DEFAULT_KEYBINDS, ...(parsed.keybinds ?? {}) },
       atmosphere: parsed.atmosphere ?? 'dusk',
+      miniTaskBestTimes:
+        parsed.miniTaskBestTimes && typeof parsed.miniTaskBestTimes === 'object'
+          ? { ...parsed.miniTaskBestTimes }
+          : {},
+      miniTaskBestScores:
+        parsed.miniTaskBestScores && typeof parsed.miniTaskBestScores === 'object'
+          ? { ...parsed.miniTaskBestScores }
+          : {},
     };
   } catch {
     return createDefaultSave();
