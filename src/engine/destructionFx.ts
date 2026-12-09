@@ -45,12 +45,50 @@ interface DebrisBody {
   sz: number;
 }
 
+import type { DestructionPhysicsMode } from '../game/types';
+
+interface RubbleChunk {
+  active: boolean;
+  age: number;
+  life: number;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  rx: number;
+  ry: number;
+  rz: number;
+  vrx: number;
+  vry: number;
+  vrz: number;
+  sx: number;
+  sy: number;
+  sz: number;
+  halfH: number;
+  restitution: number;
+  settled: boolean;
+}
+
 export interface DestructionFxSystem {
   trauma: number;
   hitstopTimer: number;
   addTrauma: (amount: number, hitstopSec?: number) => void;
+  setPhysicsMode: (mode: DestructionPhysicsMode) => void;
+  setGroundHeightSampler: (fn: (x: number, z: number) => number) => void;
   spawnExplosion: (x: number, y: number, z: number, power?: number, accentHex?: number) => void;
   spawnDebrisBurst: (x: number, y: number, z: number, count: number, colorHex: number, speedMult?: number) => void;
+  spawnBuildingCollapseRubble: (
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    d: number,
+    colorHex: number,
+  ) => void;
+  spawnCarExplosionParts: (x: number, y: number, z: number, bodyColorHex: number) => void;
   sampleCameraShake: (elapsed: number) => { ox: number; oy: number; oz: number; roll: number };
   update: (dt: number) => void;
   dispose: () => void;
@@ -191,6 +229,63 @@ export function createDestructionFx(scene: THREE.Scene): DestructionFxSystem {
   }));
   let debCursor = 0;
 
+  // 4. Heavy Physics Rubble Pool (Building concrete slabs/girders + Exploding Car Parts: hood/doors/chassis/wheels)
+  const MAX_RUBBLE_BOXES = 240;
+  const MAX_CAR_WHEELS = 72;
+  const rubbleBoxGeo = new THREE.BoxGeometry(1, 1, 1);
+  const rubbleBoxMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.72,
+    metalness: 0.28,
+  });
+  const rubbleBoxInst = new THREE.InstancedMesh(rubbleBoxGeo, rubbleBoxMat, MAX_RUBBLE_BOXES);
+  rubbleBoxInst.frustumCulled = false;
+  rubbleBoxInst.receiveShadow = true;
+  scene.add(rubbleBoxInst);
+
+  const carWheelGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.28, 12);
+  carWheelGeo.rotateZ(Math.PI / 2);
+  const carWheelMat = new THREE.MeshStandardMaterial({
+    color: 0x181c24,
+    roughness: 0.85,
+    metalness: 0.2,
+  });
+  const carWheelInst = new THREE.InstancedMesh(carWheelGeo, carWheelMat, MAX_CAR_WHEELS);
+  carWheelInst.frustumCulled = false;
+  scene.add(carWheelInst);
+
+  const makeRubblePool = (n: number): RubbleChunk[] =>
+    Array.from({ length: n }, () => ({
+      active: false,
+      age: 0,
+      life: 12,
+      x: 0,
+      y: -999,
+      z: 0,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      rx: 0,
+      ry: 0,
+      rz: 0,
+      vrx: 0,
+      vry: 0,
+      vrz: 0,
+      sx: 1,
+      sy: 1,
+      sz: 1,
+      halfH: 0.5,
+      restitution: 0.34,
+      settled: false,
+    }));
+  const rubbleBoxes = makeRubblePool(MAX_RUBBLE_BOXES);
+  const carWheels = makeRubblePool(MAX_CAR_WHEELS);
+  let rubbleBoxCursor = 0;
+  let carWheelCursor = 0;
+
+  let physicsMode: DestructionPhysicsMode = 'optimized';
+  let sampleGroundHeight: (x: number, z: number) => number = () => 0;
+
   // Warm Cinematic Explosion PointLight (calibrated so walls glow amber without blinding whiteout!)
   const flashLight = new THREE.PointLight(0xff6b1a, 0, 42, 1.8);
   scene.add(flashLight);
@@ -222,6 +317,13 @@ export function createDestructionFx(scene: THREE.Scene): DestructionFxSystem {
     debInst.setMatrixAt(i, hiddenMat);
     debInst.setColorAt(i, initDebCol);
   }
+  for (let i = 0; i < MAX_RUBBLE_BOXES; i++) {
+    rubbleBoxInst.setMatrixAt(i, hiddenMat);
+    rubbleBoxInst.setColorAt(i, initDebCol);
+  }
+  for (let i = 0; i < MAX_CAR_WHEELS; i++) {
+    carWheelInst.setMatrixAt(i, hiddenMat);
+  }
   coreInst.instanceMatrix.needsUpdate = true;
   if (coreInst.instanceColor) coreInst.instanceColor.needsUpdate = true;
   fireInst.instanceMatrix.needsUpdate = true;
@@ -230,14 +332,189 @@ export function createDestructionFx(scene: THREE.Scene): DestructionFxSystem {
   swInst.instanceMatrix.needsUpdate = true;
   debInst.instanceMatrix.needsUpdate = true;
   if (debInst.instanceColor) debInst.instanceColor.needsUpdate = true;
+  rubbleBoxInst.instanceMatrix.needsUpdate = true;
+  if (rubbleBoxInst.instanceColor) rubbleBoxInst.instanceColor.needsUpdate = true;
+  carWheelInst.instanceMatrix.needsUpdate = true;
 
   let trauma = 0;
   let hitstopTimer = 0;
+
+  const setPhysicsMode = (mode: DestructionPhysicsMode) => {
+    physicsMode = mode;
+  };
+
+  const setGroundHeightSampler = (fn: (x: number, z: number) => number) => {
+    sampleGroundHeight = fn;
+  };
 
   const addTrauma = (amount: number, hitstopSec = 0) => {
     trauma = Math.min(1.0, trauma + amount);
     if (hitstopSec > hitstopTimer) {
       hitstopTimer = Math.min(0.055, hitstopSec);
+    }
+  };
+
+  const spawnRubbleBox = (
+    x: number,
+    y: number,
+    z: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    sx: number,
+    sy: number,
+    sz: number,
+    colorHex: number,
+    life: number,
+    restitution: number,
+  ) => {
+    const idx = rubbleBoxCursor;
+    const rb = rubbleBoxes[idx];
+    rubbleBoxCursor = (rubbleBoxCursor + 1) % MAX_RUBBLE_BOXES;
+    rb.active = true;
+    rb.settled = false;
+    rb.age = 0;
+    rb.life = life;
+    const groundY = sampleGroundHeight(x, z);
+    const halfH = Math.max(0.16, Math.min(sx, sy, sz) * 0.52);
+    rb.halfH = halfH;
+    rb.x = x;
+    rb.y = Math.max(groundY + halfH + 0.05, y);
+    rb.z = z;
+    rb.vx = vx;
+    rb.vy = vy;
+    rb.vz = vz;
+    rb.rx = (Math.random() - 0.5) * 2.2;
+    rb.ry = Math.random() * Math.PI * 2;
+    rb.rz = (Math.random() - 0.5) * 2.2;
+    rb.vrx = (Math.random() - 0.5) * 9;
+    rb.vry = (Math.random() - 0.5) * 7;
+    rb.vrz = (Math.random() - 0.5) * 9;
+    rb.sx = sx;
+    rb.sy = sy;
+    rb.sz = sz;
+    rb.restitution = restitution;
+    workColor.setHex(colorHex);
+    rubbleBoxInst.setColorAt(idx, workColor);
+  };
+
+  const spawnBuildingCollapseRubble = (
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    d: number,
+    colorHex: number,
+  ) => {
+    const count = physicsMode === 'physics' ? 44 : 10;
+    const baseCol = new THREE.Color(colorHex);
+    for (let i = 0; i < count; i++) {
+      const rx = x + (Math.random() - 0.5) * w * 0.92;
+      const ry = y + 1.2 + Math.random() * Math.min(h * 0.92, 52);
+      const rz = z + (Math.random() - 0.5) * d * 0.92;
+      const outX = rx - x;
+      const outZ = rz - z;
+      const outLen = Math.hypot(outX, outZ) || 1;
+      const push = (physicsMode === 'physics' ? 5.5 : 4.0) + Math.random() * 14.5;
+      const isGirder = i % 5 === 0;
+      const isGlass = i % 4 === 1;
+      const sx = isGirder ? 0.55 : isGlass ? 2.4 + Math.random() * 1.8 : 1.4 + Math.random() * 2.4;
+      const sy = isGirder ? 0.55 : isGlass ? 0.18 : 0.75 + Math.random() * 1.35;
+      const sz = isGirder ? 3.8 + Math.random() * 2.8 : 1.4 + Math.random() * 2.2;
+      const chunkCol = isGirder
+        ? 0x3b4250
+        : isGlass
+          ? 0x67a8d4
+          : baseCol.clone().offsetHSL(0, 0, (Math.random() - 0.5) * 0.14).getHex();
+      spawnRubbleBox(
+        rx,
+        ry,
+        rz,
+        (outX / outLen) * push + (Math.random() - 0.5) * 5,
+        3.5 + Math.random() * 11,
+        (outZ / outLen) * push + (Math.random() - 0.5) * 5,
+        sx,
+        sy,
+        sz,
+        chunkCol,
+        physicsMode === 'physics' ? 14 + Math.random() * 5 : 4.5,
+        0.26,
+      );
+    }
+    if (rubbleBoxInst.instanceColor) rubbleBoxInst.instanceColor.needsUpdate = true;
+  };
+
+  const spawnCarExplosionParts = (x: number, y: number, z: number, bodyColorHex: number) => {
+    if (physicsMode !== 'physics') return;
+    const charred = new THREE.Color(bodyColorHex).multiplyScalar(0.55).getHex();
+    const parts: Array<[number, number, number, number, number, number, number]> = [
+      // [ox, oy, oz, sx, sy, sz, color]
+      [0, 0.9, 1.5, 1.65, 0.18, 1.45, bodyColorHex], // Hood
+      [0, 0.85, -1.6, 1.6, 0.2, 1.15, bodyColorHex], // Trunk lid
+      [1.05, 0.75, 0.1, 0.16, 0.85, 1.35, bodyColorHex], // Right door
+      [-1.05, 0.75, 0.1, 0.16, 0.85, 1.35, bodyColorHex], // Left door
+      [0, 0.55, 0, 1.85, 0.45, 3.8, charred], // Charred chassis frame
+      [0, 0.42, 2.1, 1.9, 0.34, 0.36, 0x262b36], // Front bumper
+      [0, 0.42, -2.1, 1.9, 0.34, 0.36, 0x262b36], // Rear bumper
+      [0, 1.38, -0.1, 1.55, 0.16, 1.75, charred], // Roof panel
+    ];
+    for (let i = 0; i < parts.length; i++) {
+      const [ox, oy, oz, sx, sy, sz, col] = parts[i];
+      const ang = Math.atan2(oz, ox) + (Math.random() - 0.5) * 0.9;
+      const spd = 7 + Math.random() * 14;
+      spawnRubbleBox(
+        x + ox,
+        y + oy,
+        z + oz,
+        Math.cos(ang) * spd,
+        9.5 + Math.random() * 11.5,
+        Math.sin(ang) * spd,
+        sx,
+        sy,
+        sz,
+        col,
+        13 + Math.random() * 4,
+        0.38,
+      );
+    }
+    if (rubbleBoxInst.instanceColor) rubbleBoxInst.instanceColor.needsUpdate = true;
+
+    // Launch all 4 tires bouncing down the street!
+    const wheelOffsets: Array<[number, number]> = [
+      [-1.0, 1.35],
+      [1.0, 1.35],
+      [-1.0, -1.35],
+      [1.0, -1.35],
+    ];
+    for (const [wx, wz] of wheelOffsets) {
+      const idx = carWheelCursor;
+      const w = carWheels[idx];
+      carWheelCursor = (carWheelCursor + 1) % MAX_CAR_WHEELS;
+      w.active = true;
+      w.settled = false;
+      w.age = 0;
+      w.life = 13 + Math.random() * 4;
+      const gY = sampleGroundHeight(x + wx, z + wz);
+      w.halfH = 0.42;
+      w.x = x + wx;
+      w.y = Math.max(gY + 0.45, y + 0.55);
+      w.z = z + wz;
+      const ang = Math.atan2(wz, wx) + (Math.random() - 0.5) * 0.7;
+      const spd = 11 + Math.random() * 15;
+      w.vx = Math.cos(ang) * spd;
+      w.vy = 8.5 + Math.random() * 9.5;
+      w.vz = Math.sin(ang) * spd;
+      w.rx = Math.random() * 6;
+      w.ry = Math.random() * 6;
+      w.rz = Math.random() * 6;
+      w.vrx = 12 + Math.random() * 12;
+      w.vry = (Math.random() - 0.5) * 6;
+      w.vrz = (Math.random() - 0.5) * 8;
+      w.sx = 1;
+      w.sy = 1;
+      w.sz = 1;
+      w.restitution = 0.54;
     }
   };
 
@@ -516,8 +793,9 @@ export function createDestructionFx(scene: THREE.Scene): DestructionFxSystem {
       d.x += d.vx * dt;
       d.y += d.vy * dt;
       d.z += d.vz * dt;
-      if (d.y < 0.2) {
-        d.y = 0.2;
+      const gY = sampleGroundHeight(d.x, d.z) + Math.max(0.18, d.sy * 0.3);
+      if (d.y < gY) {
+        d.y = gY;
         d.vy = Math.abs(d.vy) * 0.42;
         d.vx *= 0.72;
         d.vz *= 0.72;
@@ -537,6 +815,63 @@ export function createDestructionFx(scene: THREE.Scene): DestructionFxSystem {
     if (debDirty) {
       debInst.instanceMatrix.needsUpdate = true;
     }
+
+    // Update Heavy Physics Rubble (Building slabs/girders & Car Parts) — strictly rests on top of ground/crater!
+    const stepRubblePool = (pool: RubbleChunk[], inst: THREE.InstancedMesh) => {
+      let dirty = false;
+      for (let i = 0; i < pool.length; i++) {
+        const r = pool[i];
+        if (!r.active) continue;
+        dirty = true;
+        r.age += dt;
+        if (r.age >= r.life) {
+          r.active = false;
+          inst.setMatrixAt(i, hiddenMat);
+          continue;
+        }
+        const floorY = sampleGroundHeight(r.x, r.z) + r.halfH;
+        if (!r.settled) {
+          r.vy -= 28 * dt;
+          r.x += r.vx * dt;
+          r.y += r.vy * dt;
+          r.z += r.vz * dt;
+          if (r.y <= floorY) {
+            r.y = floorY;
+            if (Math.abs(r.vy) < 1.35 && Math.hypot(r.vx, r.vz) < 0.85) {
+              r.vy = 0;
+              r.vx = 0;
+              r.vz = 0;
+              r.vrx = 0;
+              r.vry = 0;
+              r.vrz = 0;
+              r.settled = true;
+            } else {
+              r.vy = Math.abs(r.vy) * r.restitution;
+              r.vx *= 0.66;
+              r.vz *= 0.66;
+              r.vrx *= 0.58;
+              r.vry *= 0.58;
+              r.vrz *= 0.58;
+            }
+          }
+          r.rx += r.vrx * dt;
+          r.ry += r.vry * dt;
+          r.rz += r.vrz * dt;
+        } else if (r.y > floorY + 0.08) {
+          // If a new crater opens beneath resting rubble, wake it up so it tumbles down into the pit!
+          r.settled = false;
+        }
+        const fade = r.age > r.life - 2.2 ? Math.max(0.01, (r.life - r.age) / 2.2) : 1;
+        dummy.position.set(r.x, Math.max(floorY, r.y), r.z);
+        dummy.rotation.set(r.rx, r.ry, r.rz);
+        dummy.scale.set(r.sx * fade, r.sy * fade, r.sz * fade);
+        dummy.updateMatrix();
+        inst.setMatrixAt(i, dummy.matrix);
+      }
+      if (dirty) inst.instanceMatrix.needsUpdate = true;
+    };
+    stepRubblePool(rubbleBoxes, rubbleBoxInst);
+    stepRubblePool(carWheels, carWheelInst);
   };
 
   return {
@@ -547,12 +882,16 @@ export function createDestructionFx(scene: THREE.Scene): DestructionFxSystem {
       return hitstopTimer;
     },
     addTrauma,
+    setPhysicsMode,
+    setGroundHeightSampler,
     spawnExplosion,
     spawnDebrisBurst,
+    spawnBuildingCollapseRubble,
+    spawnCarExplosionParts,
     sampleCameraShake,
     update,
     dispose: () => {
-      scene.remove(coreInst, fireInst, smokeInst, swInst, debInst, flashLight);
+      scene.remove(coreInst, fireInst, smokeInst, swInst, debInst, rubbleBoxInst, carWheelInst, flashLight);
       sphereGeo.dispose();
       coreMat.dispose();
       fireMat.dispose();
@@ -561,6 +900,10 @@ export function createDestructionFx(scene: THREE.Scene): DestructionFxSystem {
       swMat.dispose();
       debGeo.dispose();
       debMat.dispose();
+      rubbleBoxGeo.dispose();
+      rubbleBoxMat.dispose();
+      carWheelGeo.dispose();
+      carWheelMat.dispose();
     },
   };
 }

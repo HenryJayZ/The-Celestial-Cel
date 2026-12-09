@@ -1,9 +1,32 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createGameEngine, GameEngineAPI } from './engine/gameEngine';
-import { AtmospherePreset, HudSnapshot, KeyBindings, UpgradeState } from './game/types';
+import {
+  AtmospherePreset,
+  CheatState,
+  DifficultyMode,
+  DistrictId,
+  EarthZoneMode,
+  GraphicsSettings,
+  HudSnapshot,
+  KeyBindings,
+  MiniTaskId,
+  MobileControlsMode,
+  MobileHudLayout,
+  QualityPreset,
+  UpgradeState,
+  WeatherType,
+} from './game/types';
 import { TitleOverlay } from './components/TitleOverlay';
 import { GameHUD } from './components/GameHUD';
-import { ControlsModal, MissionsUpgradesModal, PauseOutcomeModal } from './components/Modals';
+import { CheatMenu } from './components/CheatMenu';
+import { OfflineIndicator } from './components/PWAInstallBanner';
+import {
+  ControlsModal,
+  EarthEntryModal,
+  MissionsUpgradesModal,
+  PauseOutcomeModal,
+  ProceduralEdgeModal,
+} from './components/Modals';
 
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -12,6 +35,8 @@ export default function App() {
   const [hud, setHud] = useState<HudSnapshot | null>(null);
   const [missionsOpen, setMissionsOpen] = useState(false);
   const [controlsOpen, setControlsOpen] = useState(false);
+  const [waypointsOpen, setWaypointsOpen] = useState(false);
+  const [hudLayoutEditorOpen, setHudLayoutEditorOpen] = useState(false);
   const [uiVersion, setUiVersion] = useState(0);
 
   // Mount WebGLRenderer & 3D GameEngine ONCE inside isolated sibling mountRef
@@ -27,6 +52,12 @@ export default function App() {
     const params = new URLSearchParams(window.location.search);
     if (params.get('autostart') === '1') {
       engine.startGame();
+      const d = params.get('district');
+      if (d === 'oldtown' || d === 'lantern') engine.teleportToDistrict('LANTERN WARD');
+      else if (d === 'vice' || d === 'solaris') engine.teleportToDistrict('SOLARIS STRIP');
+      else if (d === 'oakwood' || d === 'verdant') engine.teleportToDistrict('VERDANT HILLS');
+      else if (d === 'harbor' || d === 'ironport') engine.teleportToDistrict('IRONPORT DOCKS');
+      if (params.get('mobile') === '1') engine.setMobileControlsMode('on');
     }
 
     return () => {
@@ -45,11 +76,69 @@ export default function App() {
 
   const handleSetAtmosphere = useCallback((preset: AtmospherePreset) => {
     engineRef.current?.setAtmosphere(preset);
+    setUiVersion((v) => v + 1);
+  }, []);
+
+  const handleSetWeather = useCallback((weather: WeatherType | 'auto') => {
+    engineRef.current?.setWeather(weather);
+    setUiVersion((v) => v + 1);
+  }, []);
+
+  const handleSetQuality = useCallback((quality: QualityPreset) => {
+    engineRef.current?.setQuality(quality);
+    setUiVersion((v) => v + 1);
+  }, []);
+
+  const handleUpdateGraphics = useCallback((partial: Partial<GraphicsSettings>) => {
+    engineRef.current?.setGraphicsSettings(partial);
+    setUiVersion((v) => v + 1);
+  }, []);
+
+  const handleSetMobileControlsMode = useCallback((mode: MobileControlsMode) => {
+    engineRef.current?.setMobileControlsMode(mode);
+    setUiVersion((v) => v + 1);
+  }, []);
+
+  const handleSetDifficulty = useCallback((mode: DifficultyMode) => {
+    engineRef.current?.setDifficulty(mode);
+    setUiVersion((v) => v + 1);
+  }, []);
+
+  const handleClearProps = useCallback(() => {
+    engineRef.current?.clearProps();
   }, []);
 
   const handleTriggerPower = useCallback(
-    (slot: 'laser' | 'tendrils' | 'bioSlam' | 'devastator' | 'flight' | 'parry' | 'dodge' | 'hijack') => {
+    (
+      slot:
+        | 'laser'
+        | 'superLaser'
+        | 'tendrils'
+        | 'bioSlam'
+        | 'devastator'
+        | 'flight'
+        | 'parry'
+        | 'dodge'
+        | 'hijack'
+        | 'telekinesis'
+        | 'lockOn',
+    ) => {
       engineRef.current?.triggerPower(slot);
+    },
+    [],
+  );
+
+  const handleMobileMove = useCallback((moveX: number, moveY: number) => {
+    engineRef.current?.setMobileInput(moveX, moveY);
+  }, []);
+
+  const handleMobileLook = useCallback((dx: number, dy: number) => {
+    engineRef.current?.addMobileLook(dx, dy);
+  }, []);
+
+  const handleMobileAction = useCallback(
+    (action: 'jump' | 'melee' | 'swing' | 'laser' | 'superLaser' | 'heal' | 'sneak' | 'sprint', active: boolean) => {
+      engineRef.current?.setMobileAction(action, active);
     },
     [],
   );
@@ -59,51 +148,289 @@ export default function App() {
     setUiVersion((v) => v + 1);
   }, []);
 
+  const handleResetSingleKeybind = useCallback((action: keyof KeyBindings) => {
+    engineRef.current?.resetSingleKeybind(action);
+    setUiVersion((v) => v + 1);
+  }, []);
+
+  const handleResetAllKeybinds = useCallback(() => {
+    engineRef.current?.resetKeybinds();
+    setUiVersion((v) => v + 1);
+  }, []);
+
   const handleBuyUpgrade = useCallback((key: keyof UpgradeState) => {
     engineRef.current?.purchaseUpgrade(key);
     setUiVersion((v) => v + 1);
   }, []);
 
+  const handleBuyLimitBreak = useCallback(() => {
+    engineRef.current?.buyLimitBreak();
+    setUiVersion((v) => v + 1);
+  }, []);
+
+  const handleJumpToMissionChapter = useCallback((chapter: number) => {
+    engineRef.current?.jumpToMissionChapter(chapter);
+    setUiVersion((v) => v + 1);
+  }, []);
+
+  const handleStartMiniTask = useCallback((id: MiniTaskId) => {
+    engineRef.current?.startMiniTask(id, true);
+    setUiVersion((v) => v + 1);
+  }, []);
+
+  const handleTeleportDistrict = useCallback(
+    (district: Exclude<DistrictId, 'OCEAN' | 'STRATOSPHERE' | 'DEEP SPACE'>) => {
+      engineRef.current?.teleportToDistrict(district);
+    },
+    [],
+  );
+
+  const handleToggleCheat = useCallback((key: keyof CheatState) => {
+    engineRef.current?.toggleCheat(key);
+  }, []);
+
+  const handleSetDarkCelActive = useCallback((active: boolean) => {
+    engineRef.current?.setDarkCelActive(active);
+    setUiVersion((v) => v + 1);
+  }, []);
+
+  const handleReplayAbsorptionCutscene = useCallback(() => {
+    engineRef.current?.replayAbsorptionCutscene();
+  }, []);
+
+  const handleSkipCutscene = useCallback(() => {
+    engineRef.current?.skipCutscene();
+  }, []);
+
+  const handleWarpToShadowCel = useCallback(() => {
+    engineRef.current?.warpToShadowCel();
+  }, []);
+
+  const handleEnterSpace = useCallback(() => {
+    engineRef.current?.enterSpace();
+  }, []);
+
+  const handleReturnToCity = useCallback(() => {
+    engineRef.current?.returnToCity();
+  }, []);
+
+  const handleRestorePlanets = useCallback(() => {
+    engineRef.current?.restorePlanets();
+  }, []);
+
+  const handleSetWantedLevel = useCallback((stars: number) => {
+    engineRef.current?.setWantedLevel(stars);
+  }, []);
+
+  const handleHealFull = useCallback(() => {
+    engineRef.current?.healFull();
+  }, []);
+
+  const handleMaxUpgrades = useCallback(() => {
+    engineRef.current?.maxUpgrades();
+    setUiVersion((v) => v + 1);
+  }, []);
+
+  const handleTeleportWaypoint = useCallback((id: string) => {
+    engineRef.current?.teleportSpaceWaypoint(id);
+  }, []);
+
+  const handleWarpToTargetStar = useCallback(() => {
+    engineRef.current?.warpToTargetStar();
+  }, []);
+
+  const handleChooseEarthMode = useCallback((mode: EarthZoneMode) => {
+    engineRef.current?.chooseEarthEntryMode(mode);
+    setWaypointsOpen(false);
+  }, []);
+
+  const handleReturnToOrbit = useCallback(() => {
+    engineRef.current?.returnToOrbitFromPlanet();
+  }, []);
+
+  const handleToggleSpacePowerMode = useCallback(() => {
+    engineRef.current?.toggleSpacePowerMode();
+  }, []);
+
+  const handleSkipDeathSequence = useCallback(() => {
+    engineRef.current?.skipDeathSequence();
+  }, []);
+
+  const handleSelectVillainMission = useCallback((chapter: number) => {
+    engineRef.current?.selectVillainMission(chapter);
+    setUiVersion((v) => v + 1);
+  }, []);
+
+  const handleWarpToSingularityBoss = useCallback(() => {
+    engineRef.current?.warpToSingularityBoss();
+    setUiVersion((v) => v + 1);
+  }, []);
+
+  const handleUpdateMobileHudLayout = useCallback((layout: MobileHudLayout) => {
+    engineRef.current?.setMobileHudLayout(layout);
+    setUiVersion((v) => v + 1);
+  }, []);
+
+  const handleResetMobileHudLayout = useCallback(() => {
+    engineRef.current?.resetMobileHudLayout();
+    setUiVersion((v) => v + 1);
+  }, []);
+
+  const handleKeepGoingProceduralEarth = useCallback(() => {
+    engineRef.current?.keepGoingProceduralEarth();
+  }, []);
+
+  const handleReturnToCityFromPrompt = useCallback(() => {
+    engineRef.current?.returnToCityFromPrompt();
+  }, []);
+
+  const handleReturnToSpaceFromPrompt = useCallback(() => {
+    engineRef.current?.returnToSpaceFromPrompt();
+  }, []);
+
+  const handleClearAllData = useCallback(() => {
+    engineRef.current?.clearAllSaveData();
+    setMissionsOpen(false);
+    setControlsOpen(false);
+    setWaypointsOpen(false);
+    setHudLayoutEditorOpen(false);
+    setUiVersion((v) => v + 1);
+  }, []);
+
+  const uiBlocked = Boolean(
+    missionsOpen ||
+      controlsOpen ||
+      waypointsOpen ||
+      hudLayoutEditorOpen ||
+      hud?.earthEntryChoiceOpen ||
+      hud?.proceduralEdgePromptOpen,
+  );
+
+  useEffect(() => {
+    if (!hud?.inSpace || hud?.landedPlanetId) {
+      setWaypointsOpen(false);
+    }
+  }, [hud?.inSpace, hud?.landedPlanetId]);
+
+  useEffect(() => {
+    engineRef.current?.setUiBlocked(uiBlocked);
+  }, [uiBlocked]);
+
+  useEffect(() => {
+    if (!missionsOpen && !controlsOpen && !waypointsOpen && !hudLayoutEditorOpen) return;
+    const onEscape = (e: KeyboardEvent) => {
+      if (e.code !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (hudLayoutEditorOpen) setHudLayoutEditorOpen(false);
+      else if (controlsOpen) setControlsOpen(false);
+      else if (missionsOpen) setMissionsOpen(false);
+      else if (waypointsOpen) setWaypointsOpen(false);
+    };
+    window.addEventListener('keydown', onEscape);
+    return () => window.removeEventListener('keydown', onEscape);
+  }, [missionsOpen, controlsOpen, waypointsOpen, hudLayoutEditorOpen]);
+
   const engine = engineRef.current;
   const saveData = engine ? engine.getSaveData() : null;
   const missions = engine ? engine.getMissions() : [];
+  const miniTasks = engine ? engine.getMiniTasks() : [];
 
   return (
-    <div className="relative w-full h-full overflow-hidden bg-[#07060d]" data-ui-rev={uiVersion}>
+    <div
+      className="relative w-full h-full overflow-hidden bg-[#07060d]"
+      data-ui-rev={uiVersion}
+      data-game-phase={hud?.phase ?? 'boot'}
+    >
       {/* Isolated WebGL Viewport — never re-mounted by HUD updates */}
       <div ref={mountRef} className="fixed inset-0 w-full h-full" />
+
+      <OfflineIndicator />
 
       {hud && hud.phase === 'title' && (
         <TitleOverlay
           atmosphere={hud.atmosphere}
-          bestScore={hud.bestScore}
+          quality={hud.quality}
+          difficulty={hud.difficulty}
+          keybinds={hud.keybinds}
           onStart={handleStart}
           onSetAtmosphere={handleSetAtmosphere}
+          onSetQuality={handleSetQuality}
+          onSetDifficulty={handleSetDifficulty}
           onOpenControls={() => setControlsOpen(true)}
         />
       )}
 
-      {hud && hud.phase === 'playing' && (
+      {hud && (hud.phase === 'playing' || hud.phase === 'dying' || hud.phase === 'cutscene') && (
         <GameHUD
           hud={hud}
           onAttachMinimap={handleAttachMinimap}
           onTriggerPower={handleTriggerPower}
-          onCycleAtmosphere={handleSetAtmosphere}
-          onCycleWeather={() => engineRef.current?.cycleWeather()}
-          onToggleMute={() => engineRef.current?.toggleMute()}
-          onToggleView={() => engineRef.current?.toggleFirstPerson()}
           onTogglePhoto={() => engineRef.current?.togglePhotoMode()}
           onOpenMissions={() => setMissionsOpen(true)}
           onOpenSettings={() => setControlsOpen(true)}
+          onCancelMiniTask={() => engineRef.current?.cancelMiniTask()}
           onPause={() => engineRef.current?.togglePause()}
+          onMobileMove={handleMobileMove}
+          onMobileLook={handleMobileLook}
+          onMobileAction={handleMobileAction}
+          onSkipCutscene={handleSkipCutscene}
+          onSkipDeathSequence={handleSkipDeathSequence}
+          onToggleSpacePowerMode={handleToggleSpacePowerMode}
+          onReturnToCity={handleReturnToCity}
+          onRestorePlanets={handleRestorePlanets}
+          waypointsOpen={waypointsOpen}
+          onToggleWaypoints={() => setWaypointsOpen((v) => !v)}
+          onTeleportWaypoint={handleTeleportWaypoint}
+          onWarpToTargetStar={handleWarpToTargetStar}
+          onReturnToOrbit={handleReturnToOrbit}
+          hudLayoutEditorOpen={hudLayoutEditorOpen}
+          onOpenHudLayoutEditor={() => setHudLayoutEditorOpen(true)}
+          onCloseHudLayoutEditor={() => setHudLayoutEditorOpen(false)}
+          onUpdateMobileHudLayout={handleUpdateMobileHudLayout}
+          onResetMobileHudLayout={handleResetMobileHudLayout}
         />
       )}
+
+      {hud && hud.cheatUnlocked && saveData && (
+        <CheatMenu
+          hud={hud}
+          missions={missions}
+          upgrades={saveData.upgrades}
+          onToggleCheat={handleToggleCheat}
+          onSetDarkCelActive={handleSetDarkCelActive}
+          onReplayAbsorptionCutscene={handleReplayAbsorptionCutscene}
+          onWarpToShadowCel={handleWarpToShadowCel}
+          onJumpToMissionChapter={handleJumpToMissionChapter}
+          onEnterSpace={handleEnterSpace}
+          onReturnToCity={handleReturnToCity}
+          onChooseEarthMode={handleChooseEarthMode}
+          onRestorePlanets={handleRestorePlanets}
+          onSetWantedLevel={handleSetWantedLevel}
+          onHealFull={handleHealFull}
+          onMaxUpgrades={handleMaxUpgrades}
+        />
+      )}
+
+      <EarthEntryModal
+        open={Boolean(hud?.earthEntryChoiceOpen && hud.phase === 'playing')}
+        onChooseMode={handleChooseEarthMode}
+      />
+
+      <ProceduralEdgeModal
+        open={Boolean(hud?.proceduralEdgePromptOpen && hud.phase === 'playing')}
+        onKeepGoing={handleKeepGoingProceduralEarth}
+        onReturnToCity={handleReturnToCityFromPrompt}
+        onReturnToSpace={handleReturnToSpaceFromPrompt}
+      />
 
       {hud && (
         <PauseOutcomeModal
           hud={hud}
           onResume={() => engineRef.current?.togglePause()}
-          onRestart={() => engineRef.current?.restartRun()}
+          onRespawnCheckpoint={() => engineRef.current?.respawnCheckpoint()}
+          onOpenSettings={() => setControlsOpen(true)}
+          onOpenMissions={() => setMissionsOpen(true)}
           onTitle={() => engineRef.current?.returnToTitle()}
         />
       )}
@@ -112,10 +439,29 @@ export default function App() {
         <MissionsUpgradesModal
           open={missionsOpen}
           missions={missions}
+          miniTasks={miniTasks}
           activeMissionId={hud?.activeMissionId ?? null}
+          activeMiniTaskId={hud?.miniTask?.id ?? null}
           save={saveData}
-          onSelectMission={(id) => engineRef.current?.selectMission(id)}
+          villainArc={
+            hud?.villainArc ?? {
+              active: false,
+              chapter: 1,
+              totalChapters: 45,
+              title: 'CH.1',
+              objective: '',
+              progress: 0,
+              target: 1,
+              completedCount: 0,
+            }
+          }
+          onSelectMission={(id, teleport) => engineRef.current?.selectMission(id, teleport)}
+          onSelectVillainMission={handleSelectVillainMission}
+          onWarpToSingularityBoss={handleWarpToSingularityBoss}
+          onStartMiniTask={handleStartMiniTask}
+          onTeleportDistrict={handleTeleportDistrict}
           onBuyUpgrade={handleBuyUpgrade}
+          onBuyLimitBreak={handleBuyLimitBreak}
           onClose={() => setMissionsOpen(false)}
         />
       )}
@@ -123,8 +469,41 @@ export default function App() {
       {saveData && (
         <ControlsModal
           open={controlsOpen}
-          keybinds={saveData.keybinds}
+          keybinds={hud?.keybinds ?? saveData.keybinds}
+          quality={hud?.quality ?? saveData.quality}
+          graphics={hud?.graphics ?? saveData.graphics}
+          atmosphere={hud?.atmosphere ?? saveData.atmosphere}
+          weather={hud?.weather ?? 'clear'}
+          weatherAuto={hud?.weatherAuto ?? true}
+          isFirstPerson={hud?.isFirstPerson ?? false}
+          muted={hud?.muted ?? false}
+          mobileControlsMode={hud?.mobileControlsMode ?? saveData.mobileControlsMode}
+          difficulty={hud?.difficulty ?? saveData.difficulty}
+          onSetQuality={handleSetQuality}
+          onUpdateGraphics={handleUpdateGraphics}
+          onSetAtmosphere={handleSetAtmosphere}
+          onSetWeather={handleSetWeather}
+          onToggleView={() => engineRef.current?.toggleFirstPerson()}
+          onTogglePhoto={() => {
+            setControlsOpen(false);
+            engineRef.current?.togglePhotoMode();
+          }}
+          onToggleMute={() => {
+            engineRef.current?.toggleMute();
+            setUiVersion((v) => v + 1);
+          }}
+          onSetMobileControlsMode={handleSetMobileControlsMode}
+          onOpenHudLayoutEditor={() => {
+            if (hud?.phase === 'title') handleStart();
+            handleSetMobileControlsMode('on');
+            setHudLayoutEditorOpen(true);
+          }}
+          onSetDifficulty={handleSetDifficulty}
+          onClearProps={handleClearProps}
+          onClearAllData={handleClearAllData}
           onRemap={handleRemap}
+          onResetSingleKeybind={handleResetSingleKeybind}
+          onResetAllKeybinds={handleResetAllKeybinds}
           onClose={() => setControlsOpen(false)}
         />
       )}

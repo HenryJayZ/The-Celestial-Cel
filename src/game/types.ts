@@ -1,23 +1,146 @@
-export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover' | 'victory';
+export type GamePhase = 'title' | 'playing' | 'paused' | 'dying' | 'gameover' | 'victory' | 'cutscene';
 
 export type AtmospherePreset = 'dusk' | 'night_rain' | 'day';
 
 export type WeatherType = 'clear' | 'fog' | 'rain' | 'storm';
 
-export type PedestrianAiState = 'stroll' | 'watch' | 'panic_flee' | 'knockdown';
+export type QualityPreset = 'low' | 'medium' | 'high' | 'ultra' | 'max' | 'custom';
 
-export type DistrictId = 'MIDTOWN' | 'VICE STRIP' | 'OAKWOOD SUBURBS' | 'HARBOR DOCKS' | 'OLD TOWN' | 'OCEAN';
+export type WaterQuality = 'standard' | 'high' | 'ultra';
+
+export type DestructionPhysicsMode = 'optimized' | 'physics';
+
+export type MobileControlsMode = 'auto' | 'on' | 'off';
+
+export type MobileMovementMode = 'dpad' | 'joystick_locked' | 'joystick_unlocked';
+
+export type MobileButtonId =
+  | 'movement'
+  | 'jump'
+  | 'sneak'
+  | 'laser'
+  | 'superLaser'
+  | 'flight'
+  | 'swing'
+  | 'melee'
+  | 'heal'
+  | 'tk'
+  | 'smash'
+  | 'act';
+
+export interface MobileButtonSlot {
+  xPct: number; // 0..100 viewport horizontal anchor
+  yPct: number; // 0..100 viewport vertical anchor (from top)
+  scale: number; // 0.65..1.5
+}
+
+export interface MobileHudLayout {
+  movementMode: MobileMovementMode;
+  globalScale: number;
+  slots: Record<MobileButtonId, MobileButtonSlot>;
+}
+
+export type SpacePowerMode = 'space' | 'earth';
+
+export type DifficultyMode = 'normal' | 'insane';
+
+export interface CheatState {
+  godMode: boolean;
+  noCooldowns: boolean;
+  oneHitKill: boolean;
+  superSpeed: boolean;
+}
+
+export interface SpacePlanetLabel {
+  id: string;
+  name: string;
+  x: number; // 0..1 viewport
+  y: number;
+  distance: number;
+  integrity: number;
+  sliced: boolean;
+  category: 'star' | 'planet' | 'gas' | 'moon' | 'blackhole';
+}
+
+export interface SpaceWaypoint {
+  id: string;
+  name: string;
+  category: 'star' | 'planet' | 'gas' | 'moon' | 'blackhole' | 'belt' | 'galaxy';
+  distance: number;
+  x: number;
+  y: number;
+  z: number;
+}
+
+export type EarthZoneMode = 'horizon_city' | 'procedural_earth';
+
+export type CutsceneVariant = 'absorption' | 'singularity_ending';
+
+export interface CutsceneState {
+  active: boolean;
+  progress: number; // 0..1
+  title: string;
+  subtitle: string;
+  variant?: CutsceneVariant;
+}
+
+export interface GraphicsSettings {
+  resolutionScale: number;        // 0.5 .. 1.25 internal render scale
+  fov: number;                    // 55 .. 105 degrees
+  renderDistance: number;         // 320 .. 100000 meters (x100 in space)
+  textureRenderDistance: number;  // 200 .. 2200 meters (building/entity far texture sharpness & anisotropy)
+  bloomIntensity: number;         // 0.0 .. 0.85
+  ambientOcclusion: 'off' | 'low' | 'high';
+  shadowQuality: 'off' | 'low' | 'medium' | 'high';
+  waterQuality: WaterQuality;
+  destructionPhysics: DestructionPhysicsMode;
+  crowdDensity: number;           // 0.35 .. 1.0
+  showOrbitLines: boolean;        // Toggle Keplerian planetary/lunar/galactic orbit rings in space
+}
+
+export type PedestrianAiState =
+  | 'stroll'
+  | 'cheer'
+  | 'watch'
+  | 'snitch_call'
+  | 'panic_flee'
+  | 'knockdown'
+  | 'dead';
+
+export type DistrictId =
+  | 'APEX CORE'
+  | 'SOLARIS STRIP'
+  | 'VERDANT HILLS'
+  | 'IRONPORT DOCKS'
+  | 'LANTERN WARD'
+  | 'OCEAN'
+  | 'STRATOSPHERE'
+  | 'DEEP SPACE';
 
 export type EnemyKind =
-  | 'enforcer'      // Street trooper / tactical police chaser
-  | 'sniper_drone'  // Kiter / ranged aerial hunter
-  | 'riot_charger'  // Line-of-sight heavy charger
-  | 'boss_titan'    // Midtown: Titan Breaker (Front energy shield - flank, bio-slam, or laser-overheat)
-  | 'boss_valkyrie' // Vice Strip: Valkyrie Harpy (Aerial gunship - laser eyes / tether turbine)
-  | 'boss_behemoth' // Oakwood: Apex Behemoth (Heavy juggernaut - parry blue telegraph or slam)
-  | 'boss_eclipse'; // Harbor: Eclipse Vortex (Reactor shield - shatter pylons then annihilate)
+  | 'enforcer'       // Street trooper / tactical police chaser
+  | 'sniper_drone'   // Kiter / ranged aerial hunter
+  | 'riot_charger'   // Line-of-sight heavy charger
+  | 'boss_titan'     // Ch.1 Midtown: Titan Breaker (Front energy shield - flank, bio-slam, or laser-overheat)
+  | 'boss_valkyrie'  // Ch.2 Vice Strip: Valkyrie Harpy (Aerial gunship - laser eyes / tether turbine)
+  | 'boss_behemoth'  // Ch.3 Oakwood: Apex Behemoth (Heavy juggernaut - parry blue telegraph or slam)
+  | 'boss_eclipse'   // Ch.4 Harbor: Eclipse Vortex (Reactor shield - shatter pylons then annihilate)
+  | 'boss_oni'       // Ch.5 Old Town: Crimson Shogun Oni (Mirror armor - immune to laser eyes, break with melee/bio-slam/parry)
+  | 'boss_leviathan' // Ch.6 Harbor Sky: Sky Leviathan Rex (Winged beast - resists melee, melt with lasers/tendrils)
+  | 'boss_phantom'   // Ch.7 Vice Strip: Neon Wraith Seraph (Phase shield - shatter cloak with bio-slam/devastator/parry)
+  | 'boss_overlord'  // Ch.8 Midtown Spire: Archon Zero (4 Pylons + rotating adaptive power immunity)
+  | 'boss_shadow_cel' // Ch.55 Grand Finale: Shadow Cel (Double-stat dark mirror clone of Cel)
+  | 'boss_singularity'; // Villain Arc Ch.45 Finale: Singularity inside Cel's Singularity event horizon
 
-export type BossMechanicPhase = 'normal' | 'shielded' | 'airborne' | 'staggered' | 'pylon_shield';
+export type BossMechanicPhase =
+  | 'normal'
+  | 'shielded'
+  | 'airborne'
+  | 'staggered'
+  | 'pylon_shield'
+  | 'laser_immune'
+  | 'melee_immune'
+  | 'phase_shield';
 
 export type TelegraphType = 'none' | 'parry_blue' | 'dodge_red';
 
@@ -47,14 +170,25 @@ export type HeroAnimState =
   | 'fly_cruise'
   | 'fly_boost'
   | 'laser_eyes'
+  | 'super_laser_charge'
+  | 'super_laser_fire'
   | 'melee_1'
   | 'melee_2'
   | 'melee_3'
+  | 'melee_4_slam'
+  | 'melee_dropkick'
+  | 'melee_uppercut'
+  | 'melee_launch_kick'
+  | 'melee_charge'
   | 'parry'
+  | 'kneel_heal'
+  | 'telekinesis'
   | 'devastator'
   | 'vehicle_enter'
   | 'driving'
-  | 'vehicle_exit';
+  | 'vehicle_exit'
+  | 'fallen'
+  | 'panic_cower';
 
 export interface KeyBindings {
   forward: string;
@@ -65,6 +199,8 @@ export interface KeyBindings {
   sprint: string;
   flight: string;
   laserEyes: string;
+  superLaser: string;
+  telekinesis: string;
   tendrils: string;
   bioSlam: string;
   devastator: string;
@@ -85,6 +221,8 @@ export const DEFAULT_KEYBINDS: KeyBindings = {
   sprint: 'ShiftLeft',
   flight: 'KeyR',
   laserEyes: 'KeyE',
+  superLaser: 'AltLeft',
+  telekinesis: 'KeyQ',
   tendrils: 'Digit1',
   bioSlam: 'Digit2',
   devastator: 'Digit3',
@@ -97,17 +235,20 @@ export const DEFAULT_KEYBINDS: KeyBindings = {
 };
 
 export interface UpgradeState {
-  laserPower: number;    // 0..3
-  flightThrust: number;  // 0..3
-  armorPlating: number;  // 0..3
-  bioDevastation: number; // 0..3
+  laserPower: number;     // 0 .. upgradeCap (base 7, +7 per Limit Break to infinity)
+  flightThrust: number;   // 0 .. upgradeCap
+  armorPlating: number;   // 0 .. upgradeCap
+  bioDevastation: number; // 0 .. upgradeCap
 }
 
 export interface MissionDef {
   id: string;
+  chapter: number;
   title: string;
   district: DistrictId;
   briefing: string;
+  storyLog: string;
+  weaknessHint: string;
   bossKind: EnemyKind;
   bossName: string;
   spawnX: number;
@@ -116,57 +257,91 @@ export interface MissionDef {
   completed: boolean;
 }
 
+export type VillainMissionKind =
+  | 'destroy_planets'
+  | 'slice_planets'
+  | 'land_planets'
+  | 'destroy_buildings'
+  | 'defeat_enemies'
+  | 'super_beam_kills'
+  | 'singularity_boss';
+
+export interface VillainMissionDef {
+  id: string;
+  chapter: number; // 1..45
+  title: string;
+  objective: string;
+  briefing: string;
+  kind: VillainMissionKind;
+  targetCount: number;
+  targetPlanetId?: string;
+  rewardCp: number;
+}
+
 export type MiniTaskId =
   | 'oldtown_circuit'
   | 'rooftop_parkour'
   | 'stunt_ramp_challenge'
-  | 'district_delivery';
+  | 'district_delivery'
+  | 'oldtown_demolition'
+  | 'harbor_slalom'
+  | 'oakwood_ridge_run'
+  | 'meteor_drop_challenge'
+  | 'aether_citadel_climb'
+  | 'outskirts_blitz'
+  | 'solaris_sky_dash'
+  | 'ironport_demolition'
+  | 'hero_citizen_rescue'
+  | 'hero_threat_defuse';
 
-export type MiniTaskKind = 'circuit' | 'parkour' | 'stunt' | 'delivery';
+export type MiniTaskKind = 'circuit' | 'parkour' | 'stunt' | 'delivery' | 'demolition' | 'meteor' | 'heroic';
 
 export interface MiniTaskSummary {
   id: MiniTaskId;
-  title: string;
-  subtitle: string;
-  district: DistrictId;
   kind: MiniTaskKind;
+  title: string;
+  district: DistrictId;
   description: string;
-  startX: number;
-  startY: number;
-  startZ: number;
   bestTimeSec: number | null;
-  bestScore: number | null;
+  bestScore: number;
+  startX: number;
+  startZ: number;
 }
 
 export interface MiniTaskHudInfo {
-  active: boolean;
-  id: MiniTaskId | null;
+  id: MiniTaskId;
+  kind: MiniTaskKind;
   title: string;
-  kind: MiniTaskKind | null;
-  status: 'idle' | 'running' | 'completed' | 'failed';
-  elapsedSec: number;
-  timeLimitSec: number | null;
+  district: DistrictId;
   checkpointIndex: number;
-  totalCheckpoints: number;
-  distanceToNextM: number;
-  currentJumpDistM: number;
-  bestJumpDistM: number;
-  targetJumpDistM: number;
-  score: number;
-  bestTimeSec: number | null;
-  bestScore: number | null;
-  summaryText: string;
-  nearbyTaskId: MiniTaskId | null;
-  nearbyTaskTitle: string;
+  checkpointTotal: number;
+  timeRemaining: number;
+  elapsedSec: number;
+  scoreMetric: string;
+  targetX: number;
+  targetY: number;
+  targetZ: number;
 }
 
 export interface SaveData {
   bestScore: number;
   chaosPoints: number;
   upgrades: UpgradeState;
+  upgradeCap: number; // Base 7, increases by +7 per 150,000 Cel Points Limit Break to infinity
   completedMissions: string[];
   keybinds: KeyBindings;
   atmosphere: AtmospherePreset;
+  quality: QualityPreset;
+  graphics: GraphicsSettings;
+  mobileControlsMode: MobileControlsMode;
+  mobileHudLayout?: MobileHudLayout;
+  difficulty: DifficultyMode;
+  cheatUnlocked: boolean;
+  darkCelUnlocked: boolean;
+  darkCelActive: boolean;
+  villainArcChapter?: number;
+  villainArcProgress?: number;
+  villainCompletedMissions?: string[];
   miniTaskBestTimes: Record<string, number>;
   miniTaskBestScores: Record<string, number>;
 }
@@ -175,6 +350,8 @@ export interface AbilityCooldowns {
   laserHeat: number;       // 0..100 heat gauge
   laserOverheated: boolean;
   laserActive: boolean;
+  superLaserCd: number;
+  superLaserMaxCd: number;
   tendrils: number;        // remaining seconds
   tendrilsMax: number;
   bioSlam: number;
@@ -242,11 +419,63 @@ export interface HudSnapshot {
   isWallRunning: boolean;
   isFirstPerson: boolean;
   isDriving: boolean;
+  isPilotingHeli: boolean;
   vehicleLabel: string;
+  vehicleHp: number;
+  vehicleMaxHp: number;
+  heliBigMissileCd: number;
+  heliBigMissileMaxCd: number;
+  superLaserCharge: number; // 0..1
+  superLaserActive: boolean;
+  deathProgress: number;    // 0..1 during GTA 'dying' sequence
+  missionEngaged: boolean;
+  serviceAvailable: boolean;
   isSonicBoom: boolean;
   atmosphere: AtmospherePreset;
   weather: WeatherType;
   weatherAuto: boolean;
+  quality: QualityPreset;
+  graphics: GraphicsSettings;
+  mobileControlsMode: MobileControlsMode;
+  mobileHudLayout: MobileHudLayout;
+  difficulty: DifficultyMode;
+  keybinds: KeyBindings;
+  cheatUnlocked: boolean;
+  cheats: CheatState;
+  darkCelUnlocked: boolean;
+  darkCelActive: boolean;
+  isHealing: boolean;
+  telekinesisActive: boolean;
+  telekinesisLabel: string;
+  inSpace: boolean;
+  spacePowerMode: SpacePowerMode;
+  spaceChoking: boolean;
+  spaceReentryCooldown: number;
+  spaceSpeedLabel: string;
+  nearestPlanetName: string;
+  nearestPlanetIntegrity: number;
+  nearestPlanetSliced: boolean;
+  planetsDestroyed: number;
+  spaceLabels: SpacePlanetLabel[];
+  spaceWaypoints: SpaceWaypoint[];
+  earthMode: EarthZoneMode;
+  landedPlanetId: string | null;
+  landedPlanetName: string;
+  earthEntryChoiceOpen: boolean;
+  proceduralEdgePromptOpen: boolean;
+  singularityArenaActive: boolean;
+  villainArc: {
+    active: boolean;
+    chapter: number;
+    totalChapters: number;
+    title: string;
+    objective: string;
+    progress: number;
+    target: number;
+    completedCount: number;
+  };
+  cutscene: CutsceneState | null;
+  flightAccelTier: number;
   physicsEngine: string;
   panickedNpcCount: number;
   muted: boolean;
@@ -257,10 +486,12 @@ export interface HudSnapshot {
   lockOn: LockOnScreenInfo;
   objective: ObjectiveMarkerInfo;
   activeMissionId: string | null;
+  activeMissionChapter: number;
   activeMissionTitle: string;
   activeMissionHint: string;
   missionsCompleted: number;
   totalMissions: number;
+  upgradeCap: number;
   buildingsToppled: number;
   enemiesDefeated: number;
   promptText: string;
@@ -271,5 +502,5 @@ export interface HudSnapshot {
   playerZ: number;
   playerYaw: number;
   minimapBlips: MinimapBlip[];
-  miniTask: MiniTaskHudInfo;
+  miniTask: MiniTaskHudInfo | null;
 }

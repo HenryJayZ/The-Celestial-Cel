@@ -1,11 +1,18 @@
 import {
   BossMechanicPhase,
   DEFAULT_KEYBINDS,
+  DifficultyMode,
   DistrictId,
   EnemyKind,
+  GraphicsSettings,
   MissionDef,
+  MobileButtonId,
+  MobileControlsMode,
+  MobileHudLayout,
+  QualityPreset,
   SaveData,
   UpgradeState,
+  VillainMissionDef,
 } from './types';
 
 export interface RoadSurface {
@@ -279,41 +286,44 @@ export function getDistrictAt(x: number, z: number): DistrictId {
     x >= ISLAND_BOUNDS.vice.minX - 45 && x <= ISLAND_BOUNDS.vice.maxX + 45 &&
     z >= ISLAND_BOUNDS.vice.minZ - 35 && z <= ISLAND_BOUNDS.vice.maxZ + 35
   ) {
-    return 'VICE STRIP';
+    return 'SOLARIS STRIP';
   }
   if (
     x >= ISLAND_BOUNDS.oakwood.minX - 45 && x <= ISLAND_BOUNDS.oakwood.maxX + 45 &&
     z >= ISLAND_BOUNDS.oakwood.minZ - 35 && z <= ISLAND_BOUNDS.oakwood.maxZ + 35
   ) {
-    return 'OAKWOOD SUBURBS';
+    return 'VERDANT HILLS';
   }
   if (
     x >= ISLAND_BOUNDS.harbor.minX - 35 && x <= ISLAND_BOUNDS.harbor.maxX + 35 &&
     z >= ISLAND_BOUNDS.harbor.minZ - 45 && z <= ISLAND_BOUNDS.harbor.maxZ + 45
   ) {
-    return 'HARBOR DOCKS';
+    return 'IRONPORT DOCKS';
   }
   if (
     x >= ISLAND_BOUNDS.oldtown.minX - 35 && x <= ISLAND_BOUNDS.oldtown.maxX + 35 &&
     z >= ISLAND_BOUNDS.oldtown.minZ - 35 && z <= ISLAND_BOUNDS.oldtown.maxZ + 45
   ) {
-    return 'OLD TOWN';
+    return 'LANTERN WARD';
   }
   if (
     x >= ISLAND_BOUNDS.midtown.minX - 30 && x <= ISLAND_BOUNDS.midtown.maxX + 30 &&
     z >= ISLAND_BOUNDS.midtown.minZ - 30 && z <= ISLAND_BOUNDS.midtown.maxZ + 30
   ) {
-    return 'MIDTOWN';
+    return 'APEX CORE';
   }
   return 'OCEAN';
 }
 
-export const MISSIONS: MissionDef[] = [
+const CORE_MISSIONS: MissionDef[] = [
   {
     id: 'midtown_titan',
-    title: 'BREAK THE AEGI-TITAN',
-    district: 'MIDTOWN',
+    chapter: 1,
+    title: 'CH.1 · BREAK THE AEGIS TITAN',
+    district: 'APEX CORE',
     briefing: 'Hero Division deployed the Titan Breaker mech on Apex Plaza. Melt its front shield with Laser Eyes [E] or flank behind it to shatter its reactor.',
+    storyLog: 'Act I: After breaking containment beneath Horizon Grand Citadel, Cel claims Apex Boulevard. Director Vance scrambles Aegis Titan-09 to wall off the central avenues.',
+    weaknessHint: 'FRONT SHIELD · Melt with Laser Eyes [E] or Flank / Smash [2]',
     bossKind: 'boss_titan',
     bossName: 'AEGIS TITAN-09',
     spawnX: 0,
@@ -323,9 +333,12 @@ export const MISSIONS: MissionDef[] = [
   },
   {
     id: 'vice_valkyrie',
-    title: 'BURN THE VICE VALKYRIE',
-    district: 'VICE STRIP',
-    briefing: 'Strike Gunship Valkyrie patrols the Neon Boardwalk. Fly up [R] and slice its twin turbines with Laser Eyes [E] or Tendrils [1].',
+    chapter: 2,
+    title: 'CH.2 · BURN THE SOLARIS VALKYRIE',
+    district: 'SOLARIS STRIP',
+    briefing: 'Strike Gunship Valkyrie patrols the Solaris Boardwalk. Fly up [R] and slice its twin turbines with Laser Eyes [E] or Whip [1].',
+    storyLog: 'Act I: Word of Apex Core\'s collapse reaches the coastal syndicates. The aerial Valkyrie Harpy locks down Solaris Strip to keep Cel off the eastern towers.',
+    weaknessHint: 'AERIAL GUNSHIP · Ground with Laser Eyes [E] or Whip [1]',
     bossKind: 'boss_valkyrie',
     bossName: 'VALKYRIE HARPY',
     spawnX: 490,
@@ -335,9 +348,12 @@ export const MISSIONS: MissionDef[] = [
   },
   {
     id: 'oakwood_behemoth',
-    title: 'CRUSH APEX BEHEMOTH',
-    district: 'OAKWOOD SUBURBS',
-    briefing: 'The Vanguard Juggernaut locked down Oakwood. Parry [F] its blue charge telegraph or unleash Bio-Slam [2] to stagger its armor.',
+    chapter: 3,
+    title: 'CH.3 · CRUSH APEX BEHEMOTH',
+    district: 'VERDANT HILLS',
+    briefing: 'The Vanguard Juggernaut locked down Verdant Hills. Parry [F] its blue charge telegraph or unleash Smash [2] to stagger its armor.',
+    storyLog: 'Act I: Evacuation sirens wail over Verdant Ridge as Vanguard deploys its living siege engine—the armored Behemoth—to hold the western bridgehead.',
+    weaknessHint: 'HEAVY ARMOR · Parry [F] blue charge or stagger with Smash [2]',
     bossKind: 'boss_behemoth',
     bossName: 'VANGUARD BEHEMOTH',
     spawnX: -485,
@@ -347,9 +363,12 @@ export const MISSIONS: MissionDef[] = [
   },
   {
     id: 'harbor_eclipse',
-    title: 'CONQUER HARBOR REACTOR',
-    district: 'HARBOR DOCKS',
-    briefing: 'Eclipse Core shields the Harbor Terminal. Destroy its 3 outer energy pylons with Laser Eyes [E] to expose the core and claim the city.',
+    chapter: 4,
+    title: 'CH.4 · CONQUER IRONPORT REACTOR',
+    district: 'IRONPORT DOCKS',
+    briefing: 'Eclipse Core shields the Ironport Terminal. Destroy its 3 outer energy pylons with Laser Eyes [E] to expose the core and seize the docks.',
+    storyLog: 'Act I: The city\'s emergency grid reroutes through Ironport Terminal. Shattering Eclipse Vortex\'s outer pylons cuts the Coalition\'s supply line permanently.',
+    weaknessHint: 'PYLON SHIELD · Destroy all 3 orbiting Pylons first',
     bossKind: 'boss_eclipse',
     bossName: 'ECLIPSE VORTEX',
     spawnX: 0,
@@ -357,11 +376,217 @@ export const MISSIONS: MissionDef[] = [
     rewardScore: 8000,
     completed: false,
   },
+  {
+    id: 'oldtown_oni',
+    chapter: 5,
+    title: 'CH.5 · SLAY THE CRIMSON ONI',
+    district: 'LANTERN WARD',
+    briefing: 'Ancient guardian Crimson Shogun Oni awakens at Crimson Lotus Sanctuary. Its Mirror Armor deflects Laser Eyes—break it with Melee, Smash [2], Whip [1], or Parry [F]!',
+    storyLog: 'Act I: Crossing the North Bridge into historic Lantern Ward, Cel disturbs the Crimson Shogun—a towering cyber-oni forged to counter optic heat weapons.',
+    weaknessHint: 'MIRROR ARMOR (LASER IMMUNE) · Use Melee, Smash [2], Whip [1] or Parry [F]',
+    bossKind: 'boss_oni',
+    bossName: 'CRIMSON SHOGUN ONI',
+    spawnX: 50,
+    spawnZ: -522,
+    rewardScore: 9000,
+    completed: false,
+  },
+  {
+    id: 'harbor_leviathan',
+    chapter: 6,
+    title: 'CH.6 · GROUND SKY LEVIATHAN',
+    district: 'IRONPORT DOCKS',
+    briefing: 'Bio-mechanical Sky Leviathan Rex circles the Ironport cranes! Its razor scales resist melee—shred its wings with Laser Eyes [E] and Whip [1].',
+    storyLog: 'Act I: Desperate to stop Cel\'s ascension, Blackwatch unseals Project Leviathan from the deep-water drydock—a winged apex dragon dominating the skyline.',
+    weaknessHint: 'RAZOR SCALES (MELEE RESIST) · Melt with Laser Eyes [E] & Whip [1]',
+    bossKind: 'boss_leviathan',
+    bossName: 'SKY LEVIATHAN REX',
+    spawnX: 95,
+    spawnZ: 515,
+    rewardScore: 10500,
+    completed: false,
+  },
+  {
+    id: 'vice_phantom',
+    chapter: 7,
+    title: 'CH.7 · SHATTER NEON SERAPH',
+    district: 'SOLARIS STRIP',
+    briefing: 'Four-armed Neon Wraith Seraph phases through normal strikes & beams! Detonate Smash [2], Thorns [3], or a Perfect Parry [F] to collapse its phase cloak.',
+    storyLog: 'Act I: In the neon haze of Solaris Strip North, the Syndicate\'s quantum assassin materializes between dimensions to hunt Cel at Mach speeds.',
+    weaknessHint: 'PHASE CLOAK · Shatter with Smash [2], Thorns [3], or Parry [F]',
+    bossKind: 'boss_phantom',
+    bossName: 'NEON WRAITH SERAPH',
+    spawnX: 530,
+    spawnZ: -110,
+    rewardScore: 12000,
+    completed: false,
+  },
+  {
+    id: 'midtown_overlord',
+    chapter: 8,
+    title: 'CH.8 · DETHRONE ARCHON ZERO',
+    district: 'APEX CORE',
+    briefing: 'Supreme Sovereign Archon Zero descends over Apex Core! Destroy its 4 golden pylons, then adapt to its rotating shield immunities to shatter the first Coalition cycle.',
+    storyLog: 'Act I Climax: Archon Zero—the city\'s hidden celestial warden—unveils its four-halo core over Apex Core, triggering the global Five-Island War.',
+    weaknessHint: '4 PYLONS + ADAPTIVE SHIELD · Watch phase banner & switch powers!',
+    bossKind: 'boss_overlord',
+    bossName: 'ARCHON ZERO',
+    spawnX: 0,
+    spawnZ: -185,
+    rewardScore: 14000,
+    completed: false,
+  },
+];
+
+interface ExtraConquestSpec {
+  id: string;
+  title: string;
+  district: Exclude<DistrictId, 'OCEAN' | 'STRATOSPHERE' | 'DEEP SPACE'>;
+  bossKind: Extract<MissionDef['bossKind'], `boss_${string}`>;
+  bossName: string;
+  spawnX: number;
+  spawnZ: number;
+  actLabel: string;
+  storyBeat: string;
+}
+
+const EXTRA_CONQUEST_SPECS: ExtraConquestSpec[] = [
+  // Act I Finale (Ch 9-10)
+  { id: 'c09_oldtown_titan', title: 'BREACH NORTH GATE TITAN', district: 'LANTERN WARD', bossKind: 'boss_titan', bossName: 'BASTION TITAN-12', spawnX: 0, spawnZ: -450, actLabel: 'Act I', storyBeat: 'Blackwatch barricades the Lantern Bridgehead behind a reinforced Bastion Titan to seal Cel out of the northern arcades.' },
+  { id: 'c10_oakwood_valkyrie', title: 'INTERCEPT RIDGE VALKYRIE', district: 'VERDANT HILLS', bossKind: 'boss_valkyrie', bossName: 'SOLAR HARPY PRIME', spawnX: -480, spawnZ: -110, actLabel: 'Act I Finale', storyBeat: 'Solar Harpy Prime sweeps the Verdant skyline with orbital spotlights—bring it down to close Act I.' },
+
+  // Act II: Syndicate Reckoning (Ch 11-20)
+  { id: 'c11_vice_oni', title: 'DUEL THE NEON RONIN', district: 'SOLARIS STRIP', bossKind: 'boss_oni', bossName: 'CHROME SHOGUN MK-II', spawnX: 465, spawnZ: 105, actLabel: 'Act II', storyBeat: 'The Solaris Syndicate hires Chrome Shogun Mk-II, coated in reflective titanium mirrors impervious to optic beams.' },
+  { id: 'c12_midtown_behemoth', title: 'WRECK APEX AVE SIEGE', district: 'APEX CORE', bossKind: 'boss_behemoth', bossName: 'IRONCLAD JUGGERNAUT', spawnX: 115, spawnZ: 45, actLabel: 'Act II', storyBeat: 'An Ironclad Juggernaut stomps down East Apex Avenue crushing traffic in its path to bait Cel into an ambush.' },
+  { id: 'c13_oldtown_leviathan', title: 'HUNT THE SANCTUARY DRAGON', district: 'LANTERN WARD', bossKind: 'boss_leviathan', bossName: 'JADE LEVIATHAN', spawnX: -85, spawnZ: -510, actLabel: 'Act II', storyBeat: 'Drawn by the ancient ley lines beneath Lantern Ward, the Jade Leviathan coils above the western shophouse roofs.' },
+  { id: 'c14_harbor_phantom', title: 'EXORCISE DOCKYARD WRAITH', district: 'IRONPORT DOCKS', bossKind: 'boss_phantom', bossName: 'SPECTER SERAPH-04', spawnX: -95, spawnZ: 470, actLabel: 'Act II', storyBeat: 'Containers vanish in purple lightning along West Pier as Specter Seraph-04 stalks Cel from between dimensions.' },
+  { id: 'c15_oakwood_eclipse', title: 'SHATTER HILLSIDE RELAY', district: 'VERDANT HILLS', bossKind: 'boss_eclipse', bossName: 'SOLARIS VORTEX', spawnX: -540, spawnZ: 115, actLabel: 'Act II', storyBeat: 'Coalition engineers erect a tri-pylon relay atop Verdant South to jam Cel\'s energy field.' },
+  { id: 'c16_vice_titan', title: 'COLLAPSE BOARDWALK WALL', district: 'SOLARIS STRIP', bossKind: 'boss_titan', bossName: 'CASINO AEGIS-X', spawnX: 550, spawnZ: -25, actLabel: 'Act II', storyBeat: 'Casino Aegis-X plants its blast shield across the beachfront promenade to protect the Syndicate vault convoy.' },
+  { id: 'c17_midtown_phantom', title: 'AMBUSH AT GLASS SPIRE', district: 'APEX CORE', bossKind: 'boss_phantom', bossName: 'MIRAGE SERAPH', spawnX: -115, spawnZ: -85, actLabel: 'Act II', storyBeat: 'Mirage Seraph weaves through Apex Core\'s glass corridors, forcing shockwave counters to expose its physical form.' },
+  { id: 'c18_oldtown_behemoth', title: 'SMASH NIGHT MARKET BRUTE', district: 'LANTERN WARD', bossKind: 'boss_behemoth', bossName: 'PAGODA GOLIATH', spawnX: 115, spawnZ: -480, actLabel: 'Act II', storyBeat: 'Pagoda Goliath storms East Lantern Ward with seismic gauntlets—parry its blue bull-rush to topple the giant.' },
+  { id: 'c19_harbor_valkyrie', title: 'DOWN THE PORT GUNSHIP', district: 'IRONPORT DOCKS', bossKind: 'boss_valkyrie', bossName: 'TEMPEST VALKYRIE', spawnX: 85, spawnZ: 430, actLabel: 'Act II', storyBeat: 'Tempest Valkyrie rains missile salvos over the Ironport cranes while coordinating naval radar sweeps.' },
+  { id: 'c20_vice_overlord', title: 'USURP THE SOLARIS ARCHON', district: 'SOLARIS STRIP', bossKind: 'boss_overlord', bossName: 'ARCHON SYNDICATE', spawnX: 500, spawnZ: 120, actLabel: 'Act II Finale', storyBeat: 'The Syndicate activates its captured Archon chassis over Solaris Strip South—shatter all four golden pylons to end Act II!' },
+
+  // Act III: Five-Island Siege (Ch 21-30)
+  { id: 'c21_midtown_oni', title: 'SUNDER APEX SHOGUN', district: 'APEX CORE', bossKind: 'boss_oni', bossName: 'OBSIDIAN ONI', spawnX: -105, spawnZ: 95, actLabel: 'Act III', storyBeat: 'Act III begins as five coalition warlords invade simultaneously—starting with the laser-proof Obsidian Oni.' },
+  { id: 'c22_oakwood_leviathan', title: 'CLIP THE RIDGE WYVERN', district: 'VERDANT HILLS', bossKind: 'boss_leviathan', bossName: 'APEX SKY DRAKE', spawnX: -430, spawnZ: -130, actLabel: 'Act III', storyBeat: 'Apex Sky Drake dives over Verdant Hills, daring Cel into an aerial Laser Eyes dogfight.' },
+  { id: 'c23_harbor_titan', title: 'CRACK DRYDOCK TITAN', district: 'IRONPORT DOCKS', bossKind: 'boss_titan', bossName: 'IRON HULL TITAN', spawnX: -105, spawnZ: 540, actLabel: 'Act III', storyBeat: 'Iron Hull Titan fortifies the southern tanker berths with naval-grade directional plating.' },
+  { id: 'c24_oldtown_phantom', title: 'BANISH LANTERN PHANTOM', district: 'LANTERN WARD', bossKind: 'boss_phantom', bossName: 'KITSUNE WRAITH', spawnX: -110, spawnZ: -555, actLabel: 'Act III', storyBeat: 'Beneath Lantern Ward\'s glowing paper lanterns, Kitsune Wraith flickers across rooftops at supersonic speed.' },
+  { id: 'c25_vice_behemoth', title: 'LEVEL PALM BOULEVARD', district: 'SOLARIS STRIP', bossKind: 'boss_behemoth', bossName: 'NEON COLOSSUS', spawnX: 430, spawnZ: -110, actLabel: 'Act III', storyBeat: 'Neon Colossus tears up Palm Boulevard throwing vehicles—counter its blue charge to split its armor.' },
+  { id: 'c26_midtown_eclipse', title: 'BLACKOUT CORE REACTOR', district: 'APEX CORE', bossKind: 'boss_eclipse', bossName: 'HYPERION VORTEX', spawnX: 115, spawnZ: -115, actLabel: 'Act III', storyBeat: 'Hyperion Vortex deploys three plasma pylons in Northeast Apex Core to drain the district power grid.' },
+  { id: 'c27_oldtown_valkyrie', title: 'PURGE NORTH SKIES', district: 'LANTERN WARD', bossKind: 'boss_valkyrie', bossName: 'CRIMSON HARPY-9', spawnX: 105, spawnZ: -560, actLabel: 'Act III', storyBeat: 'Crimson Harpy-9 sweeps over the Crimson Lotus Sanctuary roof with twin rotary autocannons.' },
+  { id: 'c28_oakwood_oni', title: 'BREAK THE HILL WARLORD', district: 'VERDANT HILLS', bossKind: 'boss_oni', bossName: 'SHOGUN VANGUARD', spawnX: -545, spawnZ: -55, actLabel: 'Act III', storyBeat: 'Shogun Vanguard patrols the Verdant cul-de-sacs with twin thermal katanas and mirror-plated pauldrons.' },
+  { id: 'c29_harbor_behemoth', title: 'SINK THE DOCK BREAKER', district: 'IRONPORT DOCKS', bossKind: 'boss_behemoth', bossName: 'KRAKEN JUGGERNAUT', spawnX: 105, spawnZ: 545, actLabel: 'Act III', storyBeat: 'Kraken Juggernaut anchors the east cargo yard, smashing containers to bury Cel in rubble.' },
+  { id: 'c30_oldtown_overlord', title: 'OVERTHROW SANCTUARY ARCHON', district: 'LANTERN WARD', bossKind: 'boss_overlord', bossName: 'ARCHON IMPERIAL', spawnX: 45, spawnZ: -550, actLabel: 'Act III Finale', storyBeat: 'Archon Imperial descends directly above Crimson Lotus Plaza—conquer its adaptive shields to claim the North!' },
+
+  // Act IV: Blackwatch Extinction (Ch 31-40)
+  { id: 'c31_vice_leviathan', title: 'SCORCH COASTAL DRAGON', district: 'SOLARIS STRIP', bossKind: 'boss_leviathan', bossName: 'SOLAR LEVIATHAN', spawnX: 560, spawnZ: 70, actLabel: 'Act IV', storyBeat: 'Act IV unleashes Blackwatch\'s forbidden black-site monsters—Solar Leviathan ignites the Solaris coastline.' },
+  { id: 'c32_midtown_valkyrie', title: 'SHRED APEX INTERCEPTOR', district: 'APEX CORE', bossKind: 'boss_valkyrie', bossName: 'VALKYRIE APEX-0', spawnX: -95, spawnZ: -165, actLabel: 'Act IV', storyBeat: 'Valkyrie Apex-0 locks down Apex Core\'s skyscraper canyons with high-altitude precision salvos.' },
+  { id: 'c33_oakwood_phantom', title: 'SEVER HILLSIDE SPECTER', district: 'VERDANT HILLS', bossKind: 'boss_phantom', bossName: 'ECLIPSE WRAITH', spawnX: -460, spawnZ: 120, actLabel: 'Act IV', storyBeat: 'Eclipse Wraith turns Verdant Park into a distortion field—slam the earth to force it back into reality.' },
+  { id: 'c34_harbor_oni', title: 'CONQUER IRON SHOGUN', district: 'IRONPORT DOCKS', bossKind: 'boss_oni', bossName: 'DREADNOUGHT ONI', spawnX: -10, spawnZ: 560, actLabel: 'Act IV', storyBeat: 'Dreadnought Oni guards the deep-sea terminal with heavy reflective shields forged from battleship hulls.' },
+  { id: 'c35_oldtown_eclipse', title: 'DISMANTLE NORTH NEXUS', district: 'LANTERN WARD', bossKind: 'boss_eclipse', bossName: 'LOTUS VORTEX', spawnX: -115, spawnZ: -445, actLabel: 'Act IV', storyBeat: 'Lotus Vortex weaves three synchronized pylons across Lantern Ward\'s western arcade crossroads.' },
+  { id: 'c36_vice_phantom', title: 'ERASE SYNTH SERAPH', district: 'SOLARIS STRIP', bossKind: 'boss_phantom', bossName: 'HYPER SERAPH-X', spawnX: 470, spawnZ: -145, actLabel: 'Act IV', storyBeat: 'Hyper Seraph-X darts between Solaris Strip billboards, striking faster than radar can track.' },
+  { id: 'c37_midtown_leviathan', title: 'SLAY SKYLINE WYRM', district: 'APEX CORE', bossKind: 'boss_leviathan', bossName: 'CELESTIAL WYRM', spawnX: 95, spawnZ: -155, actLabel: 'Act IV', storyBeat: 'Celestial Wyrm coils around Apex Core\'s tallest glass towers—take flight and burn its armored wings.' },
+  { id: 'c38_oakwood_titan', title: 'ANNIHILATE RIDGE TITAN', district: 'VERDANT HILLS', bossKind: 'boss_titan', bossName: 'OMEGA AEGIS-19', spawnX: -520, spawnZ: -10, actLabel: 'Act IV', storyBeat: 'Omega Aegis-19 leads Blackwatch\'s last armored battalion across Verdant Boulevard.' },
+  { id: 'c39_harbor_leviathan', title: 'DROWN ABYSSAL REX', district: 'IRONPORT DOCKS', bossKind: 'boss_leviathan', bossName: 'ABYSSAL LEVIATHAN', spawnX: -90, spawnZ: 420, actLabel: 'Act IV', storyBeat: 'Abyssal Leviathan rises from the Ironport channel with twin plasma breath cannons.' },
+  { id: 'c40_harbor_overlord', title: 'EXECUTION AT THE DOCKS', district: 'IRONPORT DOCKS', bossKind: 'boss_overlord', bossName: 'ARCHON DREADNOUGHT', spawnX: 0, spawnZ: 515, actLabel: 'Act IV Finale', storyBeat: 'Archon Dreadnought deploys over Ironport Central to stop Cel\'s final march—topple it to unlock Act V!' },
+
+  // Act V: Celestial Ascension (Ch 41-55)
+  { id: 'c41_oldtown_oni_omega', title: 'FALL OF THE BLOOD SHOGUN', district: 'LANTERN WARD', bossKind: 'boss_oni', bossName: 'BLOOD SHOGUN OMEGA', spawnX: 0, spawnZ: -545, actLabel: 'Act V', storyBeat: 'Only the apex immortals remain. Blood Shogun Omega challenges Cel to hand-to-hand combat in Lantern Ward.' },
+  { id: 'c42_vice_eclipse_omega', title: 'MELT THE NEON SINGULARITY', district: 'SOLARIS STRIP', bossKind: 'boss_eclipse', bossName: 'SINGULARITY VORTEX', spawnX: 525, spawnZ: 15, actLabel: 'Act V', storyBeat: 'Singularity Vortex bends Solaris Strip\'s skyline light around three overcharged gravity pylons.' },
+  { id: 'c43_oakwood_behemoth_omega', title: 'SHATTER TITANIC BEHEMOTH', district: 'VERDANT HILLS', bossKind: 'boss_behemoth', bossName: 'CATACLYSM BEHEMOTH', spawnX: -485, spawnZ: 60, actLabel: 'Act V', storyBeat: 'Cataclysm Behemoth fractures Verdant Hills\' roads with every step—perfect parries are your deadliest weapon.' },
+  { id: 'c44_midtown_phantom_omega', title: 'DESTROY VOID SERAPH', district: 'APEX CORE', bossKind: 'boss_phantom', bossName: 'VOID SERAPH PRIME', spawnX: -115, spawnZ: 15, actLabel: 'Act V', storyBeat: 'Void Seraph Prime haunts West Apex Core, phasing instantly until shattered by Smash or Thorns.' },
+  { id: 'c45_harbor_valkyrie_omega', title: 'BURN THE SKY EMPRESS', district: 'IRONPORT DOCKS', bossKind: 'boss_valkyrie', bossName: 'VALKYRIE EMPRESS', spawnX: 110, spawnZ: 465, actLabel: 'Act V', storyBeat: 'Valkyrie Empress commands the entire remaining fleet from above the eastern Ironport piers.' },
+  { id: 'c46_oldtown_leviathan_omega', title: 'CONQUER ELDER DRAGON', district: 'LANTERN WARD', bossKind: 'boss_leviathan', bossName: 'ELDER SKY LEVIATHAN', spawnX: 120, spawnZ: -440, actLabel: 'Act V', storyBeat: 'The Elder Sky Leviathan unleashes crimson lightning over Lantern Ward\'s eastern fields—melt it from the clouds!' },
+  { id: 'c47_vice_oni_omega', title: 'BREAK THE MIRROR SOVEREIGN', district: 'SOLARIS STRIP', bossKind: 'boss_oni', bossName: 'MIRROR SOVEREIGN ONI', spawnX: 445, spawnZ: 145, actLabel: 'Act V', storyBeat: 'Mirror Sovereign Oni reflects all laser heat into blazing shockwaves—crush it up close with raw supervillain might.' },
+  { id: 'c48_oakwood_overlord', title: 'JUDGMENT ON VERDANT RIDGE', district: 'VERDANT HILLS', bossKind: 'boss_overlord', bossName: 'ARCHON SENTINEL', spawnX: -485, spawnZ: -95, actLabel: 'Act V', storyBeat: 'Archon Sentinel awakens on Verdant Ridge as a shield between Cel and total planetary rule.' },
+  { id: 'c49_vice_overlord_omega', title: 'FALL OF THE GOLDEN ARCHON', district: 'SOLARIS STRIP', bossKind: 'boss_overlord', bossName: 'ARCHON SOLARIS', spawnX: 545, spawnZ: -125, actLabel: 'Act V', storyBeat: 'Archon Solaris blazes across Solaris Strip North—only a master of all powers can break its rotating immunities.' },
+  { id: 'c50_citadel_siege', title: 'SIEGE OF HORIZON CITADEL', district: 'APEX CORE', bossKind: 'boss_titan', bossName: 'CITADEL WARDEN PRIME', spawnX: 68, spawnZ: -68, actLabel: 'Act V', storyBeat: 'Enter the multi-floor Horizon Grand Citadel atrium and crush Warden Prime guarding the upper vault stairs!' },
+  { id: 'c51_outskirts_behemoth', title: 'TITAN OF THE OUTER RING', district: 'VERDANT HILLS', bossKind: 'boss_behemoth', bossName: 'VERDANT COLOSSUS EX', spawnX: -610, spawnZ: -160, actLabel: 'Act V', storyBeat: 'Deep in the Verdant outskirts, a prototype armored Colossus awakens among the hilltop villas.' },
+  { id: 'c52_solaris_atrium_wraith', title: 'PHANTOM OF THE GRAND MALL', district: 'SOLARIS STRIP', bossKind: 'boss_phantom', bossName: 'ATRIUM WRAITH OMEGA', spawnX: 465, spawnZ: -68, actLabel: 'Act V', storyBeat: 'Storm the explorable Solaris Grand Atrium and banish the quantum phantom haunting its upper balconies!' },
+  { id: 'c53_ironport_eclipse_ex', title: 'MELTDOWN AT OUTER PIER', district: 'IRONPORT DOCKS', bossKind: 'boss_eclipse', bossName: 'ABYSSAL CORE-X', spawnX: 175, spawnZ: 565, actLabel: 'Act V', storyBeat: 'An experimental tri-pylon reactor goes supercritical on the far outer cargo docks of Ironport.' },
+  { id: 'c54_lantern_overlord_ex', title: 'CROWN OF THE NORTH ARCHON', district: 'LANTERN WARD', bossKind: 'boss_overlord', bossName: 'ARCHON CELESTIA', spawnX: -165, spawnZ: -600, actLabel: 'Act V', storyBeat: 'The penultimate celestial warden stands at the far outskirts of Lantern Ward—shatter its four halos to summon your mirror!' },
+  { id: 'c55_midtown_celestial_god', title: 'MIRROR OF THE CELESTIAL', district: 'APEX CORE', bossKind: 'boss_shadow_cel', bossName: 'SHADOW CEL — MIRROR APEX', spawnX: 0, spawnZ: -140, actLabel: 'Act V — Grand Finale', storyBeat: 'Chapter 55 Grand Finale: A dark mirror clone with double your power awaits at Horizon Plaza. Defeat and absorb her to ascend into DARK CEL!' },
+];
+
+const BOSS_WEAKNESS_INTEL: Record<ExtraConquestSpec['bossKind'], { hint: string; briefing: string }> = {
+  boss_titan: {
+    hint: 'FRONT SHIELD · Melt with Laser Eyes [E] or Flank / Smash [2]',
+    briefing: 'Armored Titan mech blocks frontal strikes. Melt its directional shield with Laser Eyes [E] or flank behind it.',
+  },
+  boss_valkyrie: {
+    hint: 'AERIAL GUNSHIP · Ground with Laser Eyes [E] or Whip [1]',
+    briefing: 'High-speed aerial strike gunship. Take flight [R] and shred its twin turbines with Laser Eyes [E] or Whip [1].',
+  },
+  boss_behemoth: {
+    hint: 'HEAVY ARMOR · Parry [F] blue charge or stagger with Smash [2]',
+    briefing: 'Colossal siege juggernaut. Time a Perfect Parry [F] on its blue charge or trigger Smash [2] to stagger its plating.',
+  },
+  boss_eclipse: {
+    hint: 'PYLON SHIELD · Destroy all 3 orbiting Pylons first',
+    briefing: 'Shielded plasma vortex. Shatter its 3 orbiting energy pylons with Laser Eyes [E] to expose the core.',
+  },
+  boss_oni: {
+    hint: 'MIRROR ARMOR (LASER IMMUNE) · Use Melee, Smash [2], Whip [1] or Parry [F]',
+    briefing: 'Mirror-plated cyber-oni completely reflects Laser Eyes! Break its guard with Melee, Smash [2], Whip [1], or Parry [F].',
+  },
+  boss_leviathan: {
+    hint: 'RAZOR SCALES (MELEE RESIST) · Melt with Laser Eyes [E] & Whip [1]',
+    briefing: 'Winged bio-mechanical dragon resists close melee. Burn its scales out of the sky with Laser Eyes [E] & Whip [1].',
+  },
+  boss_phantom: {
+    hint: 'PHASE CLOAK · Shatter with Smash [2], Thorns [3], or Parry [F]',
+    briefing: 'Four-armed quantum assassin phases through normal hits. Shatter its cloak with Smash [2], Thorns [3], or Parry [F].',
+  },
+  boss_overlord: {
+    hint: '4 PYLONS + ADAPTIVE SHIELD · Watch phase banner & switch powers!',
+    briefing: 'Apex Celestial Archon protected by 4 golden pylons and rotating power immunities. Destroy pylons then adapt to each phase!',
+  },
+  boss_shadow_cel: {
+    hint: 'EQUAL-STRENGTH CLONE · Perfect Parry [F], Dodge [CTRL], & Clash with Super Beam [ALT]!',
+    briefing: 'An exact dark mirror of Cel wielding twin crimson lasers, supersonic dashes, and seismic smashes. Reckless spam gets punished — parry, dodge, and counter!',
+  },
+  boss_singularity: {
+    hint: 'EVENT HORIZON SOVEREIGN · Dodge gravity rifts [CTRL] & unleash Cosmic Hyper-Beam [ALT]!',
+    briefing: 'Ruler of Cel’s Singularity event horizon. Overwhelm its gravitational shields with Dark Cel lasers, Hyper-Beam clashes, and Cosmic Smash.',
+  },
+};
+
+export const MISSIONS: MissionDef[] = [
+  ...CORE_MISSIONS,
+  ...EXTRA_CONQUEST_SPECS.map((spec, idx): MissionDef => {
+    const chapter = 9 + idx;
+    const intel = BOSS_WEAKNESS_INTEL[spec.bossKind];
+    return {
+      id: spec.id,
+      chapter,
+      title: `CH.${chapter} · ${spec.title}`,
+      district: spec.district,
+      briefing: intel.briefing,
+      storyLog: `${spec.actLabel}: ${spec.storyBeat}`,
+      weaknessHint: intel.hint,
+      bossKind: spec.bossKind,
+      bossName: spec.bossName,
+      spawnX: spec.spawnX,
+      spawnZ: spec.spawnZ,
+      rewardScore: 5500 + chapter * 950 + (chapter % 10 === 0 ? 6000 : 0),
+      completed: false,
+    };
+  }),
 ];
 
 export interface DamageInput {
   baseDamage: number;
-  attackKind: 'melee' | 'laser_eyes' | 'tendrils' | 'bio_slam' | 'devastator' | 'thrown_car' | 'parry_counter';
+  attackKind:
+    | 'melee'
+    | 'laser_eyes'
+    | 'super_laser'
+    | 'tendrils'
+    | 'bio_slam'
+    | 'devastator'
+    | 'thrown_car'
+    | 'parry_counter'
+    | 'heli_missile';
   targetKind: EnemyKind;
   bossPhase: BossMechanicPhase;
   isFlanking: boolean;
@@ -381,20 +606,141 @@ export interface DamageOutput {
  */
 export function computeAttackDamage(input: DamageInput): DamageOutput {
   let mult = 1;
-  if (input.attackKind === 'laser_eyes') {
+  if (input.attackKind === 'laser_eyes' || input.attackKind === 'super_laser') {
     mult += input.upgrades.laserPower * 0.28;
   } else if (input.attackKind === 'bio_slam' || input.attackKind === 'devastator' || input.attackKind === 'tendrils') {
     mult += input.upgrades.bioDevastation * 0.25;
   }
   const scaled = Math.round(input.baseDamage * mult);
 
-  // Eclipse Vortex requires shattering outer pylons before direct HP damage
-  if (input.targetKind === 'boss_eclipse' && input.bossPhase === 'pylon_shield' && input.activePylons > 0) {
+  // Shadow Cel & Singularity: elite bosses requiring tactics, Super Beams, or counters
+  if (input.targetKind === 'boss_shadow_cel' || input.targetKind === 'boss_singularity') {
+    if (input.bossPhase === 'staggered') {
+      return {
+        hpDamage: Math.round(scaled * 1.75),
+        shieldDamage: Math.round(scaled * 1.2),
+        staggerApplied: false,
+        feedbackHint: input.targetKind === 'boss_singularity' ? 'EVENT HORIZON BREACHED — CRITICAL!' : 'MIRROR GUARD BROKEN — CRITICAL!',
+      };
+    }
+    if (input.attackKind === 'parry_counter') {
+      return {
+        hpDamage: Math.round(scaled * 1.45),
+        shieldDamage: Math.round(scaled * 2.2),
+        staggerApplied: true,
+        feedbackHint: input.targetKind === 'boss_singularity' ? 'GRAVITY WELL COUNTERED!' : 'PERFECT COUNTER ON SHADOW CEL!',
+      };
+    }
+    if (input.attackKind === 'super_laser' || input.attackKind === 'bio_slam' || input.attackKind === 'devastator') {
+      return {
+        hpDamage: Math.round(scaled * 1.25),
+        shieldDamage: Math.round(scaled * 1.65),
+        staggerApplied: input.attackKind === 'super_laser' || input.attackKind === 'bio_slam',
+        feedbackHint: input.attackKind === 'super_laser' ? 'HYPER-BEAM OVERPOWERED!' : 'EVENT SHIELD SHATTERED!',
+      };
+    }
+    if (input.bossPhase === 'shielded' && !input.isFlanking) {
+      return {
+        hpDamage: Math.round(scaled * 0.22),
+        shieldDamage: Math.round(scaled * 0.65),
+        staggerApplied: false,
+        feedbackHint: 'SHIELD DEFLECTED — PARRY [F], FLANK, OR SUPER LASER [ALT]!',
+      };
+    }
     return {
-      hpDamage: Math.round(scaled * 0.12),
-      shieldDamage: Math.round(scaled * 0.5),
+      hpDamage: Math.round(scaled * (input.isFlanking ? 1.2 : 0.85)),
+      shieldDamage: Math.round(scaled * 0.8),
+      staggerApplied: false,
+      feedbackHint: input.isFlanking ? 'BLINDSIDE STRIKE!' : '',
+    };
+  }
+
+  // Eclipse Vortex & Archon Zero require shattering outer pylons before direct HP damage
+  if (
+    (input.targetKind === 'boss_eclipse' || input.targetKind === 'boss_overlord') &&
+    input.bossPhase === 'pylon_shield' &&
+    input.activePylons > 0
+  ) {
+    return {
+      hpDamage: Math.round(scaled * 0.08),
+      shieldDamage: Math.round(scaled * 0.35),
       staggerApplied: false,
       feedbackHint: `SHATTER ${input.activePylons} OUTER PYLON${input.activePylons > 1 ? 'S' : ''} WITH LASER EYES`,
+    };
+  }
+
+  // Mirror Armor (Crimson Shogun Oni / Archon Adaptive): reflects Laser Eyes completely!
+  if (input.bossPhase === 'laser_immune') {
+    if (input.attackKind === 'laser_eyes') {
+      return {
+        hpDamage: 0,
+        shieldDamage: 0,
+        staggerApplied: false,
+        feedbackHint: 'MIRROR ARMOR REFLECTED LASERS — USE MELEE / SMASH [2] / PARRY [F]!',
+      };
+    }
+    const heavyBreaker =
+      input.attackKind === 'bio_slam' ||
+      input.attackKind === 'devastator' ||
+      input.attackKind === 'parry_counter' ||
+      input.attackKind === 'thrown_car';
+    return {
+      hpDamage: Math.round(scaled * (heavyBreaker ? 1.35 : 1.05)),
+      shieldDamage: Math.round(scaled * (heavyBreaker ? 1.75 : 1.1)),
+      staggerApplied: heavyBreaker,
+      feedbackHint: heavyBreaker ? 'MIRROR ARMOR CRACKED!' : '',
+    };
+  }
+
+  // Razor Sky Scales (Sky Leviathan Rex / Archon Adaptive): shrugs off close melee, weak to Laser Eyes & Tendrils
+  if (input.bossPhase === 'melee_immune') {
+    if (input.attackKind === 'melee') {
+      return {
+        hpDamage: Math.round(scaled * 0.1),
+        shieldDamage: 0,
+        staggerApplied: false,
+        feedbackHint: 'SCALES RESIST MELEE — MELT WITH LASER EYES [E] OR WHIP [1]!',
+      };
+    }
+    const skyBreaker = input.attackKind === 'laser_eyes' || input.attackKind === 'tendrils' || input.attackKind === 'devastator';
+    return {
+      hpDamage: Math.round(scaled * (skyBreaker ? 1.4 : 0.95)),
+      shieldDamage: Math.round(scaled * (skyBreaker ? 1.8 : 0.8)),
+      staggerApplied: input.attackKind === 'tendrils' || input.attackKind === 'devastator',
+      feedbackHint: skyBreaker ? 'WING SCALES PIERCED!' : '',
+    };
+  }
+
+  // Quantum Phase Cloak (Neon Wraith Seraph / Archon Adaptive): requires shockwave/parry to shatter cloak
+  if (input.bossPhase === 'phase_shield') {
+    const phaseBreaker =
+      input.attackKind === 'bio_slam' ||
+      input.attackKind === 'devastator' ||
+      input.attackKind === 'parry_counter';
+    if (phaseBreaker) {
+      return {
+        hpDamage: Math.round(scaled * 1.45),
+        shieldDamage: Math.round(scaled * 2.4),
+        staggerApplied: true,
+        feedbackHint: 'PHASE CLOAK SHATTERED!',
+      };
+    }
+    return {
+      hpDamage: Math.round(scaled * 0.12),
+      shieldDamage: Math.round(scaled * 0.25),
+      staggerApplied: false,
+      feedbackHint: 'PHASE CLOAKED — BREAK WITH SMASH [2], THORNS [3] OR PARRY [F]!',
+    };
+  }
+
+  // Heavy Gunship Missile / Mega-Warhead: shreds boss shields and triggers heavy stagger
+  if (input.attackKind === 'heli_missile') {
+    const shieldMul = input.bossPhase === 'shielded' ? 2.4 : 1.5;
+    return {
+      hpDamage: Math.round(scaled * 1.35),
+      shieldDamage: Math.round(scaled * shieldMul),
+      staggerApplied: true,
+      feedbackHint: 'HEAVY ORDNANCE IMPACT!',
     };
   }
 
@@ -431,7 +777,7 @@ export function computeAttackDamage(input: DamageInput): DamageOutput {
       hpDamage: Math.round(scaled * (antiAir ? 1.35 : 0.7)),
       shieldDamage: antiAir ? Math.round(scaled * 1.2) : 0,
       staggerApplied: input.attackKind === 'tendrils' || input.attackKind === 'thrown_car',
-      feedbackHint: antiAir ? 'TURBINE CRITICAL!' : 'LASER EYES [E] OR TENDRILS [1] TO GROUND',
+      feedbackHint: antiAir ? 'TURBINE CRITICAL!' : 'LASER EYES [E] OR WHIP [1] TO GROUND',
     };
   }
 
@@ -455,6 +801,15 @@ export function computeAttackDamage(input: DamageInput): DamageOutput {
     }
   }
 
+  if (input.bossPhase === 'staggered') {
+    return {
+      hpDamage: Math.round(scaled * 1.55),
+      shieldDamage: 0,
+      staggerApplied: false,
+      feedbackHint: 'STAGGER CRITICAL!',
+    };
+  }
+
   return {
     hpDamage: scaled,
     shieldDamage: Math.round(scaled * 0.6),
@@ -464,19 +819,511 @@ export function computeAttackDamage(input: DamageInput): DamageOutput {
 }
 
 export function computeNotorietyStars(chaosHeat: number): number {
-  if (chaosHeat >= 90) return 5;
-  if (chaosHeat >= 65) return 4;
-  if (chaosHeat >= 40) return 3;
-  if (chaosHeat >= 18) return 2;
-  if (chaosHeat >= 5) return 1;
+  const safeHeat = Number.isFinite(chaosHeat) ? Math.max(0, chaosHeat) : 0;
+  if (safeHeat >= 210) return 5;
+  if (safeHeat >= 145) return 4;
+  if (safeHeat >= 92) return 3;
+  if (safeHeat >= 48) return 2;
+  if (safeHeat >= 18) return 1;
   return 0;
 }
 
+/**
+ * Performing an Act of Service (rescuing/calming citizens, completing public service tasks,
+ * or neutralizing threats peacefully) drops wanted heat by at least one star tier.
+ */
+export function applyActOfService(chaosHeat: number): { nextHeat: number; starsDropped: number } {
+  const safeHeat = Number.isFinite(chaosHeat) ? Math.max(0, chaosHeat) : 0;
+  const beforeStars = computeNotorietyStars(safeHeat);
+  if (beforeStars <= 0) return { nextHeat: 0, starsDropped: 0 };
+  const tierThresholds = [0, 0, 14, 42, 84, 138];
+  const targetHeat = Math.min(Math.max(0, safeHeat - 48), tierThresholds[beforeStars] ?? 0);
+  const afterStars = computeNotorietyStars(targetHeat);
+  return {
+    nextHeat: targetHeat,
+    starsDropped: Math.max(0, beforeStars - afterStars),
+  };
+}
+
+export function getGraphicsPresetDefaults(preset: Exclude<QualityPreset, 'custom'>): GraphicsSettings {
+  if (preset === 'low') {
+    return {
+      resolutionScale: 0.65,
+      fov: 66,
+      renderDistance: 480,
+      textureRenderDistance: 420,
+      bloomIntensity: 0,
+      ambientOcclusion: 'off',
+      shadowQuality: 'off',
+      waterQuality: 'standard',
+      destructionPhysics: 'optimized',
+      crowdDensity: 0.45,
+      showOrbitLines: true,
+    };
+  }
+  if (preset === 'medium') {
+    return {
+      resolutionScale: 0.8,
+      fov: 68,
+      renderDistance: 720,
+      textureRenderDistance: 760,
+      bloomIntensity: 0.16,
+      ambientOcclusion: 'low',
+      shadowQuality: 'low',
+      waterQuality: 'standard',
+      destructionPhysics: 'optimized',
+      crowdDensity: 0.7,
+      showOrbitLines: true,
+    };
+  }
+  if (preset === 'ultra') {
+    return {
+      resolutionScale: 1.0,
+      fov: 70,
+      renderDistance: 1350,
+      textureRenderDistance: 1600,
+      bloomIntensity: 0.34,
+      ambientOcclusion: 'high',
+      shadowQuality: 'high',
+      waterQuality: 'high',
+      destructionPhysics: 'optimized',
+      crowdDensity: 1.0,
+      showOrbitLines: true,
+    };
+  }
+  if (preset === 'max') {
+    return {
+      resolutionScale: 1.0,
+      fov: 72,
+      renderDistance: 4200,
+      textureRenderDistance: 10000,
+      bloomIntensity: 0.38,
+      ambientOcclusion: 'high',
+      shadowQuality: 'high',
+      waterQuality: 'ultra',
+      destructionPhysics: 'physics',
+      crowdDensity: 1.0,
+      showOrbitLines: true,
+    };
+  }
+  return {
+    resolutionScale: 0.9,
+    fov: 68,
+    renderDistance: 960,
+    textureRenderDistance: 1150,
+    bloomIntensity: 0.24,
+    ambientOcclusion: 'low',
+    shadowQuality: 'medium',
+    waterQuality: 'high',
+    destructionPhysics: 'optimized',
+    crowdDensity: 0.85,
+    showOrbitLines: true,
+  };
+}
+
+export function sanitizeGraphicsSettings(
+  partial: Partial<GraphicsSettings> | undefined,
+  fallback: GraphicsSettings = getGraphicsPresetDefaults('high')
+): GraphicsSettings {
+  const clamp = (val: unknown, min: number, max: number, def: number): number =>
+    typeof val === 'number' && Number.isFinite(val) ? Math.max(min, Math.min(max, val)) : def;
+  const ao =
+    partial?.ambientOcclusion === 'off' ||
+    partial?.ambientOcclusion === 'low' ||
+    partial?.ambientOcclusion === 'high'
+      ? partial.ambientOcclusion
+      : fallback.ambientOcclusion;
+  const sq =
+    partial?.shadowQuality === 'off' ||
+    partial?.shadowQuality === 'low' ||
+    partial?.shadowQuality === 'medium' ||
+    partial?.shadowQuality === 'high'
+      ? partial.shadowQuality
+      : fallback.shadowQuality;
+  const wq =
+    partial?.waterQuality === 'standard' ||
+    partial?.waterQuality === 'high' ||
+    partial?.waterQuality === 'ultra'
+      ? partial.waterQuality
+      : fallback.waterQuality;
+  const dp =
+    partial?.destructionPhysics === 'optimized' || partial?.destructionPhysics === 'physics'
+      ? partial.destructionPhysics
+      : fallback.destructionPhysics;
+  return {
+    resolutionScale: Math.round(clamp(partial?.resolutionScale, 0.5, 1.25, fallback.resolutionScale) * 100) / 100,
+    fov: Math.round(clamp(partial?.fov, 55, 105, fallback.fov)),
+    renderDistance: Math.round(clamp(partial?.renderDistance, 320, 100000, fallback.renderDistance)),
+    textureRenderDistance: Math.round(clamp(partial?.textureRenderDistance, 200, 10000, fallback.textureRenderDistance)),
+    bloomIntensity: Math.round(clamp(partial?.bloomIntensity, 0, 0.85, fallback.bloomIntensity) * 100) / 100,
+    ambientOcclusion: ao,
+    shadowQuality: sq,
+    waterQuality: wq,
+    destructionPhysics: dp,
+    crowdDensity: Math.round(clamp(partial?.crowdDensity, 0.35, 1.0, fallback.crowdDensity) * 100) / 100,
+    showOrbitLines: typeof partial?.showOrbitLines === 'boolean' ? partial.showOrbitLines : fallback.showOrbitLines,
+  };
+}
+
+export function formatKeybindLabel(code: string): string {
+  if (!code) return 'NONE';
+  if (code === 'Mouse0') return 'LMB';
+  if (code === 'Mouse1') return 'MMB';
+  if (code === 'Mouse2') return 'RMB';
+  if (code === 'Mouse3') return 'MOUSE 4';
+  if (code === 'Mouse4') return 'MOUSE 5';
+  if (code.startsWith('Mouse')) {
+    const idx = Number.parseInt(code.slice(5), 10);
+    return Number.isFinite(idx) ? `MOUSE ${idx + 1}` : code.toUpperCase();
+  }
+  if (code === 'AltLeft' || code === 'AltRight') return 'ALT';
+  if (code === 'ShiftLeft') return 'L-SHIFT';
+  if (code === 'ShiftRight') return 'R-SHIFT';
+  if (code === 'ControlLeft') return 'L-CTRL';
+  if (code === 'ControlRight') return 'R-CTRL';
+  if (code === 'Space') return 'SPACE';
+  if (code === 'Enter') return 'ENTER';
+  if (code === 'Tab') return 'TAB';
+  return code
+    .replace(/^Key/, '')
+    .replace(/^Digit/, '')
+    .replace(/^Arrow/, '')
+    .toUpperCase();
+}
+
+export const BASE_UPGRADE_CAP = 7;
+export const UPGRADE_CAP_STEP = 7;
+export const LIMIT_BREAK_COST = 150000;
+
 export function getUpgradeCost(currentLevel: number): number {
-  return 600 + currentLevel * 750;
+  const safeLvl = Math.max(0, Math.floor(Number.isFinite(currentLevel) ? currentLevel : 0));
+  if (safeLvl < 7) {
+    return 600 + safeLvl * 900;
+  }
+  // Smooth infinite tier scaling past tier 7
+  return 6900 + (safeLvl - 6) * 2400;
+}
+
+/**
+ * Exact Super Laser health drain: 1.1% of max HP per second while firing.
+ */
+export function computeSuperLaserHealthDrain(maxHp: number, dt: number): number {
+  const safeMax = Number.isFinite(maxHp) ? Math.max(0, maxHp) : 0;
+  const safeDt = Number.isFinite(dt) ? Math.max(0, dt) : 0;
+  return safeMax * 0.011 * safeDt;
 }
 
 const SAVE_KEY = 'amazing_cel_villain_save_v1';
+
+export function getDifficultyMultipliers(mode: DifficultyMode): {
+  enemyHpMult: number;
+  enemyShieldMult: number;
+  enemyDamageMult: number;
+  enemyCadenceMult: number;
+  scoreMult: number;
+} {
+  if (mode === 'insane') {
+    return {
+      enemyHpMult: 2.2,
+      enemyShieldMult: 1.8,
+      enemyDamageMult: 1.95,
+      enemyCadenceMult: 1.55,
+      scoreMult: 1.75,
+    };
+  }
+  return {
+    enemyHpMult: 1.0,
+    enemyShieldMult: 1.0,
+    enemyDamageMult: 1.0,
+    enemyCadenceMult: 1.0,
+    scoreMult: 1.0,
+  };
+}
+
+export const SECRET_CHEAT_CODE = 'HENRYJAYZ';
+
+/**
+ * Pure rolling ring-buffer recognizer for the persistent "HENRYJAYZ" cheat unlock code.
+ */
+export function advanceCheatCodeBuffer(
+  currentBuffer: string,
+  keyChar: string,
+): { nextBuffer: string; matched: boolean } {
+  const clean = keyChar.length === 1 && /[a-zA-Z]/.test(keyChar) ? keyChar.toUpperCase() : '';
+  if (!clean) return { nextBuffer: currentBuffer, matched: false };
+  const nextBuffer = (currentBuffer + clean).slice(-SECRET_CHEAT_CODE.length);
+  return {
+    nextBuffer,
+    matched: nextBuffer === SECRET_CHEAT_CODE,
+  };
+}
+
+/**
+ * Progressive flight speed curve: the longer Cel flies continuously, the faster she accelerates.
+ * Dark Cel breaks atmospheric sound barriers rapidly and reaches cosmic warp velocities in space.
+ */
+export function computeProgressiveFlightSpeed(params: {
+  holdSec: number;
+  sprinting: boolean;
+  isDarkCel: boolean;
+  inSpace: boolean;
+  thrustLevel: number;
+  superSpeedCheat?: boolean;
+}): { speed: number; tier: number } {
+  const hold = Number.isFinite(params.holdSec) ? Math.max(0, Math.min(20, params.holdSec)) : 0;
+  const thrustMult = 1 + Math.max(0, params.thrustLevel) * 0.2;
+  const cheatMult = params.superSpeedCheat ? 1.85 : 1.0;
+
+  if (params.inSpace) {
+    // Space cosmic flight: ramps smoothly from orbital glide up to interplanetary hyper-warp across giant true-scale worlds
+    const base = params.isDarkCel ? (params.sprinting ? 480 : 210) : params.sprinting ? 260 : 120;
+    const ramp = 1 + Math.pow(hold / 3.6, 1.55) * (params.isDarkCel ? 9.5 : 4.2);
+    const maxCap = params.isDarkCel ? 8200 : 2600;
+    const speed = Math.min(maxCap, base * ramp * thrustMult * cheatMult);
+    const tier = hold > 5.0 ? 3 : hold > 2.0 ? 2 : hold > 0.6 ? 1 : 0;
+    return { speed, tier };
+  }
+
+  // Atmospheric flight: accelerates smoothly the longer you keep flying!
+  const base = params.isDarkCel ? (params.sprinting ? 82 : 44) : params.sprinting ? 56 : 32;
+  const ramp = 1 + Math.pow(hold / 4.5, 1.32) * (params.isDarkCel ? 4.4 : 2.35);
+  const maxCap = params.isDarkCel ? 520 : 210;
+  const speed = Math.min(maxCap, base * ramp * thrustMult * cheatMult);
+  const tier = hold > 5.0 ? 3 : hold > 2.2 ? 2 : hold > 0.8 ? 1 : 0;
+  return { speed, tier };
+}
+
+/**
+ * Pure physics check for high-speed Shift-flight smashing directly through buildings.
+ * Scales structural damage, exit velocity retention, and shockwave power smoothly with speed.
+ */
+export function computeFlightBuildingSmash(
+  speed: number,
+  isBoosting: boolean,
+  isDarkCel: boolean,
+): { canSmash: boolean; damage: number; speedRetain: number; shockwaveRadius: number } {
+  const safeSpd = Number.isFinite(speed) ? Math.max(0, speed) : 0;
+  const threshold = isDarkCel ? 26 : 36;
+  if (!isBoosting || safeSpd < threshold) {
+    return { canSmash: false, damage: 0, speedRetain: 0, shockwaveRadius: 0 };
+  }
+  const excess = safeSpd - threshold;
+  const damage = Math.round((isDarkCel ? 340 : 190) + excess * (isDarkCel ? 14 : 9));
+  const speedRetain = Math.max(0.42, Math.min(0.94, (isDarkCel ? 0.78 : 0.56) + excess * 0.0045));
+  const shockwaveRadius = Math.min(28, 8.5 + excess * 0.18 + (isDarkCel ? 4.5 : 0));
+  return { canSmash: true, damage, speedRetain, shockwaveRadius };
+}
+
+export function computeDefaultMobileHudLayout(): MobileHudLayout {
+  return {
+    movementMode: 'dpad',
+    globalScale: 1.0,
+    slots: {
+      movement: { xPct: 20, yPct: 84, scale: 1.0 },
+      laser: { xPct: 53, yPct: 72, scale: 1.0 },
+      superLaser: { xPct: 66, yPct: 72, scale: 1.0 },
+      flight: { xPct: 79, yPct: 72, scale: 1.0 },
+      swing: { xPct: 53, yPct: 81, scale: 1.0 },
+      melee: { xPct: 66, yPct: 81, scale: 1.0 },
+      heal: { xPct: 79, yPct: 81, scale: 1.0 },
+      tk: { xPct: 53, yPct: 90, scale: 1.0 },
+      smash: { xPct: 66, yPct: 90, scale: 1.0 },
+      act: { xPct: 79, yPct: 90, scale: 1.0 },
+      jump: { xPct: 92, yPct: 76, scale: 1.0 },
+      sneak: { xPct: 92, yPct: 89, scale: 1.0 },
+    },
+  };
+}
+
+export function sanitizeMobileHudLayout(partial?: Partial<MobileHudLayout> | null): MobileHudLayout {
+  const def = computeDefaultMobileHudLayout();
+  if (!partial || typeof partial !== 'object') return def;
+  const movementMode =
+    partial.movementMode === 'joystick_locked' || partial.movementMode === 'joystick_unlocked'
+      ? partial.movementMode
+      : 'dpad';
+  const globalScale =
+    typeof partial.globalScale === 'number' && Number.isFinite(partial.globalScale)
+      ? Math.max(0.65, Math.min(1.45, partial.globalScale))
+      : def.globalScale;
+  const slots = { ...def.slots };
+  const keys = Object.keys(def.slots) as MobileButtonId[];
+  for (const k of keys) {
+    const raw = partial.slots?.[k];
+    if (raw && typeof raw === 'object') {
+      slots[k] = {
+        xPct: typeof raw.xPct === 'number' && Number.isFinite(raw.xPct) ? Math.max(4, Math.min(96, raw.xPct)) : def.slots[k].xPct,
+        yPct: typeof raw.yPct === 'number' && Number.isFinite(raw.yPct) ? Math.max(12, Math.min(95, raw.yPct)) : def.slots[k].yPct,
+        scale: typeof raw.scale === 'number' && Number.isFinite(raw.scale) ? Math.max(0.65, Math.min(1.5, raw.scale)) : def.slots[k].scale,
+      };
+    }
+  }
+  return { movementMode, globalScale, slots };
+}
+
+/**
+ * Dynamic terrain streaming chunk radius driven directly by user renderDistance
+ * so raising renderDistance visibly expands loaded Earth & Planetary chunks to horizons!
+ */
+export function computeChunkGridRadius(renderDistance: number): number {
+  const safe = Number.isFinite(renderDistance) ? Math.max(320, renderDistance) : 960;
+  // 120m chunks -> radius 3 (~840m diameter) up to radius 9 (~2280m diameter) smoothly
+  return Math.max(3, Math.min(9, Math.ceil(safe / 420)));
+}
+
+/**
+ * Pure 2D OBB non-penetration solver for cops/enemies against traffic/parked cars.
+ * Returns nudged world position outside the vehicle bounding box when inside.
+ */
+export function resolveCopVehicleSeparation(
+  cx: number,
+  cz: number,
+  vx: number,
+  vz: number,
+  vYaw: number,
+  halfW: number,
+  halfL: number,
+  actorRadius = 0.65,
+): { x: number; z: number; collided: boolean } {
+  const dx = cx - vx;
+  const dz = cz - vz;
+  const c = Math.cos(-vYaw);
+  const s = Math.sin(-vYaw);
+  const lx = dx * c - dz * s;
+  const lz = dx * s + dz * c;
+  const limX = halfW + actorRadius;
+  const limZ = halfL + actorRadius;
+  if (Math.abs(lx) >= limX || Math.abs(lz) >= limZ) {
+    return { x: cx, z: cz, collided: false };
+  }
+  const penX = limX - Math.abs(lx);
+  const penZ = limZ - Math.abs(lz);
+  let pushLx = lx;
+  let pushLz = lz;
+  if (penX < penZ) {
+    pushLx = (lx >= 0 ? 1 : -1) * limX;
+  } else {
+    pushLz = (lz >= 0 ? 1 : -1) * limZ;
+  }
+  const cInv = Math.cos(vYaw);
+  const sInv = Math.sin(vYaw);
+  return {
+    x: vx + (pushLx * cInv - pushLz * sInv),
+    z: vz + (pushLx * sInv + pushLz * cInv),
+    collided: true,
+  };
+}
+
+const VILLAIN_PLANET_TARGETS = [
+  { id: 'moon', name: 'THE MOON' },
+  { id: 'mercury', name: 'MERCURY' },
+  { id: 'mars', name: 'MARS' },
+  { id: 'venus', name: 'VENUS' },
+  { id: 'io', name: 'IO' },
+  { id: 'europa', name: 'EUROPA' },
+  { id: 'jupiter', name: 'JUPITER' },
+  { id: 'saturn', name: 'SATURN' },
+  { id: 'titan', name: 'TITAN' },
+  { id: 'uranus', name: 'URANUS' },
+  { id: 'neptune', name: 'NEPTUNE' },
+  { id: 'pluto', name: 'PLUTO' },
+  { id: 'valkyrie', name: 'VALKYRIE' },
+  { id: 'pyros', name: 'PYROS' },
+  { id: 'cryo_prime', name: 'CRYO-PRIME' },
+  { id: 'kestrel', name: 'KESTREL' },
+  { id: 'elysium_9', name: 'ELYSIUM-9' },
+  { id: 'kepler_186f', name: 'KEPLER-186f' },
+  { id: 'trappist_1e', name: 'TRAPPIST-1e' },
+  { id: 'proxima_b', name: 'PROXIMA b' },
+] as const;
+
+export const SHADOW_CEL_MISSIONS: VillainMissionDef[] = Array.from({ length: 45 }, (_, idx): VillainMissionDef => {
+  const ch = idx + 1;
+  if (ch === 45) {
+    return {
+      id: 'vm_45_singularity',
+      chapter: 45,
+      title: 'CH.45 · INTO THE SINGULARITY',
+      objective: "Enter CEL'S SINGULARITY black hole in Space and defeat SINGULARITY inside the Event Horizon.",
+      briefing: "Fly into Space, travel to CEL'S SINGULARITY, and breach the Event Horizon. Within the timeless void waits the entity whose power balances the cosmos—SINGULARITY.",
+      kind: 'singularity_boss',
+      targetCount: 1,
+      targetPlanetId: 'singularity',
+      rewardCp: 100000,
+    };
+  }
+  const mod = ch % 5;
+  const planet = VILLAIN_PLANET_TARGETS[idx % VILLAIN_PLANET_TARGETS.length];
+  if (mod === 1) {
+    const cnt = Math.min(4, 1 + Math.floor(ch / 14));
+    return {
+      id: `vm_${String(ch).padStart(2, '0')}`,
+      chapter: ch,
+      title: `CH.${ch} · ECLIPSE ${planet.name}`,
+      objective: ch <= 15
+        ? `Slice ${planet.name} cleanly in half with your Cosmic Beam.`
+        : `Carve and slice ${cnt} worlds in Deep Space (target ${planet.name}).`,
+      briefing: `Dark Cel expands her reign beyond Earth. Sweep your plasma beam smoothly across ${planet.name} to split it cleanly into two halves.`,
+      kind: 'slice_planets',
+      targetCount: ch <= 15 ? 1 : cnt,
+      targetPlanetId: ch <= 15 ? planet.id : undefined,
+      rewardCp: 3200 + ch * 450,
+    };
+  }
+  if (mod === 2) {
+    const cnt = Math.min(4, 1 + Math.floor(ch / 12));
+    return {
+      id: `vm_${String(ch).padStart(2, '0')}`,
+      chapter: ch,
+      title: `CH.${ch} · GRAVITIC COLLAPSE`,
+      objective: ch <= 20
+        ? `Obliterate ${planet.name} past cut-implosion.`
+        : `Destroy ${cnt} celestial worlds across the galaxies.`,
+      briefing: `Cut through a world's crust until its exposed core destabilizes and implodes under its own gravity.`,
+      kind: 'destroy_planets',
+      targetCount: ch <= 20 ? 1 : cnt,
+      targetPlanetId: ch <= 20 ? planet.id : undefined,
+      rewardCp: 3500 + ch * 500,
+    };
+  }
+  if (mod === 3) {
+    const bCnt = 4 + Math.floor(ch * 0.45);
+    return {
+      id: `vm_${String(ch).padStart(2, '0')}`,
+      chapter: ch,
+      title: `CH.${ch} · SHATTERED SKYLINE`,
+      objective: `Topple ${bCnt} buildings across Earth using L-ALT Hyper Beam or Supersonic Flight.`,
+      briefing: `Demonstrate absolute Dark Cel dominance over the metropolis and Horizon Earth sectors—reduce towers to dust.`,
+      kind: 'destroy_buildings',
+      targetCount: bCnt,
+      rewardCp: 2800 + ch * 400,
+    };
+  }
+  if (mod === 4) {
+    return {
+      id: `vm_${String(ch).padStart(2, '0')}`,
+      chapter: ch,
+      title: `CH.${ch} · CONQUER ${planet.name}`,
+      objective: `Descend onto ${planet.name} in Space to claim its infinite surface.`,
+      briefing: `Approach ${planet.name} gently to enter its atmosphere and step onto alien mountains and storms.`,
+      kind: 'land_planets',
+      targetCount: 1,
+      targetPlanetId: planet.id,
+      rewardCp: 3000 + ch * 420,
+    };
+  }
+  const eCnt = 5 + Math.floor(ch * 0.4);
+  return {
+    id: `vm_${String(ch).padStart(2, '0')}`,
+    chapter: ch,
+    title: `CH.${ch} · DARK PURGE`,
+    objective: `Eliminate ${eCnt} coalition forces or enforcers with Dark Cel powers.`,
+    briefing: `No coalition squad can withstand your Void Whip, Cosmic Smash, or Hyper Beam. Sweep every resistance pocket aside.`,
+    kind: 'defeat_enemies',
+    targetCount: eCnt,
+    rewardCp: 3400 + ch * 460,
+  };
+});
 
 export function createDefaultSave(): SaveData {
   return {
@@ -488,12 +1335,201 @@ export function createDefaultSave(): SaveData {
       armorPlating: 0,
       bioDevastation: 0,
     },
+    upgradeCap: BASE_UPGRADE_CAP,
     completedMissions: [],
     keybinds: { ...DEFAULT_KEYBINDS },
     atmosphere: 'dusk',
+    quality: 'high',
+    graphics: getGraphicsPresetDefaults('high'),
+    mobileControlsMode: 'auto',
+    mobileHudLayout: computeDefaultMobileHudLayout(),
+    difficulty: 'normal',
+    cheatUnlocked: false,
+    darkCelUnlocked: false,
+    darkCelActive: false,
+    villainArcChapter: 1,
+    villainArcProgress: 0,
+    villainCompletedMissions: [],
     miniTaskBestTimes: {},
     miniTaskBestScores: {},
   };
+}
+
+export function sanitizeLoadedSave(parsed?: Partial<SaveData> | null): SaveData {
+  const base = createDefaultSave();
+  if (!parsed || typeof parsed !== 'object') return base;
+  const validQuality: QualityPreset =
+    parsed.quality === 'low' ||
+    parsed.quality === 'medium' ||
+    parsed.quality === 'high' ||
+    parsed.quality === 'ultra' ||
+    parsed.quality === 'max' ||
+    parsed.quality === 'custom'
+      ? parsed.quality
+      : base.quality;
+  const presetFallback = getGraphicsPresetDefaults(validQuality === 'custom' ? 'high' : validQuality);
+  const validMobile: MobileControlsMode =
+    parsed.mobileControlsMode === 'auto' ||
+    parsed.mobileControlsMode === 'on' ||
+    parsed.mobileControlsMode === 'off'
+      ? parsed.mobileControlsMode
+      : 'auto';
+  const validDifficulty: DifficultyMode = parsed.difficulty === 'insane' ? 'insane' : 'normal';
+  const parsedCap =
+    typeof parsed.upgradeCap === 'number' && Number.isFinite(parsed.upgradeCap)
+      ? Math.max(BASE_UPGRADE_CAP, Math.floor(parsed.upgradeCap))
+      : BASE_UPGRADE_CAP;
+  const vChap =
+    typeof parsed.villainArcChapter === 'number' && Number.isFinite(parsed.villainArcChapter)
+      ? Math.max(1, Math.min(45, Math.floor(parsed.villainArcChapter)))
+      : 1;
+  const vProg =
+    typeof parsed.villainArcProgress === 'number' && Number.isFinite(parsed.villainArcProgress)
+      ? Math.max(0, Math.floor(parsed.villainArcProgress))
+      : 0;
+  return {
+    bestScore: typeof parsed.bestScore === 'number' && Number.isFinite(parsed.bestScore) ? parsed.bestScore : base.bestScore,
+    chaosPoints: typeof parsed.chaosPoints === 'number' && Number.isFinite(parsed.chaosPoints) ? parsed.chaosPoints : base.chaosPoints,
+    upgrades: { ...base.upgrades, ...(parsed.upgrades ?? {}) },
+    upgradeCap: parsedCap,
+    completedMissions: Array.isArray(parsed.completedMissions) ? parsed.completedMissions : [],
+    keybinds: { ...DEFAULT_KEYBINDS, ...(parsed.keybinds ?? {}) },
+    atmosphere: parsed.atmosphere ?? 'dusk',
+    quality: validQuality,
+    graphics: sanitizeGraphicsSettings(parsed.graphics, presetFallback),
+    mobileControlsMode: validMobile,
+    mobileHudLayout: sanitizeMobileHudLayout(parsed.mobileHudLayout),
+    difficulty: validDifficulty,
+    cheatUnlocked: Boolean(parsed.cheatUnlocked),
+    darkCelUnlocked: Boolean(parsed.darkCelUnlocked),
+    darkCelActive: Boolean(parsed.darkCelUnlocked && parsed.darkCelActive),
+    villainArcChapter: vChap,
+    villainArcProgress: vProg,
+    villainCompletedMissions: Array.isArray(parsed.villainCompletedMissions)
+      ? parsed.villainCompletedMissions
+      : [],
+    miniTaskBestTimes:
+      parsed.miniTaskBestTimes && typeof parsed.miniTaskBestTimes === 'object'
+        ? { ...parsed.miniTaskBestTimes }
+        : {},
+    miniTaskBestScores:
+      parsed.miniTaskBestScores && typeof parsed.miniTaskBestScores === 'object'
+        ? { ...parsed.miniTaskBestScores }
+        : {},
+  };
+}
+
+export function computeSaveProgressScore(s: SaveData): number {
+  const upgSum =
+    (s.upgrades?.laserPower ?? 0) +
+    (s.upgrades?.flightThrust ?? 0) +
+    (s.upgrades?.armorPlating ?? 0) +
+    (s.upgrades?.bioDevastation ?? 0);
+  const completedCount = Array.isArray(s.completedMissions) ? s.completedMissions.length : 0;
+  const villainDone = Array.isArray(s.villainCompletedMissions) ? s.villainCompletedMissions.length : 0;
+  const miniCount = s.miniTaskBestScores ? Object.keys(s.miniTaskBestScores).length : 0;
+  return (
+    completedCount * 1000 +
+    villainDone * 1200 +
+    Math.max(0, (s.villainArcChapter ?? 1) - 1) * 500 +
+    (s.villainArcProgress ?? 0) * 50 +
+    (s.darkCelUnlocked ? 5000 : 0) +
+    (s.cheatUnlocked ? 2500 : 0) +
+    upgSum * 200 +
+    Math.max(0, (s.upgradeCap ?? BASE_UPGRADE_CAP) - BASE_UPGRADE_CAP) * 100 +
+    miniCount * 300 +
+    Math.min(4000, Math.max(0, s.chaosPoints ?? 0) * 0.01) +
+    Math.min(2000, Math.max(0, s.bestScore ?? 0) * 0.001)
+  );
+}
+
+export function isBetterSaveCandidate(candidate: SaveData, current: SaveData): boolean {
+  return computeSaveProgressScore(candidate) > computeSaveProgressScore(current) + 0.001;
+}
+
+const SAVE_IDB_NAME = 'cel_chronicles_db';
+const SAVE_IDB_STORE = 'saves';
+const SAVE_IDB_KEY = 'primary';
+let storagePersistRequested = false;
+
+function requestDurableStorage(): void {
+  if (storagePersistRequested || typeof navigator === 'undefined') return;
+  storagePersistRequested = true;
+  try {
+    void navigator.storage?.persist?.();
+  } catch {
+    // Ignore in unsupported contexts
+  }
+}
+
+function openSaveIdb(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(SAVE_IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(SAVE_IDB_STORE)) {
+          db.createObjectStore(SAVE_IDB_STORE);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function writeSaveIdb(data: SaveData): Promise<void> {
+  const db = await openSaveIdb();
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(SAVE_IDB_STORE, 'readwrite');
+      tx.objectStore(SAVE_IDB_STORE).put(JSON.stringify(data), SAVE_IDB_KEY);
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve();
+      };
+    } catch {
+      db.close();
+      resolve();
+    }
+  });
+}
+
+async function readSaveIdb(): Promise<SaveData | null> {
+  const db = await openSaveIdb();
+  if (!db) return null;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(SAVE_IDB_STORE, 'readonly');
+      const req = tx.objectStore(SAVE_IDB_STORE).get(SAVE_IDB_KEY);
+      req.onsuccess = () => {
+        const val = req.result;
+        db.close();
+        if (typeof val === 'string' && val.length > 0) {
+          resolve(sanitizeLoadedSave(JSON.parse(val) as Partial<SaveData>));
+        } else if (val && typeof val === 'object') {
+          resolve(sanitizeLoadedSave(val as Partial<SaveData>));
+        } else {
+          resolve(null);
+        }
+      };
+      req.onerror = () => {
+        db.close();
+        resolve(null);
+      };
+    } catch {
+      db.close();
+      resolve(null);
+    }
+  });
 }
 
 export function loadSaveData(): SaveData {
@@ -501,34 +1537,280 @@ export function loadSaveData(): SaveData {
   try {
     const raw = window.localStorage.getItem(SAVE_KEY);
     if (!raw) return createDefaultSave();
-    const parsed = JSON.parse(raw) as Partial<SaveData>;
-    const base = createDefaultSave();
-    return {
-      bestScore: typeof parsed.bestScore === 'number' ? parsed.bestScore : base.bestScore,
-      chaosPoints: typeof parsed.chaosPoints === 'number' ? parsed.chaosPoints : base.chaosPoints,
-      upgrades: { ...base.upgrades, ...(parsed.upgrades ?? {}) },
-      completedMissions: Array.isArray(parsed.completedMissions) ? parsed.completedMissions : [],
-      keybinds: { ...DEFAULT_KEYBINDS, ...(parsed.keybinds ?? {}) },
-      atmosphere: parsed.atmosphere ?? 'dusk',
-      miniTaskBestTimes:
-        parsed.miniTaskBestTimes && typeof parsed.miniTaskBestTimes === 'object'
-          ? { ...parsed.miniTaskBestTimes }
-          : {},
-      miniTaskBestScores:
-        parsed.miniTaskBestScores && typeof parsed.miniTaskBestScores === 'object'
-          ? { ...parsed.miniTaskBestScores }
-          : {},
-    };
+    return sanitizeLoadedSave(JSON.parse(raw) as Partial<SaveData>);
   } catch {
     return createDefaultSave();
   }
 }
 
 export function persistSaveData(data: SaveData): void {
-  if (typeof window === 'undefined' || !window.localStorage) return;
+  if (typeof window === 'undefined') return;
+  requestDurableStorage();
   try {
-    window.localStorage.setItem(SAVE_KEY, JSON.stringify(data));
+    window.localStorage?.setItem(SAVE_KEY, JSON.stringify(data));
   } catch {
     // Ignore storage quota errors in sandboxed iframes
   }
+  void writeSaveIdb(data);
 }
+
+export async function hydratePersistentSave(onRestored: (restored: SaveData) => void): Promise<void> {
+  if (typeof window === 'undefined') return;
+  requestDurableStorage();
+  const hasLocal = Boolean(window.localStorage?.getItem(SAVE_KEY));
+  const localSave = loadSaveData();
+  const idbSave = await readSaveIdb();
+  if (!idbSave) {
+    if (hasLocal) {
+      void writeSaveIdb(localSave);
+    }
+    return;
+  }
+  if (!hasLocal || isBetterSaveCandidate(idbSave, localSave)) {
+    try {
+      window.localStorage?.setItem(SAVE_KEY, JSON.stringify(idbSave));
+    } catch {
+      // Ignore storage quota errors
+    }
+    onRestored(idbSave);
+  }
+}
+
+export async function clearAllPersistentSave(): Promise<SaveData> {
+  const fresh = createDefaultSave();
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage?.removeItem(SAVE_KEY);
+    } catch {
+      // Ignore
+    }
+    const db = await openSaveIdb();
+    if (db) {
+      await new Promise<void>((resolve) => {
+        try {
+          const tx = db.transaction(SAVE_IDB_STORE, 'readwrite');
+          tx.objectStore(SAVE_IDB_STORE).delete(SAVE_IDB_KEY);
+          tx.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+          tx.onerror = () => {
+            db.close();
+            resolve();
+          };
+        } catch {
+          db.close();
+          resolve();
+        }
+      });
+    }
+  }
+  return fresh;
+}
+
+/**
+ * In deep space, camera frustum & draw range scale by 100x user renderDistance
+ * (up to 10,000,000m when renderDistance is maxed at 100,000m).
+ */
+export function computeSpaceRenderDistance(renderDistance: number): number {
+  const safe = Number.isFinite(renderDistance) ? Math.max(320, Math.min(100000, renderDistance)) : 960;
+  return Math.max(250000, Math.round(safe * 100));
+}
+
+/**
+ * Inverse-square relativistic black-hole tidal acceleration.
+ * Capped well below powered boost/Dark Cel thrust so every black hole and star
+ * remains cleanly escapable at sonic/boost velocities.
+ */
+export function computeBlackHoleGravitationalPull(
+  distance: number,
+  mass: number,
+  schwarzschildR: number,
+): number {
+  if (!Number.isFinite(distance) || distance < 0 || !Number.isFinite(mass) || mass <= 0) {
+    return 0;
+  }
+  const safeRs = Number.isFinite(schwarzschildR) ? Math.max(10, schwarzschildR) : 80;
+  if (distance > safeRs * 32 + 5000) return 0;
+  const effDist = Math.max(distance, safeRs * 1.02, 1);
+  const accel = (34 * mass) / (effDist * effDist);
+  return Math.min(92, Number.isFinite(accel) ? accel : 0);
+}
+
+/**
+ * Scales laser carving resistance & sweep length physically by planet radius and mass
+ * so giant planets require sustained sweeping beams rather than shattering in 2 seconds.
+ */
+export function computePlanetCutResistance(
+  radius: number,
+  mass: number,
+): { requiredSweepDistance: number; damageDampFactor: number } {
+  const safeR = Number.isFinite(radius) ? Math.max(10, radius) : 40;
+  const safeM = Number.isFinite(mass) ? Math.max(100, mass) : 1000;
+  const requiredSweepDistance = safeR * (2.15 + Math.log10(1 + safeR / 30) * 0.9);
+  const damageDampFactor = Math.max(
+    0.12,
+    Math.min(1.0, Math.pow(34 / safeR, 0.58) * Math.pow(1200 / safeM, 0.14)),
+  );
+  return { requiredSweepDistance, damageDampFactor };
+}
+
+export type ProceduralEarthBiome =
+  | 'ocean'
+  | 'beach'
+  | 'plains'
+  | 'forest'
+  | 'desert'
+  | 'mountains'
+  | 'city';
+
+function hash2D(ix: number, iz: number): number {
+  const n = Math.sin(ix * 127.1 + iz * 311.7) * 43758.5453123;
+  return n - Math.floor(n);
+}
+
+function valueNoise2D(x: number, z: number): number {
+  const ix = Math.floor(x);
+  const iz = Math.floor(z);
+  const fx = x - ix;
+  const fz = z - iz;
+  const ux = fx * fx * (3 - 2 * fx);
+  const uz = fz * fz * (3 - 2 * fz);
+  const a = hash2D(ix, iz);
+  const b = hash2D(ix + 1, iz);
+  const c = hash2D(ix, iz + 1);
+  const d = hash2D(ix + 1, iz + 1);
+  return (a * (1 - ux) + b * ux) * (1 - uz) + (c * (1 - ux) + d * ux) * uz;
+}
+
+function fbm2D(x: number, z: number, octaves = 4): number {
+  let sum = 0;
+  let amp = 0.5;
+  let freq = 1;
+  let norm = 0;
+  for (let i = 0; i < octaves; i++) {
+    sum += valueNoise2D(x * freq, z * freq) * amp;
+    norm += amp;
+    amp *= 0.5;
+    freq *= 2.04;
+  }
+  return norm > 0 ? (sum / norm) * 2 - 1 : 0;
+}
+
+/**
+ * Deterministic infinite Minecraft-chunk-style Earth terrain & biome evaluator.
+ * Produces seamless mountains, beaches, oceans, forests, deserts, and gridded cities.
+ */
+export function evalProceduralEarthBiome(
+  x: number,
+  z: number,
+): {
+  biome: ProceduralEarthBiome;
+  height: number;
+  elevation: number;
+  moisture: number;
+  cityMask: number;
+  isRoad: boolean;
+} {
+  const sx = Number.isFinite(x) ? x : 0;
+  const sz = Number.isFinite(z) ? z : 0;
+
+  // Keep spawn corridor around (0, 0) as an accessible coastal city-to-plains hub
+  const dist0 = Math.hypot(sx, sz);
+  const spawnUplift = dist0 < 360 ? Math.max(0, 1 - dist0 / 360) * 0.42 : 0;
+
+  const continent = fbm2D(sx * 0.0012 + 4.2, sz * 0.0012 - 7.1, 4) + spawnUplift;
+  const ridgeRaw = 1 - Math.abs(fbm2D(sx * 0.0036 - 11.3, sz * 0.0036 + 5.7, 3));
+  const detail = fbm2D(sx * 0.015, sz * 0.015, 2) * 2.2;
+  const moisture = fbm2D(sx * 0.0017 + 31.4, sz * 0.0017 - 18.9, 3);
+  const cityNoise = fbm2D(sx * 0.0024 - 14.2, sz * 0.0024 + 22.8, 3);
+  const cityMask = dist0 < 180 ? 0.72 : (cityNoise + 0.28);
+
+  const cellSize = 48;
+  const modX = ((sx % cellSize) + cellSize) % cellSize;
+  const modZ = ((sz % cellSize) + cellSize) % cellSize;
+  const inRoadBand = modX < 10.5 || modZ < 10.5;
+
+  if (continent < -0.04) {
+    const seaDepth = Math.max(-22, (continent + 0.04) * 34 + detail * 0.6);
+    return {
+      biome: 'ocean',
+      height: seaDepth,
+      elevation: continent,
+      moisture,
+      cityMask: 0,
+      isRoad: false,
+    };
+  }
+
+  if (continent < 0.03) {
+    const h = 0.25 + ((continent + 0.04) / 0.07) * 2.2 + detail * 0.25;
+    return {
+      biome: 'beach',
+      height: h,
+      elevation: continent,
+      moisture,
+      cityMask: 0,
+      isRoad: false,
+    };
+  }
+
+  if (cityMask > 0.44 && continent >= 0.05 && continent < 0.52) {
+    return {
+      biome: 'city',
+      height: 3.6,
+      elevation: continent,
+      moisture,
+      cityMask,
+      isRoad: inRoadBand,
+    };
+  }
+
+  if (continent >= 0.44) {
+    const mFrac = Math.min(1, (continent - 0.44) / 0.48);
+    const peak = 18 + Math.pow(ridgeRaw, 1.55) * 95 * (0.4 + mFrac * 0.9) + detail * 2.4;
+    return {
+      biome: 'mountains',
+      height: peak,
+      elevation: continent,
+      moisture,
+      cityMask: 0,
+      isRoad: false,
+    };
+  }
+
+  if (moisture < -0.14) {
+    const dune = 4.2 + (continent - 0.03) * 18 + Math.sin(sx * 0.035 + sz * 0.018) * 1.9 + detail * 0.7;
+    return {
+      biome: 'desert',
+      height: dune,
+      elevation: continent,
+      moisture,
+      cityMask: 0,
+      isRoad: false,
+    };
+  }
+
+  if (moisture > 0.12) {
+    const hill = 4.5 + (continent - 0.03) * 24 + detail * 1.1;
+    return {
+      biome: 'forest',
+      height: hill,
+      elevation: continent,
+      moisture,
+      cityMask: 0,
+      isRoad: false,
+    };
+  }
+
+  const plainH = 3.8 + (continent - 0.03) * 18 + detail * 0.85;
+  return {
+    biome: 'plains',
+    height: plainH,
+    elevation: continent,
+    moisture,
+    cityMask: 0,
+    isRoad: false,
+  };
+}
+

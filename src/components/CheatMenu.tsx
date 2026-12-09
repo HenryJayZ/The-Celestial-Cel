@@ -1,0 +1,416 @@
+import React, { useEffect, useState } from 'react';
+import { CheatState, EarthZoneMode, HudSnapshot, MissionDef, UpgradeState } from '../game/types';
+
+interface CheatMenuProps {
+  hud: HudSnapshot;
+  missions: MissionDef[];
+  upgrades: UpgradeState;
+  onToggleCheat: (key: keyof CheatState) => void;
+  onSetDarkCelActive: (active: boolean) => void;
+  onReplayAbsorptionCutscene: () => void;
+  onWarpToShadowCel: () => void;
+  onJumpToMissionChapter: (chapter: number) => void;
+  onEnterSpace: () => void;
+  onReturnToCity: () => void;
+  onChooseEarthMode: (mode: EarthZoneMode) => void;
+  onRestorePlanets: () => void;
+  onSetWantedLevel: (stars: number) => void;
+  onHealFull: () => void;
+  onMaxUpgrades: () => void;
+}
+
+export const CheatMenu: React.FC<CheatMenuProps> = ({
+  hud,
+  missions,
+  upgrades,
+  onToggleCheat,
+  onSetDarkCelActive,
+  onReplayAbsorptionCutscene,
+  onWarpToShadowCel,
+  onJumpToMissionChapter,
+  onEnterSpace,
+  onReturnToCity,
+  onChooseEarthMode,
+  onRestorePlanets,
+  onSetWantedLevel,
+  onHealFull,
+  onMaxUpgrades,
+}) => {
+  const [expanded, setExpanded] = useState(false);
+  const [maxUpgradePreview, setMaxUpgradePreview] = useState(false);
+  const maxChapter = Math.max(1, missions.length || hud.totalMissions || 55);
+  const [selectedChapter, setSelectedChapter] = useState<number>(hud.activeMissionChapter || 1);
+
+  useEffect(() => {
+    if (hud.activeMissionChapter >= 1 && hud.activeMissionChapter <= maxChapter) {
+      setSelectedChapter(hud.activeMissionChapter);
+    }
+  }, [hud.activeMissionChapter, maxChapter]);
+
+  if (!hud.cheatUnlocked) return null;
+
+  const selectedMission =
+    missions.find((m) => m.chapter === selectedChapter) ?? missions[selectedChapter - 1] ?? null;
+
+  const isTitle = hud.phase === 'title';
+  const anchorClass = isTitle
+    ? 'fixed top-4 right-4 z-40 flex flex-col items-end'
+    : 'fixed left-3 sm:left-4 top-[146px] z-40 flex flex-col items-start';
+
+  const currentCap = Math.max(7, hud.upgradeCap || 7);
+  const alreadyAtCap =
+    upgrades.laserPower >= currentCap &&
+    upgrades.flightThrust >= currentCap &&
+    upgrades.armorPlating >= currentCap &&
+    upgrades.bioDevastation >= currentCap;
+  const targetTier = alreadyAtCap ? currentCap + 7 : currentCap;
+  const previewMaxHp = (100 + targetTier * 25) * (hud.darkCelActive ? 2 : 1);
+
+  const cheatToggles: Array<{ key: keyof CheatState; label: string }> = [
+    { key: 'godMode', label: 'GOD MODE' },
+    { key: 'noCooldowns', label: 'NO COOLDOWNS' },
+    { key: 'oneHitKill', label: 'ONE-HIT KILL' },
+    { key: 'superSpeed', label: 'SUPER SPEED' },
+  ];
+
+  return (
+    <div className={`${anchorClass} pointer-events-auto select-none`} data-cheat-menu="true">
+      <button
+        type="button"
+        tabIndex={-1}
+        data-cheat-toggle="true"
+        data-ui-interactive="true"
+        onClick={(e) => {
+          e.currentTarget.blur();
+          setExpanded((v) => !v);
+        }}
+        className={`cut-corner-sm px-3 py-1.5 font-mono-hud text-[10px] sm:text-[11px] font-bold tracking-[0.16em] uppercase flex items-center gap-2 cursor-pointer transition-colors shadow-[0_0_22px_rgba(255,36,76,0.35)] ${
+          expanded
+            ? 'bg-[#ff244c] text-white border border-white/60'
+            : 'bg-[#120820]/94 text-[#fde68a] border border-[#ff244c]/75 hover:border-[#fde68a]'
+        }`}
+      >
+        <span className="inline-block w-2 h-2 rounded-full bg-[#ff244c] shadow-[0_0_8px_#ff244c]" />
+        <span>CHEATS</span>
+      </button>
+
+      {expanded && (
+        <div
+          data-cheat-panel="true"
+          className="mt-2 w-[288px] max-h-[calc(100vh-344px)] overflow-y-auto bg-[#0c0816]/95 border border-[#ff244c]/70 cut-corner p-3.5 text-white shadow-[0_14px_44px_rgba(0,0,0,0.85)] space-y-3"
+        >
+          <div className="flex items-center justify-between border-b border-white/10 pb-2">
+            <div>
+              <div className="font-mono-hud text-[9px] tracking-[0.22em] text-[#ff8fa3] uppercase">
+                UNLOCKED PERMANENTLY
+              </div>
+              <div className="font-display font-extrabold italic text-lg tracking-[0.1em] text-[#fde68a] leading-tight">
+                HENRYJAYZ CONSOLE
+              </div>
+            </div>
+            <button
+              type="button"
+              tabIndex={-1}
+              data-ui-interactive="true"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                setExpanded(false);
+              }}
+              className="cut-corner-sm bg-white/10 hover:bg-[#ff244c] px-2 py-1 font-mono-hud text-[10px] font-bold text-white cursor-pointer"
+            >
+              HIDE
+            </button>
+          </div>
+
+          {/* Core God Toggles */}
+          <div>
+            <div className="font-mono-hud text-[9px] tracking-[0.18em] text-[#c4b5fd] uppercase mb-1.5">
+              COMBAT &amp; MOVEMENT
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {cheatToggles.map((item) => {
+                const active = hud.cheats[item.key];
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    tabIndex={-1}
+                    data-cheat-btn={item.key}
+                    data-ui-interactive="true"
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onToggleCheat(item.key);
+                    }}
+                    className={`cut-corner-sm px-2 py-1.5 font-mono-hud text-[10px] font-bold tracking-wider cursor-pointer transition-colors ${
+                      active
+                        ? 'bg-[#ff244c] text-white border border-white/50'
+                        : 'bg-[#1a132c] text-[#d5cbe6] border border-white/10 hover:border-[#c084fc]'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Mission Chapter Selector Slider (Ch. 1 - Ch. 55) */}
+          <div className="bg-[#150d24] border border-[#c084fc]/35 cut-corner-sm p-2.5">
+            <div className="flex items-center justify-between mb-1">
+              <span className="font-mono-hud text-[9px] tracking-[0.18em] text-[#e9d5ff] uppercase">
+                MISSION CHAPTER SELECTOR
+              </span>
+              <span className="font-mono-hud text-[10px] font-bold text-[#fde68a]">
+                CH.{selectedChapter} / {maxChapter}
+              </span>
+            </div>
+            <input
+              type="range"
+              aria-label="Select Mission Chapter"
+              data-cheat-mission-slider="true"
+              min={1}
+              max={maxChapter}
+              step={1}
+              value={selectedChapter}
+              onChange={(e) => setSelectedChapter(Number(e.target.value))}
+              className="w-full accent-[#ff244c] cursor-pointer"
+            />
+            <div className="mt-1 font-mono-hud text-[9.5px] text-[#d8c9f0] truncate">
+              {selectedMission ? `${selectedMission.title} (${selectedMission.district})` : `Chapter ${selectedChapter}`}
+            </div>
+            <button
+              type="button"
+              tabIndex={-1}
+              data-cheat-mission-jump="true"
+              data-ui-interactive="true"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                setExpanded(false);
+                onJumpToMissionChapter(selectedChapter);
+              }}
+              className="mt-2 w-full cut-corner-sm px-3 py-1.5 bg-[#9333ea] hover:bg-[#a855f7] font-mono-hud text-[10px] font-bold tracking-[0.12em] text-white uppercase cursor-pointer"
+            >
+              WARP TO CHAPTER {selectedChapter}
+            </button>
+          </div>
+
+          {/* Dark Cel Transformation & Shadow Cel */}
+          <div>
+            <div className="font-mono-hud text-[9px] tracking-[0.18em] text-[#ff8fa3] uppercase mb-1.5">
+              DARK CEL ASCENSION
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <button
+                type="button"
+                tabIndex={-1}
+                data-cheat-dark-cel="true"
+                data-ui-interactive="true"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onSetDarkCelActive(!hud.darkCelActive);
+                }}
+                className={`cut-corner-sm px-3 py-2 font-mono-hud text-[10px] font-bold tracking-[0.12em] uppercase cursor-pointer transition-colors ${
+                  hud.darkCelActive
+                    ? 'bg-gradient-to-r from-[#881337] via-[#e11d48] to-[#581c87] text-white border border-[#fda4af]'
+                    : 'bg-[#1d112b] text-[#f5d0fe] border border-[#c084fc]/50 hover:border-[#ff244c]'
+                }`}
+              >
+                DARK CEL FORM: {hud.darkCelActive ? 'ACTIVE' : 'OFF'}
+              </button>
+
+              <button
+                type="button"
+                tabIndex={-1}
+                data-cheat-cutscene="true"
+                data-ui-interactive="true"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  setExpanded(false);
+                  onReplayAbsorptionCutscene();
+                }}
+                className="cut-corner-sm px-3 py-1.5 bg-[#231438] hover:bg-[#361e56] border border-[#c084fc]/45 font-mono-hud text-[10px] font-bold tracking-wider text-[#e9d5ff] uppercase cursor-pointer"
+              >
+                PLAY ABSORPTION CUTSCENE
+              </button>
+
+              <button
+                type="button"
+                tabIndex={-1}
+                data-cheat-shadow="true"
+                data-ui-interactive="true"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  setExpanded(false);
+                  onWarpToShadowCel();
+                }}
+                className="cut-corner-sm px-3 py-1.5 bg-[#290e1c] hover:bg-[#44132b] border border-[#ff244c]/55 font-mono-hud text-[10px] font-bold tracking-wider text-[#fda4af] uppercase cursor-pointer"
+              >
+                WARP TO SHADOW CEL (CH.{maxChapter})
+              </button>
+            </div>
+          </div>
+
+          {/* Cosmic Space Sandbox */}
+          <div>
+            <div className="font-mono-hud text-[9px] tracking-[0.18em] text-[#7dd3fc] uppercase mb-1.5">
+              CEL&apos;S UNIVERSE COSMOS
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <button
+                type="button"
+                tabIndex={-1}
+                data-cheat-space="true"
+                data-ui-interactive="true"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  if (hud.inSpace) {
+                    onReturnToCity();
+                  } else {
+                    onEnterSpace();
+                  }
+                }}
+                className={`cut-corner-sm px-3 py-2 font-mono-hud text-[10px] font-bold tracking-[0.12em] uppercase cursor-pointer ${
+                  hud.inSpace
+                    ? 'bg-[#0284c7] hover:bg-[#0ea5e9] text-white'
+                    : 'bg-[#0c2238] hover:bg-[#103457] border border-[#38bdf8]/65 text-[#7dd3fc]'
+                }`}
+              >
+                {hud.inSpace ? 'RETURN TO CITY' : 'LAUNCH TO SPACE'}
+              </button>
+
+              <button
+                type="button"
+                tabIndex={-1}
+                data-cheat-restore="true"
+                data-ui-interactive="true"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onRestorePlanets();
+                }}
+                className="cut-corner-sm px-3 py-1.5 bg-[#151e34] hover:bg-[#223154] border border-[#38bdf8]/40 font-mono-hud text-[10px] font-bold tracking-wider text-[#bae6fd] uppercase cursor-pointer"
+              >
+                RESTORE ALL PLANETS
+              </button>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  data-cheat-zone="horizon_city"
+                  data-ui-interactive="true"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    setExpanded(false);
+                    onChooseEarthMode('horizon_city');
+                  }}
+                  className={`cut-corner-sm px-2 py-1.5 font-mono-hud text-[9.5px] font-bold tracking-wider uppercase cursor-pointer ${
+                    !hud.inSpace && hud.earthMode === 'horizon_city'
+                      ? 'bg-[#a855f7] text-white'
+                      : 'bg-[#151e34] hover:bg-[#223154] border border-white/15 text-[#e9d5ff]'
+                  }`}
+                >
+                  HORIZON CITY
+                </button>
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  data-cheat-zone="procedural_earth"
+                  data-ui-interactive="true"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    setExpanded(false);
+                    onChooseEarthMode('procedural_earth');
+                  }}
+                  className={`cut-corner-sm px-2 py-1.5 font-mono-hud text-[9.5px] font-bold tracking-wider uppercase cursor-pointer ${
+                    !hud.inSpace && hud.earthMode === 'procedural_earth'
+                      ? 'bg-[#10b981] text-[#052e16]'
+                      : 'bg-[#151e34] hover:bg-[#223154] border border-white/15 text-[#a7f3d0]'
+                  }`}
+                >
+                  PROC. EARTH
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Utilities & Heat Stars */}
+          <div>
+            <div className="font-mono-hud text-[9px] tracking-[0.18em] text-[#c4b5fd] uppercase mb-1.5">
+              UTILITIES &amp; WANTED LEVEL
+            </div>
+            <div className="grid grid-cols-2 gap-1.5 mb-2">
+              <button
+                type="button"
+                tabIndex={-1}
+                data-ui-interactive="true"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onHealFull();
+                }}
+                className="cut-corner-sm py-1.5 bg-[#142c24] hover:bg-[#1b4034] border border-[#34d399]/50 font-mono-hud text-[10px] font-bold text-[#a7f3d0] cursor-pointer"
+              >
+                HEAL 100%
+              </button>
+              <button
+                type="button"
+                tabIndex={-1}
+                data-cheat-max-upgrades="true"
+                data-ui-interactive="true"
+                title={`Sets all 4 power tracks to Tier ${targetTier} (${previewMaxHp} Max HP, +${targetTier * 28}% Laser, +${targetTier * 20}% Thrust, +${targetTier * 25}% Bio)`}
+                onMouseEnter={() => setMaxUpgradePreview(true)}
+                onMouseLeave={() => setMaxUpgradePreview(false)}
+                onFocus={() => setMaxUpgradePreview(true)}
+                onBlur={() => setMaxUpgradePreview(false)}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onMaxUpgrades();
+                }}
+                className="cut-corner-sm py-1.5 bg-[#2a1d0b] hover:bg-[#422c0f] border border-[#fbbf24]/55 font-mono-hud text-[10px] font-bold text-[#fde68a] cursor-pointer"
+              >
+                MAX UPGRADES ({alreadyAtCap ? `+7→${targetTier}` : `T${targetTier}`})
+              </button>
+            </div>
+            {maxUpgradePreview && (
+              <div
+                data-max-upgrades-preview="true"
+                className="mb-2 bg-[#1b1206] border border-[#fbbf24]/60 cut-corner-sm p-2 font-mono-hud text-[9.5px] leading-relaxed text-[#fde68a]"
+              >
+                <div className="font-bold text-white uppercase">
+                  {alreadyAtCap
+                    ? `LIMIT BREAK: PUSH CAP ${currentCap} -> ${targetTier}`
+                    : `FILL ALL POWERS TO TIER ${targetTier}`}
+                </div>
+                <div className="text-[#fcd34d]">
+                  HP: {previewMaxHp} · LASER +{targetTier * 28}% · THRUST +{targetTier * 20}% · BIO +{targetTier * 25}%
+                </div>
+              </div>
+            )}
+            <div className="grid grid-cols-6 gap-1">
+              {[0, 1, 2, 3, 4, 5].map((stars) => (
+                <button
+                  key={stars}
+                  type="button"
+                  tabIndex={-1}
+                  data-ui-interactive="true"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onSetWantedLevel(stars);
+                  }}
+                  className={`cut-corner-sm py-1 font-mono-hud text-[10px] font-bold cursor-pointer ${
+                    hud.notoriety === stars
+                      ? 'bg-[#ff244c] text-white'
+                      : 'bg-[#1a132c] text-[#cfc5e3] hover:bg-[#2c214a]'
+                  }`}
+                >
+                  {stars}★
+                </button>
+              ))}
+            </div>
+            <div className="mt-1.5 font-mono-hud text-[9px] leading-snug text-[#b5aac9]">
+              Sets Police Wanted / Heat Level (0★ Clear → 5★ Max SWAT &amp; Assault Helis).
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

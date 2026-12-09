@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR"
+
+echo "[1/4] Building compact offline production web bundle..."
+npm run build
+
+# Strip non-runtime chat attachment archive from APK web payload so APK stays tiny
+rm -rf dist/assets/aistudio
+
+echo "[2/4] Syncing offline bundle into Android project..."
+npx cap copy android
+
+echo "[3/4] Compiling Android APK via Gradle..."
+cd "$ROOT_DIR/android"
+chmod +x ./gradlew
+./gradlew assembleDebug
+
+echo "[4/4] Copying compiled APK to /apk/TheCelestialCel-offline.apk..."
+mkdir -p "$ROOT_DIR/apk"
+cp -f "$ROOT_DIR/android/app/build/outputs/apk/debug/app-debug.apk" "$ROOT_DIR/apk/TheCelestialCel-offline.apk"
+ls -lh "$ROOT_DIR/apk/TheCelestialCel-offline.apk"

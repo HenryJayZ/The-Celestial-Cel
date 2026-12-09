@@ -6,3 +6,17 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Explicitly keep compiled Android APKs in /apk/ tracked on GitHub
+!/apk/
+!/apk/*.apk
+
+# Ignore Gradle intermediate caches & synced web bundle (keep /android project files)
+/android/.gradle/
+/android/build/
+/android/app/build/
+/android/.idea/
+/android/local.properties
+/android/app/src/main/assets/public/
+
+

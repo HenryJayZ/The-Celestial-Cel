@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import { AtmospherePreset } from '../game/types';
+import { AtmospherePreset, QualityPreset, WaterQuality } from '../game/types';
 import { WeatherState } from '../game/mechanics';
 import { OCEAN_SURFACE_Y } from '../game/worldMath';
+import { PlanetarySurfaceSpec } from './planetaryWorld';
 
 export interface AtmosphereSystem {
   skyMesh: THREE.Mesh;
@@ -11,11 +12,15 @@ export interface AtmosphereSystem {
   hemiLight: THREE.HemisphereLight;
   rimLight: THREE.DirectionalLight;
   preset: AtmospherePreset;
+  setQuality: (quality: QualityPreset) => void;
+  setWaterQuality: (waterQuality: WaterQuality) => void;
   setPreset: (
     preset: AtmospherePreset,
     wetMaterials: THREE.MeshStandardMaterial[],
     emissiveMaterials: THREE.MeshStandardMaterial[],
   ) => void;
+  setRenderDistance: (dist: number) => void;
+  setPlanetaryAtmosphereOverride: (spec: PlanetarySurfaceSpec | null) => void;
   update: (
     dt: number,
     elapsed: number,
@@ -25,6 +30,9 @@ export interface AtmosphereSystem {
     weather: WeatherState,
     wetMaterials?: THREE.MeshStandardMaterial[],
     cameraYaw?: number,
+    inSpace?: boolean,
+    superBeamDarken?: number,
+    proceduralEarthMode?: boolean,
   ) => void;
   dispose: () => void;
 }
@@ -53,60 +61,60 @@ const PRESET_CONFIG: Record<
 > = {
   dusk: {
     topColor: 0x0d1230,
-    horizonColor: 0xeb8454,
-    bottomColor: 0x261d3e,
+    horizonColor: 0xd97343,
+    bottomColor: 0x221938,
     sunColor: 0xffb37a,
     sunDir: [160, 75, -180],
-    sunIntensity: 2.35,
+    sunIntensity: 1.65,
     hemiSky: 0x8d82d9,
     hemiGround: 0x241f35,
-    hemiIntensity: 1.15,
-    fogColor: 0x3b2c4e,
-    fogDensity: 0.00095,
+    hemiIntensity: 0.72,
+    fogColor: 0x342646,
+    fogDensity: 0.0009,
     oceanDeep: 0x0f1c36,
     oceanShallow: 0x3a4a70,
-    emissiveBoost: 0.95,
+    emissiveBoost: 1.25,
     asphaltRough: 0.68,
     asphaltNormal: 0.3,
-    exposure: 1.12,
+    exposure: 1.0,
   },
   night_rain: {
     topColor: 0x060917,
-    horizonColor: 0x1c274d,
+    horizonColor: 0x182245,
     bottomColor: 0x060812,
     sunColor: 0x7ea6ff,
     sunDir: [-120, 140, -140],
-    sunIntensity: 1.2,
+    sunIntensity: 1.05,
     hemiSky: 0x4b62b0,
     hemiGround: 0x131729,
-    hemiIntensity: 0.9,
+    hemiIntensity: 0.65,
     fogColor: 0x10172e,
-    fogDensity: 0.00135,
+    fogDensity: 0.0013,
     oceanDeep: 0x070d1d,
     oceanShallow: 0x18294d,
-    emissiveBoost: 1.55,
+    emissiveBoost: 1.75,
     asphaltRough: 0.34,
     asphaltNormal: 0.18,
-    exposure: 1.1,
+    exposure: 1.02,
   },
   day: {
     topColor: 0x2364ba,
-    horizonColor: 0xb7daf8,
-    bottomColor: 0x6286ad,
+    horizonColor: 0x9ec8eb,
+    bottomColor: 0x5c7fa3,
     sunColor: 0xfff4db,
     sunDir: [150, 210, 120],
-    sunIntensity: 2.6,
-    hemiSky: 0xb4dcff,
-    hemiGround: 0x4a5461,
-    hemiIntensity: 1.25,
-    fogColor: 0xa3c7eb,
-    fogDensity: 0.00068,
+    sunIntensity: 1.85,
+    hemiSky: 0xaad4f5,
+    hemiGround: 0x46505d,
+    hemiIntensity: 0.85,
+    fogColor: 0x92badf,
+    fogDensity: 0.00065,
     oceanDeep: 0x0e4475,
     oceanShallow: 0x2482a8,
-    emissiveBoost: 0.18,
+    emissiveBoost: 0.35,
     asphaltRough: 0.84,
     asphaltNormal: 0.38,
-    exposure: 1.06,
+    exposure: 0.96,
   },
 };
 
@@ -140,13 +148,18 @@ export function createAtmosphere(
     uTime: { value: 0 },
     uStormAmt: { value: 0 },
     uLightningFlash: { value: 0 },
+    uFogAmt: { value: 0 },
+    uFogColor: { value: new THREE.Color(PRESET_CONFIG.dusk.fogColor) },
+    uSpaceAmt: { value: 0 },
+    uSuperBeamDarken: { value: 0 },
   };
 
-  const skyGeo = new THREE.SphereGeometry(2100, 32, 22);
+  const skyGeo = new THREE.SphereGeometry(280, 32, 22);
   const skyMat = new THREE.ShaderMaterial({
     uniforms: skyUniforms,
     side: THREE.BackSide,
     depthWrite: false,
+    depthTest: false,
     fog: false,
     vertexShader: `
       varying vec3 vWorldDir;
@@ -165,7 +178,18 @@ export function createAtmosphere(
       uniform float uTime;
       uniform float uStormAmt;
       uniform float uLightningFlash;
+      uniform float uFogAmt;
+      uniform vec3 uFogColor;
+      uniform float uSpaceAmt;
+      uniform float uSuperBeamDarken;
       varying vec3 vWorldDir;
+
+      float hash31(vec3 p) {
+        p = fract(p * vec3(443.897, 441.423, 437.195));
+        p += dot(p, p.yzx + 19.19);
+        return fract((p.x + p.y) * p.z);
+      }
+
       void main() {
         vec3 d = normalize(vWorldDir);
         float h = clamp(d.y, -1.0, 1.0);
@@ -188,45 +212,90 @@ export function createAtmosphere(
           float wisp2 = sin(cuv.x * 2.9 - cuv.y * 2.1 + 1.4 + uTime * uStormAmt * 0.12);
           float clouds = smoothstep(0.22 - uStormAmt * 0.18, 0.82, (wisp * 0.6 + wisp2 * 0.4) * 0.5 + 0.5) * smoothstep(0.03, 0.24, h);
           vec3 cloudCol = mix(mix(horC, uSunColor, 0.5), vec3(0.14, 0.17, 0.24), uStormAmt);
-          col = mix(col, cloudCol, clouds * (0.28 + uStormAmt * 0.48));
+          col = mix(col, cloudCol, clouds * (0.28 + uStormAmt * 0.48) * (1.0 - uSpaceAmt));
         } else {
           col = mix(horC * 0.72, botC, pow(-h, 0.35));
         }
-        float sunAmt = max(dot(d, normalize(uSunDir)), 0.0) * (1.0 - uStormAmt * 0.85);
+        float sunAmt = max(dot(d, normalize(uSunDir)), 0.0) * (1.0 - uStormAmt * 0.85) * (1.0 - uFogAmt * 0.75) * (1.0 - uSpaceAmt * 0.85);
         col += uSunColor * pow(sunAmt, 10.0) * 0.42;
         col += uSunColor * pow(sunAmt, 120.0) * 1.05;
 
+        // Blend lower horizon organically into exponential mist during FOG weather
+        float horizonMist = (1.0 - smoothstep(-0.05, 0.42, h)) * uFogAmt * 0.92 * (1.0 - uSpaceAmt);
+        col = mix(col, uFogColor, clamp(horizonMist, 0.0, 0.95));
+
         // Instantaneous thunderstorm lightning sheet-flash
-        col += vec3(0.62, 0.76, 1.0) * uLightningFlash * (0.35 + max(0.0, h) * 0.55);
+        col += vec3(0.62, 0.76, 1.0) * uLightningFlash * (0.35 + max(0.0, h) * 0.55) * (1.0 - uSpaceAmt);
+
+        // Deep Space Cosmos: Milky Way band, nebula glow & crisp multi-layer starfield!
+        if (uSpaceAmt > 0.01) {
+          float mwBand = exp(-pow(dot(d, normalize(vec3(0.35, 0.62, -0.7))) * 4.2, 2.0));
+          float neb1 = sin(d.x * 7.0 + d.z * 5.0) * cos(d.y * 6.0 - d.x * 4.0) * 0.5 + 0.5;
+          vec3 spaceCol = vec3(0.008, 0.01, 0.022);
+          spaceCol += vec3(0.09, 0.04, 0.16) * mwBand * (0.45 + neb1 * 0.55);
+          spaceCol += vec3(0.03, 0.08, 0.15) * mwBand * (1.0 - neb1) * 0.5;
+
+          vec3 cell = floor(d * 185.0);
+          float starHash = hash31(cell);
+          float twinkle = 0.75 + 0.25 * sin(uTime * 2.8 + starHash * 90.0);
+          float star = smoothstep(0.992, 0.9995, starHash) * twinkle * 1.45;
+          vec3 cell2 = floor(d * 95.0 + 17.3);
+          float brightHash = hash31(cell2);
+          float brightStar = smoothstep(0.9955, 0.9998, brightHash) * 2.0;
+          vec3 starTint = mix(vec3(0.75, 0.86, 1.0), vec3(1.0, 0.84, 0.72), fract(starHash * 31.7));
+          spaceCol += starTint * (star + brightStar);
+
+          col = mix(col, spaceCol, uSpaceAmt);
+        }
+
+        // Super Kamehameha Beam dramatic sky eclipse darkening
+        if (uSuperBeamDarken > 0.01) {
+          float dMask = clamp(uSuperBeamDarken, 0.0, 1.0) * (1.0 - uSpaceAmt * 0.7);
+          vec3 eclipseSky = vec3(0.025, 0.018, 0.065) + vec3(0.05, 0.08, 0.16) * (1.0 - smoothstep(0.0, 0.4, abs(h)));
+          col = mix(col, col * 0.24 + eclipseSky, dMask * 0.88);
+        }
+
         gl_FragColor = vec4(col, 1.0);
       }
     `,
   });
   const skyMesh = new THREE.Mesh(skyGeo, skyMat);
   skyMesh.frustumCulled = false;
+  skyMesh.renderOrder = -9999;
   scene.add(skyMesh);
 
-  // Animated reflective ocean plane surrounding all 4 islands
+  // Animated multi-tier reflective ocean plane surrounding all 5 islands
   const oceanUniforms = {
     uTime: { value: 0 },
     uDeepColor: { value: new THREE.Color(PRESET_CONFIG.dusk.oceanDeep) },
     uShallowColor: { value: new THREE.Color(PRESET_CONFIG.dusk.oceanShallow) },
     uSunDir: { value: new THREE.Vector3(0.5, 0.28, -0.6).normalize() },
     uSunColor: { value: new THREE.Color(PRESET_CONFIG.dusk.sunColor) },
+    uSkyHorizon: { value: new THREE.Color(PRESET_CONFIG.dusk.horizonColor) },
+    uSkyTop: { value: new THREE.Color(PRESET_CONFIG.dusk.topColor) },
+    uWaterQuality: { value: 1.0 }, // 0 = standard, 1 = high, 2 = ultra
+    uProceduralMode: { value: 0.0 },
   };
 
-  const oceanGeo = new THREE.PlaneGeometry(3400, 3400, 32, 32);
+  const oceanSegs = isSoftwareGl ? 36 : 88;
+  const oceanGeo = new THREE.PlaneGeometry(3600, 3600, oceanSegs, oceanSegs);
   oceanGeo.rotateX(-Math.PI / 2);
   const oceanMat = new THREE.ShaderMaterial({
     uniforms: oceanUniforms,
     vertexShader: `
       uniform float uTime;
+      uniform float uWaterQuality;
       varying vec3 vWorldPos;
+      varying float vWaveCrest;
       void main() {
-        vec3 pos = position;
-        float w = sin(pos.x * 0.035 + uTime * 1.4) * 0.22 + cos(pos.z * 0.042 - uTime * 1.15) * 0.18;
-        pos.y += w;
-        vec4 wp = modelMatrix * vec4(pos, 1.0);
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        float w1 = sin(wp.x * 0.032 + uTime * 1.45) * 0.26;
+        float w2 = cos(wp.z * 0.038 - uTime * 1.18) * 0.22;
+        float w3 = sin((wp.x + wp.z) * 0.055 + uTime * 2.1) * 0.14 * step(0.5, uWaterQuality);
+        float w4 = cos((wp.x * 0.7 - wp.z * 0.85) * 0.095 - uTime * 2.65) * 0.09 * step(1.5, uWaterQuality);
+        float h = w1 + w2 + w3 + w4;
+        wp.y += h;
+        vWaveCrest = h;
         vWorldPos = wp.xyz;
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
@@ -237,21 +306,104 @@ export function createAtmosphere(
       uniform vec3 uShallowColor;
       uniform vec3 uSunDir;
       uniform vec3 uSunColor;
+      uniform vec3 uSkyHorizon;
+      uniform vec3 uSkyTop;
+      uniform float uWaterQuality;
+      uniform float uProceduralMode;
       varying vec3 vWorldPos;
+      varying float vWaveCrest;
+
+      float boxSdf(vec2 p, vec2 c, vec2 b) {
+        vec2 d = abs(p - c) - b;
+        return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0);
+      }
+
+      float islandShoreDist(vec2 p) {
+        float d0 = boxSdf(p, vec2(0.0, 0.0), vec2(246.0, 246.0));
+        float d1 = boxSdf(p, vec2(510.0, 0.0), vec2(158.0, 224.0));
+        float d2 = boxSdf(p, vec2(-510.0, 0.0), vec2(158.0, 224.0));
+        float d3 = boxSdf(p, vec2(0.0, 485.0), vec2(228.0, 134.0));
+        float d4 = boxSdf(p, vec2(0.0, -510.0), vec2(238.0, 158.0));
+        return min(min(min(d0, d1), min(d2, d3)), d4);
+      }
+
+      float waveNoise(vec2 p, float t) {
+        float w1 = sin(dot(p, vec2(1.73, 0.68)) + t * 1.45);
+        float w2 = sin(dot(p, vec2(-1.12, 2.34)) - t * 1.28) * 0.72;
+        float w3 = sin(dot(p, vec2(3.41, -2.18)) + t * 2.15 + w1 * 0.55) * 0.48;
+        float w4 = cos(dot(p, vec2(-4.25, -3.62)) - t * 2.75 + w2 * 0.5) * 0.32;
+        return (w1 + w2 + w3 + w4) * 0.42;
+      }
+
       void main() {
-        vec2 uv = vWorldPos.xz * 0.04;
-        float n1 = sin(uv.x * 2.3 + uTime * 1.8) * cos(uv.y * 2.1 - uTime * 1.4);
-        float n2 = sin(uv.x * 5.2 - uTime * 2.2) * cos(uv.y * 4.7 + uTime * 1.9);
-        vec3 N = normalize(vec3((n1 + n2 * 0.5) * 0.14, 1.0, (n1 - n2 * 0.5) * 0.14));
+        vec2 uv = vWorldPos.xz * 0.042;
+        float t = uTime;
+        float nx = 0.0;
+        float nz = 0.0;
+
+        if (uWaterQuality < 0.5) {
+          float eps = 0.14;
+          float h0 = waveNoise(uv * 0.85, t);
+          float hx = waveNoise((uv + vec2(eps, 0.0)) * 0.85, t);
+          float hz = waveNoise((uv + vec2(0.0, eps)) * 0.85, t);
+          nx = (h0 - hx) * 1.05;
+          nz = (h0 - hz) * 1.05;
+        } else {
+          float eps = 0.11;
+          float h0 = waveNoise(uv, t);
+          float hx = waveNoise(uv + vec2(eps, 0.0), t);
+          float hz = waveNoise(uv + vec2(0.0, eps), t);
+          if (uWaterQuality > 1.5) {
+            h0 += waveNoise(uv * 2.35 + vec2(3.1, -1.7), t * 1.32) * 0.36;
+            hx += waveNoise((uv + vec2(eps, 0.0)) * 2.35 + vec2(3.1, -1.7), t * 1.32) * 0.36;
+            hz += waveNoise((uv + vec2(0.0, eps)) * 2.35 + vec2(3.1, -1.7), t * 1.32) * 0.36;
+          }
+          nx = (h0 - hx) * (uWaterQuality > 1.5 ? 2.1 : 1.5);
+          nz = (h0 - hz) * (uWaterQuality > 1.5 ? 2.1 : 1.5);
+        }
+
+        float camDist = length(cameraPosition - vWorldPos);
+        float normalFade = exp(-camDist * 0.0024);
+        nx *= normalFade;
+        nz *= normalFade;
+
+        vec3 N = normalize(vec3(nx, 1.0, nz));
         vec3 V = normalize(cameraPosition - vWorldPos);
-        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.2);
-        vec3 base = mix(uDeepColor, uShallowColor, clamp(fresnel * 1.3 + 0.15, 0.0, 1.0));
-        vec3 H = normalize(normalize(uSunDir) + V);
-        float spec = pow(max(dot(N, H), 0.0), 64.0);
-        vec3 col = base + uSunColor * spec * 0.95;
+        vec3 L = normalize(uSunDir);
+        float ndv = max(dot(N, V), 0.0);
+        float fresnel = pow(1.0 - ndv, uWaterQuality > 1.5 ? 4.0 : 3.2);
+
+        // Realistic sky reflection & subsurface deep-to-turquoise ocean body color
+        vec3 R = reflect(-V, N);
+        vec3 skyRefl = mix(uSkyHorizon, uSkyTop, clamp(pow(max(R.y, 0.0), 0.55), 0.0, 1.0));
+        float shoreD = uWaterQuality > 0.5 && uProceduralMode < 0.5 ? max(0.0, islandShoreDist(vWorldPos.xz)) : 60.0;
+        float coastalShallow = exp(-shoreD * 0.045);
+        vec3 turquoise = mix(uShallowColor, vec3(0.12, 0.56, 0.62), uWaterQuality > 1.5 ? 0.45 : 0.22);
+        vec3 waterBody = mix(uDeepColor, turquoise, clamp(coastalShallow * 0.78 + max(0.0, vWaveCrest * normalFade) * 0.35, 0.0, 1.0));
+        vec3 base = mix(waterBody, skyRefl * 0.82 + uShallowColor * 0.28, clamp(fresnel * (uWaterQuality > 1.5 ? 0.92 : 0.75) + 0.08, 0.0, 0.95));
+
+        // Crisp sun specular glitter road + wide sunset/moon sheen
+        vec3 H = normalize(L + V);
+        float ndh = max(dot(N, H), 0.0);
+        float specDamp = 0.42 + 0.58 * normalFade;
+        float broadSheen = pow(ndh, 24.0) * (uWaterQuality > 0.5 ? 0.32 : 0.16) * specDamp;
+        float crispSparkle = pow(ndh, uWaterQuality > 1.5 ? 180.0 : 68.0) * (uWaterQuality > 1.5 ? 1.85 : 0.85) * normalFade;
+        vec3 col = base + uSunColor * (broadSheen + crispSparkle);
+
+        // Animated coastal surf foam & open-ocean wave whitecaps on High/Ultra water!
+        if (uWaterQuality > 0.5) {
+          float surfWave = sin(shoreD * 0.85 - t * 2.8 + waveNoise(uv * 2.0, t) * 2.2) * 0.5 + 0.5;
+          float shoreFoam = uProceduralMode < 0.5
+            ? smoothstep(11.0, 0.5, shoreD) * smoothstep(0.32, 0.86, surfWave + (1.0 - shoreD / 11.0) * 0.55)
+            : 0.0;
+          float crestFoam = uWaterQuality > 1.5 ? smoothstep(0.34, 0.66, vWaveCrest + waveNoise(uv * 3.2, t) * 0.22) * 0.28 : 0.0;
+          float foamMask = clamp(shoreFoam * 0.78 + crestFoam, 0.0, 0.85);
+          col = mix(col, vec3(0.86, 0.93, 0.98) * (0.65 + 0.35 * max(L.y, 0.25)), foamMask);
+        }
+
         float dist = length(cameraPosition - vWorldPos);
-        float fogAmt = 1.0 - exp(-pow(dist * 0.00095, 2.0));
-        col = mix(col, uShallowColor * 0.72, clamp(fogAmt, 0.0, 0.85));
+        float fogAmt = 1.0 - exp(-pow(dist * 0.00072, 2.0));
+        col = mix(col, mix(uShallowColor * 0.65, uSkyHorizon * 0.55, 0.45), clamp(fogAmt, 0.0, 0.82));
         gl_FragColor = vec4(col, 1.0);
       }
     `,
@@ -265,16 +417,16 @@ export function createAtmosphere(
   sunLight.position.set(...PRESET_CONFIG.dusk.sunDir);
   if (!isSoftwareGl) {
     sunLight.castShadow = true;
-    sunLight.shadow.mapSize.set(2048, 2048);
+    sunLight.shadow.mapSize.set(1024, 1024);
     sunLight.shadow.camera.near = 10;
-    sunLight.shadow.camera.far = 360;
-    const d = 115;
+    sunLight.shadow.camera.far = 320;
+    const d = 100;
     sunLight.shadow.camera.left = -d;
     sunLight.shadow.camera.right = d;
     sunLight.shadow.camera.top = d;
     sunLight.shadow.camera.bottom = -d;
-    sunLight.shadow.bias = -0.0004;
-    sunLight.shadow.normalBias = 0.025;
+    sunLight.shadow.bias = -0.0005;
+    sunLight.shadow.normalBias = 0.03;
   }
   scene.add(sunLight);
   scene.add(sunLight.target);
@@ -286,7 +438,7 @@ export function createAtmosphere(
   );
   scene.add(hemiLight);
 
-  const rimLight = new THREE.DirectionalLight(0xc084fc, 0.58);
+  const rimLight = new THREE.DirectionalLight(0xc084fc, 0.36);
   rimLight.position.set(-120, 75, 130);
   scene.add(rimLight);
 
@@ -325,15 +477,47 @@ export function createAtmosphere(
   }
   scene.add(rainMesh);
 
-  const splashCount = 90;
-  const splashGeo = new THREE.RingGeometry(0.08, 0.22, 10);
+  const splashCount = 96;
+  const splashGeo = new THREE.RingGeometry(0.08, 0.24, 12);
   splashGeo.rotateX(-Math.PI / 2);
-  const splashMat = new THREE.MeshBasicMaterial({
-    color: 0xd8ecff,
+  const splashPhases = new Float32Array(splashCount);
+  const splashPhaseAttr = new THREE.InstancedBufferAttribute(splashPhases, 1);
+  splashGeo.setAttribute('aPhase', splashPhaseAttr);
+  const splashUniforms = {
+    uOpacity: { value: 0 },
+    uColor: { value: new THREE.Color(0xd8ecff) },
+  };
+  const splashMat = new THREE.ShaderMaterial({
+    uniforms: splashUniforms,
     transparent: true,
-    opacity: 0,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    vertexShader: `
+      attribute float aPhase;
+      varying float vPhase;
+      varying float vRad;
+      void main() {
+        vPhase = aPhase;
+        vRad = length(position.xz);
+        vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+        gl_Position = projectionMatrix * mvPosition;
+      }
+    `,
+    fragmentShader: `
+      uniform float uOpacity;
+      uniform vec3 uColor;
+      varying float vPhase;
+      varying float vRad;
+      void main() {
+        float fadeIn = smoothstep(0.0, 0.14, vPhase);
+        float fadeOut = 1.0 - smoothstep(0.28, 1.0, vPhase);
+        float softRing = smoothstep(0.08, 0.13, vRad) * (1.0 - smoothstep(0.19, 0.24, vRad));
+        float alpha = fadeIn * fadeOut * fadeOut * softRing * uOpacity;
+        if (alpha < 0.004) discard;
+        gl_FragColor = vec4(uColor, alpha);
+      }
+    `,
   });
   const splashMesh = new THREE.InstancedMesh(splashGeo, splashMat, splashCount);
   splashMesh.frustumCulled = false;
@@ -342,7 +526,9 @@ export function createAtmosphere(
   for (let i = 0; i < splashCount; i++) {
     splashData[i * 3] = (Math.random() - 0.5) * 52;
     splashData[i * 3 + 1] = (Math.random() - 0.5) * 52;
-    splashData[i * 3 + 2] = Math.random();
+    const initPh = Math.random();
+    splashData[i * 3 + 2] = initPh;
+    splashPhases[i] = initPh;
   }
   scene.add(splashMesh);
 
@@ -368,6 +554,104 @@ export function createAtmosphere(
     mistData[i * 4 + 3] = 0.8 + Math.random() * 0.9;
   }
   scene.add(mistMesh);
+
+  // 3.5 Seamless Volumetric FBM Shader Cloud Decks (Y = 195m & Y = 255m — ZERO polygonal oval chunks!)
+  const cloudDeckGeo = new THREE.PlaneGeometry(3600, 3600, 1, 1);
+  cloudDeckGeo.rotateX(-Math.PI / 2);
+
+  const createCloudDeckMaterial = (layerScale: number, layerHeightBias: number) =>
+    new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uFocusOffset: { value: new THREE.Vector2(0, 0) },
+        uCloudColor: { value: new THREE.Color(0xf6d8d2) },
+        uShadowColor: { value: new THREE.Color(0x45355c) },
+        uStormAmt: { value: 0 },
+        uOpacity: { value: 0.78 },
+        uScale: { value: layerScale },
+        uBias: { value: layerHeightBias },
+      },
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: false,
+      vertexShader: `
+        varying vec2 vLocalXZ;
+        void main() {
+          vLocalXZ = position.xz;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform vec2 uFocusOffset;
+        uniform vec3 uCloudColor;
+        uniform vec3 uShadowColor;
+        uniform float uStormAmt;
+        uniform float uOpacity;
+        uniform float uScale;
+        uniform float uBias;
+        varying vec2 vLocalXZ;
+
+        float hash21(vec2 p) {
+          p = fract(p * vec2(123.34, 456.21));
+          p += dot(p, p + 45.32);
+          return fract(p.x * p.y);
+        }
+
+        float noise2D(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          float a = hash21(i);
+          float b = hash21(i + vec2(1.0, 0.0));
+          float c = hash21(i + vec2(0.0, 1.0));
+          float d = hash21(i + vec2(1.0, 1.0));
+          return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+        }
+
+        float fbm4(vec2 p) {
+          float sum = 0.0;
+          float amp = 0.52;
+          mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
+          for (int i = 0; i < 4; i++) {
+            sum += noise2D(p) * amp;
+            p = rot * p * 2.07;
+            amp *= 0.48;
+          }
+          return sum;
+        }
+
+        void main() {
+          vec2 worldXZ = (vLocalXZ + uFocusOffset) * uScale;
+          vec2 wind = vec2(uTime * 0.016, uTime * 0.007);
+          float warp = fbm4(worldXZ * 0.65 - wind * 0.5);
+          float n = fbm4(worldXZ + wind + warp * 0.55);
+
+          float cover = clamp(0.46 - uStormAmt * 0.16 + uBias, 0.15, 0.65);
+          float density = smoothstep(cover, cover + 0.34, n);
+          if (density < 0.01) discard;
+
+          float radialFade = 1.0 - smoothstep(780.0, 1740.0, length(vLocalXZ));
+          float rim = smoothstep(cover + 0.05, cover + 0.42, fbm4(worldXZ + wind + vec2(0.18, 0.14)));
+          vec3 col = mix(uShadowColor, uCloudColor, clamp(rim * 0.92 + 0.15, 0.0, 1.0));
+          col = mix(col, uShadowColor * 0.68, uStormAmt * 0.52);
+
+          float alpha = density * radialFade * uOpacity * (0.72 + uStormAmt * 0.2);
+          gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.92));
+        }
+      `,
+    });
+
+  const cloudDeckLowMat = createCloudDeckMaterial(0.0044, 0.0);
+  const cloudDeckHighMat = createCloudDeckMaterial(0.0029, 0.05);
+  const cloudDeckLow = new THREE.Mesh(cloudDeckGeo, cloudDeckLowMat);
+  cloudDeckLow.position.set(0, 196, 0);
+  cloudDeckLow.frustumCulled = false;
+  const cloudDeckHigh = new THREE.Mesh(cloudDeckGeo, cloudDeckHighMat);
+  cloudDeckHigh.position.set(0, 256, 0);
+  cloudDeckHigh.frustumCulled = false;
+  scene.add(cloudDeckLow, cloudDeckHigh);
 
   // 3D Jagged Thunderstorm Lightning Bolt + Secondary Fork
   const BOLT_SEGS = 14;
@@ -431,7 +715,102 @@ export function createAtmosphere(
   renderer.toneMappingExposure = PRESET_CONFIG.dusk.exposure;
 
   let currentPreset: AtmospherePreset = 'dusk';
+  let planetaryOverride: PlanetarySurfaceSpec | null = null;
   let prevFlash = 0;
+  let activeRainCount = rainCount;
+  let activeSplashCount = splashCount;
+  let activeMistCount = mistCount;
+  let cloudsEnabled = true;
+
+  const setQuality = (quality: QualityPreset) => {
+    if (quality === 'low') {
+      activeRainCount = 320;
+      activeSplashCount = 24;
+      activeMistCount = 12;
+      cloudsEnabled = true;
+      sunLight.castShadow = false;
+    } else if (quality === 'medium') {
+      activeRainCount = 650;
+      activeSplashCount = 52;
+      activeMistCount = 26;
+      cloudsEnabled = true;
+      if (!isSoftwareGl) {
+        sunLight.castShadow = true;
+        const d = 80;
+        sunLight.shadow.camera.left = -d;
+        sunLight.shadow.camera.right = d;
+        sunLight.shadow.camera.top = d;
+        sunLight.shadow.camera.bottom = -d;
+        sunLight.shadow.camera.updateProjectionMatrix();
+      }
+    } else if (quality === 'high') {
+      activeRainCount = 820;
+      activeSplashCount = 64;
+      activeMistCount = 32;
+      cloudsEnabled = true;
+      if (!isSoftwareGl) {
+        sunLight.castShadow = true;
+        const d = 105;
+        sunLight.shadow.camera.left = -d;
+        sunLight.shadow.camera.right = d;
+        sunLight.shadow.camera.top = d;
+        sunLight.shadow.camera.bottom = -d;
+        sunLight.shadow.camera.updateProjectionMatrix();
+      }
+    } else {
+      activeRainCount = rainCount;
+      activeSplashCount = splashCount;
+      activeMistCount = mistCount;
+      cloudsEnabled = true;
+      if (!isSoftwareGl) {
+        sunLight.castShadow = true;
+        const d = 145;
+        sunLight.shadow.camera.left = -d;
+        sunLight.shadow.camera.right = d;
+        sunLight.shadow.camera.top = d;
+        sunLight.shadow.camera.bottom = -d;
+        sunLight.shadow.camera.updateProjectionMatrix();
+      }
+    }
+    rainMesh.count = activeRainCount;
+    splashMesh.count = activeSplashCount;
+    mistMesh.count = activeMistCount;
+  };
+
+  const setWaterQuality = (wq: WaterQuality) => {
+    oceanUniforms.uWaterQuality.value = wq === 'ultra' ? 2.0 : wq === 'high' ? 1.0 : 0.0;
+  };
+
+  const setPlanetaryAtmosphereOverride = (spec: PlanetarySurfaceSpec | null) => {
+    planetaryOverride = spec;
+    if (!spec) {
+      const cfg = PRESET_CONFIG[currentPreset];
+      skyUniforms.uTopColor.value.setHex(cfg.topColor);
+      skyUniforms.uHorizonColor.value.setHex(cfg.horizonColor);
+      skyUniforms.uBottomColor.value.setHex(cfg.bottomColor);
+      skyUniforms.uSunColor.value.setHex(cfg.sunColor);
+      baseFogColor.setHex(cfg.fogColor);
+      fogExp.color.copy(baseFogColor);
+      fogExp.density = cfg.fogDensity;
+      return;
+    }
+    skyUniforms.uTopColor.value.setHex(spec.skyTop);
+    skyUniforms.uHorizonColor.value.setHex(spec.skyHorizon);
+    skyUniforms.uBottomColor.value.setHex(spec.skyBottom);
+    skyUniforms.uSunColor.value.setHex(spec.sunColor);
+    baseFogColor.setHex(spec.fogColor);
+    fogExp.color.copy(baseFogColor);
+    fogExp.density = spec.fogDensity;
+    sunLight.color.setHex(spec.sunColor);
+    sunLight.intensity = spec.sunIntensity;
+    hemiLight.color.setHex(spec.hemiSky);
+    hemiLight.groundColor.setHex(spec.hemiGround);
+    hemiLight.intensity = 0.78;
+    cloudDeckLowMat.uniforms.uCloudColor.value.setHex(spec.skyHorizon);
+    cloudDeckLowMat.uniforms.uShadowColor.value.setHex(spec.skyTop);
+    cloudDeckHighMat.uniforms.uCloudColor.value.setHex(spec.skyHorizon);
+    cloudDeckHighMat.uniforms.uShadowColor.value.setHex(spec.skyBottom);
+  };
 
   const setPreset = (
     preset: AtmospherePreset,
@@ -451,12 +830,44 @@ export function createAtmosphere(
     oceanUniforms.uShallowColor.value.setHex(cfg.oceanShallow);
     oceanUniforms.uSunColor.value.setHex(cfg.sunColor);
     oceanUniforms.uSunDir.value.set(...cfg.sunDir).normalize();
+    oceanUniforms.uSkyHorizon.value.setHex(cfg.horizonColor);
+    oceanUniforms.uSkyTop.value.setHex(cfg.topColor);
 
     sunLight.color.setHex(cfg.sunColor);
     sunLight.intensity = cfg.sunIntensity;
     hemiLight.color.setHex(cfg.hemiSky);
     hemiLight.groundColor.setHex(cfg.hemiGround);
     hemiLight.intensity = cfg.hemiIntensity;
+
+    // Tint volumetric FBM cloud decks per time-of-day
+    if (preset === 'dusk') {
+      cloudDeckLowMat.uniforms.uCloudColor.value.setHex(0xf6d8d2);
+      cloudDeckLowMat.uniforms.uShadowColor.value.setHex(0x45355c);
+      cloudDeckHighMat.uniforms.uCloudColor.value.setHex(0xffc9b8);
+      cloudDeckHighMat.uniforms.uShadowColor.value.setHex(0x3a2c4f);
+    } else if (preset === 'night_rain') {
+      cloudDeckLowMat.uniforms.uCloudColor.value.setHex(0x7084ab);
+      cloudDeckLowMat.uniforms.uShadowColor.value.setHex(0x161f38);
+      cloudDeckHighMat.uniforms.uCloudColor.value.setHex(0x556891);
+      cloudDeckHighMat.uniforms.uShadowColor.value.setHex(0x10172b);
+    } else {
+      cloudDeckLowMat.uniforms.uCloudColor.value.setHex(0xfafcff);
+      cloudDeckLowMat.uniforms.uShadowColor.value.setHex(0x88a8cc);
+      cloudDeckHighMat.uniforms.uCloudColor.value.setHex(0xffffff);
+      cloudDeckHighMat.uniforms.uShadowColor.value.setHex(0x9ab8db);
+    }
+
+    // Cinematic silhouette rim bounce tailored per time-of-day
+    if (preset === 'dusk') {
+      rimLight.color.setHex(0xd946ef);
+      rimLight.intensity = 0.72;
+    } else if (preset === 'night_rain') {
+      rimLight.color.setHex(0x60a5fa);
+      rimLight.intensity = 0.85;
+    } else {
+      rimLight.color.setHex(0x93c5fd);
+      rimLight.intensity = 0.45;
+    }
 
     baseFogColor.setHex(cfg.fogColor);
     fogExp.color.copy(baseFogColor);
@@ -472,6 +883,11 @@ export function createAtmosphere(
     }
   };
 
+  let userRenderDistance = 960;
+  const setRenderDistance = (dist: number) => {
+    userRenderDistance = Math.max(320, Math.min(100000, dist));
+  };
+
   const update = (
     dt: number,
     elapsed: number,
@@ -481,13 +897,85 @@ export function createAtmosphere(
     weather: WeatherState,
     wetMaterials?: THREE.MeshStandardMaterial[],
     cameraYaw = 0,
+    inSpace = false,
+    superBeamDarken = 0,
+    proceduralEarthMode = false,
   ) => {
     const cfg = PRESET_CONFIG[currentPreset];
-    skyMesh.position.set(focusX, 0, focusZ);
+    const spaceBlend = inSpace ? 1 : THREE.MathUtils.clamp((focusY - 260) / 360, 0, 1);
+    const beamEclipse = THREE.MathUtils.clamp(superBeamDarken, 0, 1);
+    const distFogScale = Math.min(1.0, Math.pow(960 / Math.max(600, userRenderDistance), 0.72));
+
+    skyMesh.position.set(focusX, focusY, focusZ);
+    skyMesh.scale.setScalar(1);
     skyUniforms.uTime.value = elapsed;
-    skyUniforms.uStormAmt.value = Math.max(weather.stormIntensity, weather.rainIntensity * 0.45);
-    skyUniforms.uLightningFlash.value = weather.lightningFlash;
+    skyUniforms.uStormAmt.value = inSpace || planetaryOverride ? 0 : Math.max(weather.stormIntensity, weather.rainIntensity * 0.45);
+    skyUniforms.uLightningFlash.value = inSpace || planetaryOverride ? 0 : weather.lightningFlash;
+    skyUniforms.uSpaceAmt.value = spaceBlend;
+    skyUniforms.uSuperBeamDarken.value = inSpace ? 0 : beamEclipse;
+    oceanMesh.visible = !inSpace && !planetaryOverride;
+    oceanUniforms.uProceduralMode.value = proceduralEarthMode ? 1.0 : 0.0;
+    if (proceduralEarthMode) {
+      oceanMesh.position.set(focusX, -0.08, focusZ);
+    } else {
+      oceanMesh.position.set(0, OCEAN_SURFACE_Y, 0);
+    }
     oceanUniforms.uTime.value = elapsed;
+
+    // Landed on an alien NASA planet or exoplanet: use its authentic sky, gravity, fog & atmospheric clouds
+    if (planetaryOverride) {
+      skyUniforms.uSpaceAmt.value = THREE.MathUtils.clamp((focusY - 340) / 220, 0, 1);
+      fogExp.color.copy(baseFogColor);
+      fogExp.density = planetaryOverride.fogDensity * distFogScale * (1 - THREE.MathUtils.clamp((focusY - 260) / 240, 0, 1));
+      sunLight.color.setHex(planetaryOverride.sunColor);
+      sunLight.intensity = planetaryOverride.sunIntensity * (1 - beamEclipse * 0.55);
+      sunLight.position.set(focusX + 180, focusY + 210, focusZ - 140);
+      sunLight.target.position.set(focusX, focusY, focusZ);
+      sunLight.target.updateMatrixWorld();
+      hemiLight.color.setHex(planetaryOverride.hemiSky);
+      hemiLight.groundColor.setHex(planetaryOverride.hemiGround);
+      hemiLight.intensity = 0.78;
+      rainMesh.visible = false;
+      splashMesh.visible = false;
+      mistMesh.visible = false;
+      boltLine.visible = false;
+      boltGlowMesh.visible = false;
+      const pCloudFade = planetaryOverride.hasAtmosphere ? 1 - THREE.MathUtils.clamp((focusY - 400) / 140, 0, 1) : 0;
+      cloudDeckLow.visible = cloudsEnabled && pCloudFade > 0.02;
+      cloudDeckHigh.visible = cloudsEnabled && pCloudFade > 0.02;
+      if (cloudDeckLow.visible) {
+        cloudDeckLow.position.set(focusX, 185, focusZ);
+        cloudDeckHigh.position.set(focusX, 240, focusZ);
+        cloudDeckLowMat.uniforms.uTime.value = elapsed;
+        cloudDeckLowMat.uniforms.uFocusOffset.value.set(focusX, focusZ);
+        cloudDeckLowMat.uniforms.uOpacity.value = 0.68 * pCloudFade;
+        cloudDeckHighMat.uniforms.uTime.value = elapsed * 1.15;
+        cloudDeckHighMat.uniforms.uFocusOffset.value.set(focusX, focusZ);
+        cloudDeckHighMat.uniforms.uOpacity.value = 0.52 * pCloudFade;
+      }
+      return;
+    }
+
+    // In deep space: crisp directional solar illumination, zero atmospheric fog, no terrestrial weather
+    if (inSpace) {
+      fogExp.density = 0;
+      sunLight.color.setHex(0xfff4df);
+      sunLight.intensity = 2.05;
+      sunLight.position.set(focusX - 800, focusY + 420, focusZ - 1200);
+      sunLight.target.position.set(focusX, focusY, focusZ);
+      sunLight.target.updateMatrixWorld();
+      hemiLight.color.setHex(0x9fb8ff);
+      hemiLight.groundColor.setHex(0x140d24);
+      hemiLight.intensity = 0.48;
+      rainMesh.visible = false;
+      splashMesh.visible = false;
+      mistMesh.visible = false;
+      cloudDeckLow.visible = false;
+      cloudDeckHigh.visible = false;
+      boltLine.visible = false;
+      boltGlowMesh.visible = false;
+      return;
+    }
 
     // Trigger fresh jagged lightning bolt geometry at start of each storm flash
     if (weather.lightningFlash > 0.78 && prevFlash <= 0.78) {
@@ -495,7 +983,7 @@ export function createAtmosphere(
     }
     prevFlash = weather.lightningFlash;
 
-    const showBolt = weather.lightningFlash > 0.14;
+    const showBolt = weather.lightningFlash > 0.14 && spaceBlend < 0.7;
     boltLine.visible = showBolt;
     boltGlowMesh.visible = showBolt;
     if (showBolt) {
@@ -504,16 +992,16 @@ export function createAtmosphere(
       boltGlowMat.opacity = weather.lightningFlash * 0.42 * flicker;
     }
 
-    // Dynamic lighting modulation for overcast fog, rain, and storm lightning flash
-    const overcastDim = 1 - weather.stormIntensity * 0.45 - weather.fogIntensity * 0.22;
+    // Dynamic lighting modulation for overcast fog, rain, storm flash, and Super Beam sky eclipse
+    const overcastDim = (1 - weather.stormIntensity * 0.45 - weather.fogIntensity * 0.22) * (1 - beamEclipse * 0.68);
     const flashBoost = weather.lightningFlash * 3.4;
     sunLight.intensity = cfg.sunIntensity * overcastDim + flashBoost;
-    hemiLight.intensity = cfg.hemiIntensity * (1 - weather.stormIntensity * 0.22) + weather.lightningFlash * 1.4;
+    hemiLight.intensity = cfg.hemiIntensity * (1 - weather.stormIntensity * 0.22) * (1 - beamEclipse * 0.55) + weather.lightningFlash * 1.4;
     sunLight.position.set(focusX + cfg.sunDir[0], focusY + cfg.sunDir[1], focusZ + cfg.sunDir[2]);
     sunLight.target.position.set(focusX, focusY, focusZ);
     sunLight.target.updateMatrixWorld();
 
-    // Dynamic exponential fog density & color blend
+    // Dynamic exponential fog density & color blend (thins out smoothly in stratosphere & high renderDistance)
     workColor.copy(baseFogColor);
     if (weather.fogIntensity > 0.02) {
       workColor.lerp(mistFogColor, weather.fogIntensity * (currentPreset === 'night_rain' ? 0.35 : 0.68));
@@ -521,15 +1009,22 @@ export function createAtmosphere(
     if (weather.stormIntensity > 0.02) {
       workColor.lerp(stormFogColor, weather.stormIntensity * 0.65);
     }
+    if (beamEclipse > 0.02) {
+      workColor.lerp(new THREE.Color(0x060312), beamEclipse * 0.76);
+    }
     if (weather.lightningFlash > 0.05) {
       workColor.lerp(new THREE.Color(0xcbdfff), weather.lightningFlash * 0.38);
     }
     fogExp.color.copy(workColor);
+    skyUniforms.uFogAmt.value = weather.fogIntensity;
+    skyUniforms.uFogColor.value.copy(workColor);
+    const altitudeFogAtten = 1 - THREE.MathUtils.clamp((focusY - 190) / 340, 0, 1);
     fogExp.density =
-      cfg.fogDensity +
-      weather.fogIntensity * 0.0072 +
-      weather.rainIntensity * 0.0014 +
-      weather.stormIntensity * 0.0018;
+      (cfg.fogDensity * distFogScale +
+        weather.fogIntensity * 0.0052 * Math.max(0.35, distFogScale) +
+        weather.rainIntensity * 0.0014 * Math.max(0.35, distFogScale) +
+        weather.stormIntensity * 0.0018 * Math.max(0.35, distFogScale)) *
+      altitudeFogAtten;
 
     // Wet glossy asphalt reaction during rain/storm
     if (wetMaterials && wetMaterials.length > 0) {
@@ -539,15 +1034,34 @@ export function createAtmosphere(
       }
     }
 
-    // 1. Wind-Slanted 3D Rain Streaks
-    const rainActive = weather.rainIntensity > 0.04;
+    // Seamless Volumetric FBM Shader Cloud Decks (fade smoothly as Cel breaks into Space!)
+    const cloudFade = 1 - THREE.MathUtils.clamp((focusY - 460) / 170, 0, 1);
+    const showClouds = cloudsEnabled && cloudFade > 0.02;
+    cloudDeckLow.visible = showClouds;
+    cloudDeckHigh.visible = showClouds;
+    if (showClouds) {
+      const windMul = 1 + weather.windStrength * 0.85;
+      cloudDeckLow.position.set(focusX, 196, focusZ);
+      cloudDeckHigh.position.set(focusX, 256, focusZ);
+      cloudDeckLowMat.uniforms.uTime.value = elapsed * windMul;
+      cloudDeckLowMat.uniforms.uFocusOffset.value.set(focusX, focusZ);
+      cloudDeckLowMat.uniforms.uStormAmt.value = weather.stormIntensity;
+      cloudDeckLowMat.uniforms.uOpacity.value = 0.78 * cloudFade;
+      cloudDeckHighMat.uniforms.uTime.value = elapsed * windMul * 1.18;
+      cloudDeckHighMat.uniforms.uFocusOffset.value.set(focusX, focusZ);
+      cloudDeckHighMat.uniforms.uStormAmt.value = weather.stormIntensity;
+      cloudDeckHighMat.uniforms.uOpacity.value = 0.56 * cloudFade;
+    }
+
+    // 1. Wind-Slanted 3D Rain Streaks (stop above the cloud deck!)
+    const rainActive = weather.rainIntensity > 0.04 && focusY < 260;
     rainMesh.visible = rainActive;
     if (rainActive) {
       rainMat.opacity = Math.min(0.68, weather.rainIntensity * 0.56);
       const slantX = 0.1 + weather.windStrength * 0.26;
       const slantZ = -0.07 - weather.windStrength * 0.18;
       const windDrift = weather.windStrength * 14 * dt;
-      for (let i = 0; i < rainCount; i++) {
+      for (let i = 0; i < activeRainCount; i++) {
         let ox = rainOffsets[i * 3] + windDrift;
         let oy = rainOffsets[i * 3 + 1] - rainSpeeds[i] * (0.85 + weather.stormIntensity * 0.45) * dt;
         let oz = rainOffsets[i * 3 + 2] - windDrift * 0.6;
@@ -566,35 +1080,38 @@ export function createAtmosphere(
       rainMesh.instanceMatrix.needsUpdate = true;
     }
 
-    // 2. Ground Rain Splash Ripples
+    // 2. Ground Rain Splash Ripples (smooth per-drop alpha & radius fade-out!)
     splashMesh.visible = rainActive && focusY < 45;
     if (splashMesh.visible) {
-      splashMat.opacity = weather.rainIntensity * 0.52;
-      for (let i = 0; i < splashCount; i++) {
-        let ph = splashData[i * 3 + 2] + dt * 2.6;
+      splashUniforms.uOpacity.value = weather.rainIntensity * 0.68;
+      for (let i = 0; i < activeSplashCount; i++) {
+        let ph = splashData[i * 3 + 2] + dt * 2.15;
         if (ph >= 1) {
           ph -= 1;
           splashData[i * 3] = (Math.random() - 0.5) * 48;
           splashData[i * 3 + 1] = (Math.random() - 0.5) * 48;
         }
         splashData[i * 3 + 2] = ph;
-        const s = 0.4 + ph * 1.45;
+        splashPhases[i] = ph;
+        const easeOut = 1 - (1 - ph) * (1 - ph);
+        const s = 0.35 + easeOut * 1.65;
         dummy.position.set(focusX + splashData[i * 3], 0.055, focusZ + splashData[i * 3 + 1]);
         dummy.rotation.set(0, 0, 0);
-        dummy.scale.set(s, s, s);
+        dummy.scale.set(s, 1, s);
         dummy.updateMatrix();
         splashMesh.setMatrixAt(i, dummy.matrix);
       }
       splashMesh.instanceMatrix.needsUpdate = true;
+      splashPhaseAttr.needsUpdate = true;
     }
 
     // 3. Drifting Volumetric Street-Level Mist / Fog Banks
-    const mistActive = weather.fogIntensity > 0.12;
+    const mistActive = weather.fogIntensity > 0.12 && focusY < 90;
     mistMesh.visible = mistActive;
     if (mistActive) {
       mistMat.opacity = Math.min(0.42, weather.fogIntensity * 0.36);
       const drift = (2.8 + weather.windStrength * 6) * dt;
-      for (let i = 0; i < mistCount; i++) {
+      for (let i = 0; i < activeMistCount; i++) {
         let mx = mistData[i * 4] + drift;
         if (mx > 70) mx -= 140;
         mistData[i * 4] = mx;
@@ -621,10 +1138,14 @@ export function createAtmosphere(
     get preset() {
       return currentPreset;
     },
+    setQuality,
+    setWaterQuality,
     setPreset,
+    setRenderDistance,
+    setPlanetaryAtmosphereOverride,
     update,
     dispose: () => {
-      scene.remove(skyMesh, oceanMesh, rainMesh, splashMesh, mistMesh, boltLine, boltGlowMesh);
+      scene.remove(skyMesh, oceanMesh, rainMesh, splashMesh, mistMesh, cloudDeckLow, cloudDeckHigh, boltLine, boltGlowMesh);
       skyGeo.dispose();
       skyMat.dispose();
       oceanGeo.dispose();
@@ -636,6 +1157,9 @@ export function createAtmosphere(
       mistGeo.dispose();
       mistMat.dispose();
       mistTex.dispose();
+      cloudDeckGeo.dispose();
+      cloudDeckLowMat.dispose();
+      cloudDeckHighMat.dispose();
       boltGeo.dispose();
       boltMat.dispose();
       boltGlowGeo.dispose();

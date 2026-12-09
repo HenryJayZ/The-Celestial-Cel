@@ -1,0 +1,56 @@
+name: Build Offline Android APK
+
+on:
+  push:
+    paths-ignore:
+      - 'apk/*.apk'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    name: Build & Publish /apk/TheCelestialCel-offline.apk
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build offline web app & Android APK
+        run: bash scripts/build-apk.sh
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TheCelestialCel-offline-apk
+          path: apk/TheCelestialCel-offline.apk
+          retention-days: 90
+
+      - name: Commit /apk/TheCelestialCel-offline.apk to repo root
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f apk/TheCelestialCel-offline.apk
+          if ! git diff --cached --quiet; then
+            git commit -m "Build offline Android APK (/apk/TheCelestialCel-offline.apk) [skip ci]"
+            git push
+          else
+            echo "APK unchanged; nothing to commit."
+          fi

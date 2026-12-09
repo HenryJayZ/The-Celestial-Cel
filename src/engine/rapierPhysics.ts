@@ -24,7 +24,10 @@ export class RapierPhysicsWorld {
   private heroBody: RAPIER.RigidBody | null = null;
   private heroCollider: RAPIER.Collider | null = null;
   private colliderMeta = new Map<number, { id: string; buildingId?: string }>();
+  private idToCollider = new Map<string, RAPIER.Collider>();
   private buildingColliders = new Map<string, RAPIER.Collider[]>();
+  private craterDepthProvider: ((x: number, z: number) => number) | null = null;
+  private groundSurfaceProvider: ((x: number, z: number) => { y: number; solid: boolean }) | null = null;
   private pendingBoxes: AABB[] = [];
   private ready = false;
   private initStarted = false;
@@ -39,6 +42,16 @@ export class RapierPhysicsWorld {
 
   public get isWasmReady(): boolean {
     return this.ready;
+  }
+
+  public setCraterDepthProvider(fn: ((x: number, z: number) => number) | null): void {
+    this.craterDepthProvider = fn;
+  }
+
+  public setGroundSurfaceProvider(
+    fn: ((x: number, z: number) => { y: number; solid: boolean }) | null,
+  ): void {
+    this.groundSurfaceProvider = fn;
   }
 
   public async init(initialBoxes: AABB[]): Promise<void> {
@@ -94,6 +107,7 @@ export class RapierPhysicsWorld {
     const desc = RAPIER.ColliderDesc.cuboid(hx, hy, hz).setTranslation(cx, cy, cz);
     const col = this.world.createCollider(desc);
     this.colliderMeta.set(col.handle, { id: box.id, buildingId: box.buildingId });
+    this.idToCollider.set(box.id, col);
     if (box.buildingId) {
       let arr = this.buildingColliders.get(box.buildingId);
       if (!arr) {
@@ -104,12 +118,38 @@ export class RapierPhysicsWorld {
     }
   }
 
+  public removeColliderById(id: string): void {
+    this.fallbackGrid.removeById(id);
+    if (!this.world) {
+      this.pendingBoxes = this.pendingBoxes.filter((b) => b.id !== id);
+      return;
+    }
+    const col = this.idToCollider.get(id);
+    if (!col) return;
+    const meta = this.colliderMeta.get(col.handle);
+    this.colliderMeta.delete(col.handle);
+    this.idToCollider.delete(id);
+    if (meta?.buildingId) {
+      const arr = this.buildingColliders.get(meta.buildingId);
+      if (arr) {
+        const idx = arr.indexOf(col);
+        if (idx !== -1) arr.splice(idx, 1);
+      }
+    }
+    this.world.removeCollider(col, false);
+  }
+
   public removeBuilding(buildingId: string): void {
     this.fallbackGrid.removeByBuildingId(buildingId);
-    if (!this.world) return;
+    if (!this.world) {
+      this.pendingBoxes = this.pendingBoxes.filter((b) => b.buildingId !== buildingId);
+      return;
+    }
     const cols = this.buildingColliders.get(buildingId);
     if (!cols) return;
     for (const c of cols) {
+      const meta = this.colliderMeta.get(c.handle);
+      if (meta) this.idToCollider.delete(meta.id);
       this.colliderMeta.delete(c.handle);
       this.world.removeCollider(c, false);
     }
@@ -118,7 +158,7 @@ export class RapierPhysicsWorld {
 
   /**
    * Moves the character capsule from feet position (x, y, z) by (dx, dy, dz)
-   * using Rapier3D Rust/WASM KinematicCharacterController + exact bridge road surface.
+   * using Rapier3D Rust/WASM KinematicCharacterController + exact bridge road surface + crater bowls.
    */
   public moveCharacter(
     x: number,
@@ -127,10 +167,18 @@ export class RapierPhysicsWorld {
     dx: number,
     dy: number,
     dz: number,
+    airborneMode = false,
   ): CharacterMoveResult {
     const centerOffset = this.heroHalfHeight + this.heroRadius;
 
     if (this.ready && this.world && this.controller && this.heroBody && this.heroCollider) {
+      if (airborneMode) {
+        this.controller.disableSnapToGround();
+        this.controller.disableAutostep();
+      } else {
+        this.controller.enableSnapToGround(0.32);
+        this.controller.enableAutostep(0.55, 0.28, true);
+      }
       this.heroBody.setTranslation({ x, y: y + centerOffset, z }, true);
       this.world.propagateModifiedBodyPositionsToColliders();
 
@@ -164,12 +212,25 @@ export class RapierPhysicsWorld {
         }
       }
 
-      // Ground & seamless cosine bridge deck check
-      const surf = getRoadSurface(nx, nz);
-      const minFloorY = surf.onLand ? surf.y : OCEAN_SURFACE_Y + 0.35;
+      // Ground, seamless cosine bridge deck, crater depression, or Procedural Earth terrain check
+      let minFloorY: number;
+      let floorSolid: boolean;
+      if (this.groundSurfaceProvider) {
+        const gs = this.groundSurfaceProvider(nx, nz);
+        minFloorY = gs.y;
+        floorSolid = gs.solid;
+      } else {
+        const surf = getRoadSurface(nx, nz);
+        const craterDent =
+          surf.onLand && !surf.onBridge && this.craterDepthProvider
+            ? this.craterDepthProvider(nx, nz)
+            : 0;
+        minFloorY = surf.onLand ? surf.y - craterDent : OCEAN_SURFACE_Y + 0.35;
+        floorSolid = surf.onLand;
+      }
       if (ny <= minFloorY + 0.02 && dy <= 0.08) {
         ny = minFloorY;
-        if (surf.onLand) grounded = true;
+        if (floorSolid) grounded = true;
       }
 
       this.heroBody.setTranslation({ x: nx, y: ny + centerOffset, z: nz }, true);
@@ -183,11 +244,24 @@ export class RapierPhysicsWorld {
     let nz = sweep.posZ;
     let grounded = sweep.hit && sweep.normalY > 0.65;
     const hitWall = sweep.hit && Math.abs(sweep.normalY) < 0.45;
-    const surf = getRoadSurface(nx, nz);
-    const minFloorY = surf.onLand ? surf.y : OCEAN_SURFACE_Y + 0.35;
+    let minFloorY: number;
+    let floorSolid: boolean;
+    if (this.groundSurfaceProvider) {
+      const gs = this.groundSurfaceProvider(nx, nz);
+      minFloorY = gs.y;
+      floorSolid = gs.solid;
+    } else {
+      const surf = getRoadSurface(nx, nz);
+      const craterDent =
+        surf.onLand && !surf.onBridge && this.craterDepthProvider
+          ? this.craterDepthProvider(nx, nz)
+          : 0;
+      minFloorY = surf.onLand ? surf.y - craterDent : OCEAN_SURFACE_Y + 0.35;
+      floorSolid = surf.onLand;
+    }
     if (ny <= minFloorY + 0.02 && dy <= 0.08) {
       ny = minFloorY;
-      if (surf.onLand) grounded = true;
+      if (floorSolid) grounded = true;
     }
     return {
       x: nx,

@@ -12,13 +12,19 @@ export interface VillainRig {
   rightEyeWorld: THREE.Vector3;
   contactShadow: THREE.Mesh;
   chargeRing: THREE.Mesh;
-  machCone: THREE.Mesh;
+  slipstreamGroup: THREE.Group;
   warpRing: THREE.Mesh;
   parryShield: THREE.Mesh;
   webLine: THREE.Line;
   laserActive: boolean;
+  darkCelActive: boolean;
+  setDarkCelMode: (enabled: boolean) => void;
+  setSingularityTransform: (amount: number, time?: number) => void;
+  setAbsorptionFx: (progress: number, sourcePos?: THREE.Vector3) => void;
   setLaserBeams: (active: boolean, targetPoint: THREE.Vector3, intensity: number) => void;
+  setSuperLaser: (mode: 'off' | 'charge' | 'fire', targetPoint: THREE.Vector3, chargePct: number) => void;
   setWebAnchor: (active: boolean, anchor: THREE.Vector3, swingSide?: -1 | 1) => void;
+  prewarmShaders: (renderer: THREE.WebGLRenderer, camera: THREE.Camera) => void;
   triggerWarpFlash: (x: number, y: number, z: number) => void;
   updateAnimation: (params: {
     dt: number;
@@ -41,6 +47,8 @@ export interface VillainRig {
     laserActive: boolean;
     meleeTimer: number;
     swingSide?: -1 | 1;
+    isHealing?: boolean;
+    telekinesisTarget?: THREE.Vector3 | null;
   }) => void;
   dispose: () => void;
 }
@@ -163,6 +171,58 @@ export function createVillainRig(
   crestCore.position.set(0, 0.41, 0.178);
   pelvis.add(crestCore);
 
+  // Singularity Ending Cutscene Chest Spiral Galaxy & Crisp White Rim Ring
+  const heroGalaxyMat = new THREE.ShaderMaterial({
+    uniforms: { uTime: { value: 0 }, uOpacity: { value: 0 } },
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uOpacity;
+      varying vec2 vUv;
+      void main() {
+        vec2 p = (vUv - 0.5) * 2.0;
+        float r = length(p);
+        if (r > 1.0) discard;
+        float ang = atan(p.y, p.x);
+        float rot = uTime * 2.2;
+        float s1 = sin(ang * 2.0 - r * 11.0 + rot);
+        float s2 = cos(ang * 4.0 - r * 16.0 + rot * 1.4);
+        float arm = smoothstep(0.05, 0.88, s1 * 0.65 + s2 * 0.35);
+        float core = exp(-r * r * 14.0);
+        float edge = smoothstep(1.0, 0.25, r);
+        vec3 col = mix(vec3(0.45, 0.32, 0.98), vec3(0.85, 0.95, 1.0), arm) * arm + vec3(1.0) * core * 1.4;
+        gl_FragColor = vec4(col * edge, clamp((arm * 0.85 + core) * edge * uOpacity, 0.0, 1.0));
+      }
+    `,
+  });
+  const heroGalaxyDisc = new THREE.Mesh(new THREE.CircleGeometry(0.145, 24), heroGalaxyMat);
+  heroGalaxyDisc.position.set(0, 0.41, 0.19);
+  heroGalaxyDisc.visible = false;
+  pelvis.add(heroGalaxyDisc);
+
+  const heroSingularityRim = new THREE.Mesh(
+    new THREE.RingGeometry(0.42, 0.45, 32),
+    new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+  );
+  heroSingularityRim.position.set(0, 0.45, -0.08);
+  heroSingularityRim.visible = false;
+  pelvis.add(heroSingularityRim);
+
   // Crisp Pearl-White utility belt & amethyst buckle
   const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.174, 0.184, 0.075, 16), pearlWhiteMat);
   belt.scale.set(1.04, 1, 0.8);
@@ -224,22 +284,20 @@ export function createVillainRig(
   maskTrim.position.set(0, 0.198, 0.01);
   headGroup.add(maskTrim);
 
-  // Glowing Amethyst-Violet optics (flare fiery crimson when Laser Eyes activate!)
+  // Glowing vertical slit optics ("I  I" visor line style) that flare fiery crimson during Laser Eyes
   const eyeMat = new THREE.MeshStandardMaterial({
     color: 0xe9d5ff,
     emissive: 0xc084fc,
     emissiveIntensity: 2.2,
     roughness: 0.12,
   });
-  const eyeGeo = new THREE.SphereGeometry(0.022, 10, 10);
+  const eyeGeo = new THREE.BoxGeometry(0.011, 0.046, 0.016);
   const leftEyeMesh = new THREE.Mesh(eyeGeo, eyeMat);
-  leftEyeMesh.scale.set(1.25, 0.68, 0.65);
-  leftEyeMesh.position.set(-0.045, 0.166, 0.118);
+  leftEyeMesh.position.set(-0.044, 0.166, 0.124);
   headGroup.add(leftEyeMesh);
 
   const rightEyeMesh = new THREE.Mesh(eyeGeo, eyeMat);
-  rightEyeMesh.scale.set(1.25, 0.68, 0.65);
-  rightEyeMesh.position.set(0.045, 0.166, 0.118);
+  rightEyeMesh.position.set(0.044, 0.166, 0.124);
   headGroup.add(rightEyeMesh);
 
   // Sleek hairstyle with high swinging ponytail
@@ -496,8 +554,11 @@ export function createVillainRig(
     }),
   );
   impactHalo.rotation.x = -Math.PI / 2;
+  // CRITICAL: Keep impactLight directly on scene (visible=true ALWAYS, intensity=0 when idle)
+  // so NUM_POINT_LIGHTS never changes when firing Laser Eyes (eliminates 5s first-fire shader stall!).
   const impactLight = new THREE.PointLight(0xff1e45, 0, 26, 1.5);
-  laserImpactGroup.add(impactCore, impactHalo, impactLight);
+  scene.add(impactLight);
+  laserImpactGroup.add(impactCore, impactHalo);
   laserImpactGroup.visible = false;
   scene.add(laserImpactGroup);
 
@@ -546,21 +607,157 @@ export function createVillainRig(
   chargeInnerRing.visible = false;
   scene.add(chargeInnerRing);
 
-  const machCone = new THREE.Mesh(
-    new THREE.ConeGeometry(1.85, 3.2, 20, 1, true),
+  // Sleek aerodynamic slipstream rings & wingtip trails in WORLD space aligned strictly along flight velocity
+  const slipstreamGroup = new THREE.Group();
+  slipstreamGroup.visible = false;
+  const slipRingMat = new THREE.MeshBasicMaterial({
+    color: 0xc4b5fd,
+    transparent: true,
+    opacity: 0.34,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const slipRings: THREE.Mesh[] = [];
+  for (let i = 0; i < 3; i++) {
+    const r = new THREE.Mesh(new THREE.RingGeometry(0.62 + i * 0.22, 0.7 + i * 0.25, 28), slipRingMat);
+    r.position.set(0, 0, -0.55 - i * 1.1);
+    slipstreamGroup.add(r);
+    slipRings.push(r);
+  }
+  const contrailMat = new THREE.MeshBasicMaterial({
+    color: 0xd8b4fe,
+    transparent: true,
+    opacity: 0.36,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const contrailGeo = new THREE.PlaneGeometry(0.075, 3.2);
+  contrailGeo.rotateX(Math.PI / 2);
+  const contrailL = new THREE.Mesh(contrailGeo, contrailMat);
+  contrailL.position.set(-0.48, 0.14, -1.9);
+  const contrailR = new THREE.Mesh(contrailGeo, contrailMat);
+  contrailR.position.set(0.48, 0.14, -1.9);
+  const contrailBootL = new THREE.Mesh(contrailGeo, contrailMat);
+  contrailBootL.scale.set(0.7, 1, 0.75);
+  contrailBootL.position.set(-0.18, -0.18, -1.8);
+  const contrailBootR = new THREE.Mesh(contrailGeo, contrailMat);
+  contrailBootR.scale.set(0.7, 1, 0.75);
+  contrailBootR.position.set(0.18, -0.18, -1.8);
+  slipstreamGroup.add(contrailL, contrailR, contrailBootL, contrailBootR);
+  scene.add(slipstreamGroup);
+
+  // Colossal Kamehameha Super Laser (Alt key) 3D VFX: cupped-hand energy orb + 3-layer hyper-beam + blast dome
+  const superSphereGroup = new THREE.Group();
+  const superCoreSphere = new THREE.Mesh(
+    new THREE.SphereGeometry(0.48, 16, 14),
     new THREE.MeshBasicMaterial({
-      color: 0xe9d5ff,
+      color: 0xffffff,
       transparent: true,
-      opacity: 0.28,
+      opacity: 0.96,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  const superOuterSphere = new THREE.Mesh(
+    new THREE.SphereGeometry(0.86, 16, 14),
+    new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.52,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  const superChargeHalo = new THREE.Mesh(
+    new THREE.TorusGeometry(1.05, 0.08, 8, 28),
+    new THREE.MeshBasicMaterial({
+      color: 0xc084fc,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  superSphereGroup.add(superCoreSphere, superOuterSphere, superChargeHalo);
+  superSphereGroup.visible = false;
+  scene.add(superSphereGroup);
+
+  const superBeamGroup = new THREE.Group();
+  const superBeamCoreGeo = new THREE.CylinderGeometry(0.42, 0.42, 1, 14, 1, true);
+  superBeamCoreGeo.rotateX(Math.PI / 2);
+  superBeamCoreGeo.translate(0, 0, 0.5);
+  const superBeamMidGeo = new THREE.CylinderGeometry(0.95, 0.95, 1, 14, 1, true);
+  superBeamMidGeo.rotateX(Math.PI / 2);
+  superBeamMidGeo.translate(0, 0, 0.5);
+  const superBeamOuterGeo = new THREE.CylinderGeometry(1.55, 1.55, 1, 14, 1, true);
+  superBeamOuterGeo.rotateX(Math.PI / 2);
+  superBeamOuterGeo.translate(0, 0, 0.5);
+
+  const superBeamCore = new THREE.Mesh(
+    superBeamCoreGeo,
+    new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.98,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  );
+  const superBeamMid = new THREE.Mesh(
+    superBeamMidGeo,
+    new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.68,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  );
+  const superBeamOuter = new THREE.Mesh(
+    superBeamOuterGeo,
+    new THREE.MeshBasicMaterial({
+      color: 0xa855f7,
+      transparent: true,
+      opacity: 0.36,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  );
+  superBeamGroup.add(superBeamCore, superBeamMid, superBeamOuter);
+  superBeamGroup.visible = false;
+  scene.add(superBeamGroup);
+
+  const superImpactGroup = new THREE.Group();
+  const superImpactDome = new THREE.Mesh(
+    new THREE.SphereGeometry(2.6, 16, 12),
+    new THREE.MeshBasicMaterial({
+      color: 0x7dd3fc,
+      transparent: true,
+      opacity: 0.62,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  const superImpactRing = new THREE.Mesh(
+    new THREE.RingGeometry(2.1, 4.4, 28),
+    new THREE.MeshBasicMaterial({
+      color: 0xe879f9,
+      transparent: true,
+      opacity: 0.72,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     }),
   );
-  machCone.rotation.x = Math.PI / 2;
-  machCone.position.set(0, 1.1, 0.9);
-  machCone.visible = false;
-  bodyTilt.add(machCone);
+  superImpactRing.rotation.x = -Math.PI / 2;
+  superImpactGroup.add(superImpactDome, superImpactRing);
+  superImpactGroup.visible = false;
+  scene.add(superImpactGroup);
 
   const warpRing = new THREE.Mesh(
     new THREE.TorusGeometry(1.15, 0.14, 10, 24),
@@ -601,36 +798,363 @@ export function createVillainRig(
   webLine.visible = false;
   scene.add(webLine);
 
+  // Articulated First-Person ViewModel Arms (forearm + gauntlet + sculpted fist + glowing palm emitter)
   const fpViewModel = new THREE.Group();
-  for (const side of [-1, 1]) {
-    const g = new THREE.Group();
-    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.105, 0.105, 0.42), pearlWhiteMat);
-    const cuff = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.04, 0.34), amethystGlowMat);
-    cuff.position.set(side * 0.058, 0.02, -0.05);
-    g.add(arm, cuff);
-    g.position.set(side * 0.32, -0.26, -0.45);
-    g.rotation.set(0.12, -side * 0.18, 0);
-    fpViewModel.add(g);
-  }
+  const buildFpArm = (side: -1 | 1) => {
+    const pivot = new THREE.Group();
+    const upperSleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.056, 0.24, 10), suitMat);
+    upperSleeve.rotation.x = Math.PI * 0.5;
+    upperSleeve.position.set(0, -0.004, 0.14);
+    const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.048, 0.22, 10), pearlWhiteMat);
+    forearm.rotation.x = Math.PI * 0.5;
+    forearm.position.set(0, 0, -0.03);
+    const sleeveBand = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.054, 0.055, 10), deepPlumMat);
+    sleeveBand.rotation.x = Math.PI * 0.5;
+    sleeveBand.position.set(0, 0, 0.075);
+    const cuff = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.032, 0.2), amethystGlowMat);
+    cuff.position.set(side * 0.046, 0.012, -0.04);
+    const fist = new THREE.Mesh(new THREE.BoxGeometry(0.082, 0.078, 0.105), pearlWhiteMat);
+    fist.position.set(0, 0.006, -0.165);
+    const knuckles = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.032, 0.04), deepPlumMat);
+    knuckles.position.set(0, 0.028, -0.212);
+    const thumb = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.04, 0.068), pearlWhiteMat);
+    thumb.position.set(-side * 0.048, 0.018, -0.155);
+    thumb.rotation.y = side * 0.28;
+    const palmOrb = new THREE.Mesh(
+      new THREE.SphereGeometry(0.044, 12, 10),
+      new THREE.MeshBasicMaterial({
+        color: 0xc084fc,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    palmOrb.position.set(-side * 0.02, 0.01, -0.24);
+    pivot.add(upperSleeve, forearm, sleeveBand, cuff, fist, knuckles, thumb, palmOrb);
+    pivot.position.set(side * 0.28, -0.3, -0.42);
+    pivot.rotation.set(0.12, -side * 0.18, 0);
+    fpViewModel.add(pivot);
+    return { pivot, palmOrb };
+  };
+  const fpLeftArm = buildFpArm(-1);
+  const fpRightArm = buildFpArm(1);
   fpViewModel.visible = false;
+
+  // 3D Kneeling Healing Sanctuary VFX (emerald-violet double rings + rising sanctuary veil)
+  const healRingGroup = new THREE.Group();
+  const healOuterRing = new THREE.Mesh(
+    new THREE.TorusGeometry(1.55, 0.055, 10, 36),
+    new THREE.MeshBasicMaterial({
+      color: 0x34d399,
+      transparent: true,
+      opacity: 0.78,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  healOuterRing.rotation.x = Math.PI / 2;
+  const healInnerRing = new THREE.Mesh(
+    new THREE.TorusGeometry(1.02, 0.04, 10, 28),
+    new THREE.MeshBasicMaterial({
+      color: 0xa78bfa,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  healInnerRing.rotation.x = Math.PI / 2;
+  const healAuraCylinder = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.18, 1.48, 2.35, 24, 1, true),
+    new THREE.MeshBasicMaterial({
+      color: 0x10b981,
+      transparent: true,
+      opacity: 0.2,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  healAuraCylinder.position.y = 1.15;
+  healRingGroup.add(healOuterRing, healInnerRing, healAuraCylinder);
+  healRingGroup.visible = false;
+  scene.add(healRingGroup);
+
+  // Dark Cel Telekinesis Gravity Tether + Orbiting Crimson-Violet Target Halo
+  const TK_SEGS = 12;
+  const tkPositions = new Float32Array(TK_SEGS * 3);
+  const tkGeo = new THREE.BufferGeometry();
+  tkGeo.setAttribute('position', new THREE.BufferAttribute(tkPositions, 3));
+  const tkLine = new THREE.Line(
+    tkGeo,
+    new THREE.LineBasicMaterial({
+      color: 0xf43f5e,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+    }),
+  );
+  tkLine.frustumCulled = false;
+  tkLine.visible = false;
+  scene.add(tkLine);
+
+  const tkHalo = new THREE.Mesh(
+    new THREE.TorusGeometry(1.8, 0.09, 10, 32),
+    new THREE.MeshBasicMaterial({
+      color: 0xe879f9,
+      transparent: true,
+      opacity: 0.78,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  tkHalo.visible = false;
+  scene.add(tkHalo);
 
   const leftEyeWorld = new THREE.Vector3();
   const rightEyeWorld = new THREE.Vector3();
   let laserActiveState = false;
+  let darkCelState = false;
   let gaitPhase = 0;
+  const leftHandWorld = new THREE.Vector3();
+  const rightHandWorld = new THREE.Vector3();
+  const superOriginWorld = new THREE.Vector3();
+  let superLaserActiveState = false;
+
+  // =========================================================================
+  // 8. DARK CEL COSMIC GODHOOD AURA (Halo Crown + Orbiting Dark-Matter Rings)
+  //    AND SHADOW ABSORPTION CUTSCENE SIPHON RIBBONS
+  // =========================================================================
+  const darkAuraGroup = new THREE.Group();
+  const darkCrown = new THREE.Mesh(
+    new THREE.TorusGeometry(0.28, 0.022, 10, 28),
+    new THREE.MeshBasicMaterial({
+      color: 0xff2b6a,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  darkCrown.position.set(0, 1.94, -0.06);
+  darkCrown.rotation.x = Math.PI * 0.44;
+  const darkOrbit1 = new THREE.Mesh(
+    new THREE.TorusGeometry(0.95, 0.022, 8, 36),
+    new THREE.MeshBasicMaterial({
+      color: 0xe879f9,
+      transparent: true,
+      opacity: 0.65,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  darkOrbit1.position.set(0, 1.12, 0);
+  const darkOrbit2 = new THREE.Mesh(
+    new THREE.TorusGeometry(1.18, 0.018, 8, 36),
+    new THREE.MeshBasicMaterial({
+      color: 0xff1e56,
+      transparent: true,
+      opacity: 0.52,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  darkOrbit2.position.set(0, 1.12, 0);
+  const darkCoreGlow = new THREE.Mesh(
+    new THREE.SphereGeometry(0.46, 14, 12),
+    new THREE.MeshBasicMaterial({
+      color: 0x9d174d,
+      transparent: true,
+      opacity: 0.22,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  darkCoreGlow.position.set(0, 1.18, 0);
+  darkAuraGroup.add(darkCrown, darkOrbit1, darkOrbit2, darkCoreGlow);
+  darkAuraGroup.visible = false;
+  root.add(darkAuraGroup);
+
+  // Shadow Cel Absorption Cutscene 3D Siphon Ribbons + Implosion Core
+  const SIPHON_COUNT = 8;
+  const SIPHON_SEGS = 14;
+  const siphonLines: THREE.Line[] = [];
+  const siphonGeos: THREE.BufferGeometry[] = [];
+  const siphonMat = new THREE.LineBasicMaterial({
+    color: 0xff2b6a,
+    transparent: true,
+    opacity: 0.95,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  for (let i = 0; i < SIPHON_COUNT; i++) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(SIPHON_SEGS * 3), 3));
+    const l = new THREE.Line(g, siphonMat);
+    l.frustumCulled = false;
+    l.visible = false;
+    scene.add(l);
+    siphonLines.push(l);
+    siphonGeos.push(g);
+  }
+  const absorbOrb = new THREE.Mesh(
+    new THREE.SphereGeometry(0.65, 18, 14),
+    new THREE.MeshBasicMaterial({
+      color: 0xff1e56,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  absorbOrb.visible = false;
+  scene.add(absorbOrb);
+
+  const setDarkCelMode = (enabled: boolean) => {
+    darkCelState = enabled;
+    darkAuraGroup.visible = enabled;
+    if (enabled) {
+      suitMat.color.setHex(0x160926);
+      suitMat.emissive.setHex(0x4c0519);
+      suitMat.emissiveIntensity = 0.55;
+      suitMat.metalness = 0.55;
+      suitMat.roughness = 0.24;
+      deepPlumMat.color.setHex(0x07030e);
+      deepPlumMat.emissive.setHex(0x2e0522);
+      deepPlumMat.emissiveIntensity = 0.45;
+      pearlWhiteMat.color.setHex(0xfce7f3);
+      pearlWhiteMat.emissive.setHex(0x9d174d);
+      pearlWhiteMat.emissiveIntensity = 0.35;
+      amethystGlowMat.color.setHex(0xff80b5);
+      amethystGlowMat.emissive.setHex(0xff1e56);
+      amethystGlowMat.emissiveIntensity = 3.6;
+      capeMat.color.setHex(0x140318);
+      capeMat.emissive.setHex(0xbe123c);
+      capeMat.emissiveIntensity = 0.75;
+      (leftLeg.flame.material as THREE.MeshBasicMaterial).color.setHex(0xff1e56);
+      (rightLeg.flame.material as THREE.MeshBasicMaterial).color.setHex(0xff1e56);
+      beamOuterMat.color.setHex(0xff0a4b);
+      (superOuterSphere.material as THREE.MeshBasicMaterial).color.setHex(0xff1e56);
+      (superBeamMid.material as THREE.MeshBasicMaterial).color.setHex(0xff1e56);
+      (superBeamOuter.material as THREE.MeshBasicMaterial).color.setHex(0x9333ea);
+      (superImpactDome.material as THREE.MeshBasicMaterial).color.setHex(0xff2b6a);
+      if (!laserActiveState && !superLaserActiveState) {
+        eyeMat.color.setHex(0xffc2d4);
+        eyeMat.emissive.setHex(0xff1e4d);
+        eyeMat.emissiveIntensity = 4.5;
+      }
+    } else {
+      suitMat.color.setHex(0xffffff);
+      suitMat.emissive.setHex(0x000000);
+      suitMat.emissiveIntensity = 0;
+      suitMat.metalness = 0.16;
+      suitMat.roughness = 0.48;
+      deepPlumMat.color.setHex(0x2e1065);
+      deepPlumMat.emissive.setHex(0x000000);
+      deepPlumMat.emissiveIntensity = 0;
+      pearlWhiteMat.color.setHex(0xf4f2f8);
+      pearlWhiteMat.emissive.setHex(0x000000);
+      pearlWhiteMat.emissiveIntensity = 0;
+      amethystGlowMat.color.setHex(0xd8b4fe);
+      amethystGlowMat.emissive.setHex(0xa855f7);
+      amethystGlowMat.emissiveIntensity = 1.85;
+      capeMat.color.setHex(0x581c87);
+      capeMat.emissive.setHex(0x2e1065);
+      capeMat.emissiveIntensity = 0.42;
+      (leftLeg.flame.material as THREE.MeshBasicMaterial).color.setHex(0xc084fc);
+      (rightLeg.flame.material as THREE.MeshBasicMaterial).color.setHex(0xc084fc);
+      beamOuterMat.color.setHex(0xff1e56);
+      (superOuterSphere.material as THREE.MeshBasicMaterial).color.setHex(0x38bdf8);
+      (superBeamMid.material as THREE.MeshBasicMaterial).color.setHex(0x38bdf8);
+      (superBeamOuter.material as THREE.MeshBasicMaterial).color.setHex(0xa855f7);
+      (superImpactDome.material as THREE.MeshBasicMaterial).color.setHex(0x7dd3fc);
+      if (!laserActiveState && !superLaserActiveState) {
+        eyeMat.color.setHex(0xe9d5ff);
+        eyeMat.emissive.setHex(0xc084fc);
+        eyeMat.emissiveIntensity = 2.2;
+      }
+    }
+  };
+
+  const setSingularityTransform = (amount: number, time = 0) => {
+    const t = THREE.MathUtils.clamp(amount, 0, 1);
+    if (t <= 0.01) {
+      heroGalaxyDisc.visible = false;
+      heroSingularityRim.visible = false;
+      heroGalaxyMat.uniforms.uOpacity.value = 0;
+      skinMat.color.setHex(0xe9c8b8);
+      hairMat.color.setHex(0x221433);
+      return;
+    }
+    heroGalaxyDisc.visible = t > 0.25;
+    heroGalaxyMat.uniforms.uTime.value = time;
+    heroGalaxyMat.uniforms.uOpacity.value = THREE.MathUtils.clamp((t - 0.25) / 0.75, 0, 1);
+    heroSingularityRim.visible = t > 0.3;
+    (heroSingularityRim.material as THREE.MeshBasicMaterial).opacity = THREE.MathUtils.clamp((t - 0.3) * 0.9, 0, 0.78);
+
+    const blackFade = 1 - t;
+    suitMat.color.setRGB(blackFade * 0.12, blackFade * 0.04, blackFade * 0.16);
+    suitMat.emissive.setRGB(0, 0, 0);
+    deepPlumMat.color.setRGB(0, 0, 0);
+    pearlWhiteMat.color.setRGB(blackFade * 0.85, blackFade * 0.85, blackFade * 0.9);
+    skinMat.color.setRGB(0.91 * blackFade, 0.78 * blackFade, 0.72 * blackFade);
+    hairMat.color.setRGB(0.13 * blackFade, 0.08 * blackFade, 0.2 * blackFade);
+    eyeMat.emissiveIntensity = Math.max(0, (1 - t * 1.4) * 3.5);
+    capeMat.color.setRGB(blackFade * 0.08, 0, blackFade * 0.12);
+    capeMat.emissiveIntensity = 0;
+  };
+
+  const setAbsorptionFx = (progress: number, sourcePos?: THREE.Vector3) => {
+    const active = progress > 0 && progress < 1 && !!sourcePos;
+    absorbOrb.visible = active;
+    for (let i = 0; i < SIPHON_COUNT; i++) siphonLines[i].visible = active;
+    if (!active || !sourcePos) return;
+
+    const chestX = root.position.x;
+    const chestY = root.position.y + 1.28;
+    const chestZ = root.position.z;
+    const tNow = performance.now() * 0.005;
+
+    for (let i = 0; i < SIPHON_COUNT; i++) {
+      const attr = siphonGeos[i].attributes.position as THREE.BufferAttribute;
+      const phase = (i / SIPHON_COUNT) * Math.PI * 2 + tNow * (1.8 + progress * 2.6);
+      for (let s = 0; s < SIPHON_SEGS; s++) {
+        const u = s / (SIPHON_SEGS - 1);
+        const spiralR = Math.sin(u * Math.PI) * (1.45 - progress * 0.85);
+        const angle = phase + u * 6.5;
+        const px = THREE.MathUtils.lerp(sourcePos.x, chestX, u) + Math.cos(angle) * spiralR;
+        const py = THREE.MathUtils.lerp(sourcePos.y + 1.15, chestY, u) + Math.sin(angle * 1.2) * spiralR * 0.65;
+        const pz = THREE.MathUtils.lerp(sourcePos.z, chestZ, u) + Math.sin(angle) * spiralR;
+        attr.setXYZ(s, px, py, pz);
+      }
+      attr.needsUpdate = true;
+    }
+
+    absorbOrb.position.set(chestX, chestY, chestZ);
+    const orbScale = progress < 0.72
+      ? 0.25 + progress * 1.9 + Math.sin(tNow * 8) * 0.1
+      : Math.max(0.05, (1 - (progress - 0.72) / 0.28) * 3.8);
+    absorbOrb.scale.setScalar(orbScale);
+    (absorbOrb.material as THREE.MeshBasicMaterial).opacity = progress < 0.72 ? 0.55 + progress * 0.35 : (1 - progress) * 2.5;
+  };
 
   const setLaserBeams = (active: boolean, targetPoint: THREE.Vector3, intensity: number) => {
     laserActiveState = active;
     leftBeam.visible = active;
     rightBeam.visible = active;
     laserImpactGroup.visible = active;
-    eyeMat.color.setHex(active ? 0xff9bb3 : 0xe9d5ff);
-    eyeMat.emissive.setHex(active ? 0xff1e4d : 0xc084fc);
-    eyeMat.emissiveIntensity = active ? 8.5 : 2.2;
-    impactLight.intensity = active ? 5.5 * intensity : 0;
+    if (!superLaserActiveState) {
+      eyeMat.color.setHex(active ? 0xff9bb3 : darkCelState ? 0xffc2d4 : 0xe9d5ff);
+      eyeMat.emissive.setHex(active ? 0xff1e4d : darkCelState ? 0xff1e4d : 0xc084fc);
+      eyeMat.emissiveIntensity = active ? (darkCelState ? 9.5 : 7.5) : darkCelState ? 4.5 : 2.2;
+    }
+    impactLight.intensity = active ? 5.0 * intensity : superLaserActiveState ? 6.5 : 0;
 
     if (!active) return;
 
+    // Force fresh world matrices so eye beams stay glued to Cel's face even at 200+ MPH flight/zoom!
+    root.updateMatrixWorld(true);
     leftEyeMesh.getWorldPosition(leftEyeWorld);
     rightEyeMesh.getWorldPosition(rightEyeWorld);
 
@@ -639,15 +1163,123 @@ export function createVillainRig(
       const dist = Math.max(0.5, origin.distanceTo(targetPoint));
       beam.lookAt(targetPoint);
       const pulse = 0.88 + Math.sin(performance.now() * 0.045) * 0.18;
-      beam.scale.set(pulse * intensity, pulse * intensity, dist);
+      // Scale beam width slightly for ultra-long-range & cosmic planet-slicing legibility
+      const darkMul = darkCelState ? 1.85 : 1.0;
+      const longRangeScale = Math.min(4.8, (1 + dist * 0.0022) * darkMul);
+      beam.scale.set(pulse * intensity * longRangeScale, pulse * intensity * longRangeScale, dist);
     };
     updateOne(leftBeam, leftEyeWorld);
     updateOne(rightBeam, rightEyeWorld);
 
     laserImpactGroup.position.copy(targetPoint);
-    const s = 0.75 + Math.sin(performance.now() * 0.06) * 0.25;
+    impactLight.position.copy(targetPoint);
+    const hitDist = leftEyeWorld.distanceTo(targetPoint);
+    const farImpactScale = Math.min(6.0, (1 + hitDist * 0.004) * (darkCelState ? 1.6 : 1));
+    const s = (0.75 + Math.sin(performance.now() * 0.06) * 0.25) * farImpactScale;
     impactCore.scale.setScalar(s * intensity);
     impactHalo.scale.setScalar(s * 1.25 * intensity);
+  };
+
+  const setSuperLaser = (mode: 'off' | 'charge' | 'fire', targetPoint: THREE.Vector3, chargePct: number) => {
+    superLaserActiveState = mode !== 'off';
+    if (mode === 'off') {
+      superSphereGroup.visible = false;
+      superBeamGroup.visible = false;
+      superImpactGroup.visible = false;
+      if (!laserActiveState) {
+        eyeMat.color.setHex(darkCelState ? 0xffc2d4 : 0xe9d5ff);
+        eyeMat.emissive.setHex(darkCelState ? 0xff1e4d : 0xc084fc);
+        eyeMat.emissiveIntensity = darkCelState ? 4.5 : 2.2;
+        impactLight.intensity = 0;
+      }
+      return;
+    }
+
+    root.updateMatrixWorld(true);
+    leftArm.hand.getWorldPosition(leftHandWorld);
+    rightArm.hand.getWorldPosition(rightHandWorld);
+    superOriginWorld.copy(leftHandWorld).add(rightHandWorld).multiplyScalar(0.5);
+
+    const tNow = performance.now() * 0.01;
+    eyeMat.color.setHex(0xbae6fd);
+    eyeMat.emissive.setHex(0x38bdf8);
+    eyeMat.emissiveIntensity = mode === 'fire' ? 8.5 : 4.0 + chargePct * 4.0;
+
+    superSphereGroup.visible = true;
+    superSphereGroup.position.copy(superOriginWorld);
+    superChargeHalo.rotation.x = tNow * 1.4;
+    superChargeHalo.rotation.y = tNow * 2.1;
+
+    if (mode === 'charge') {
+      const sc = 0.28 + chargePct * 1.15 + Math.sin(tNow * 6) * 0.08;
+      superSphereGroup.scale.setScalar(sc);
+      superBeamGroup.visible = false;
+      superImpactGroup.visible = false;
+      impactLight.position.copy(superOriginWorld);
+      impactLight.color.setHex(0x38bdf8);
+      impactLight.intensity = 2.5 + chargePct * 4.5;
+      return;
+    }
+
+    // FULL KAMEHAMEHA HYPER-BEAM FIRE!
+    const pulse = 1.0 + Math.sin(tNow * 8.5) * 0.16;
+    superSphereGroup.scale.setScalar(1.35 * pulse);
+    superBeamGroup.visible = true;
+    superBeamGroup.position.copy(superOriginWorld);
+    const dist = Math.max(2.0, superOriginWorld.distanceTo(targetPoint));
+    superBeamGroup.lookAt(targetPoint);
+    superBeamGroup.scale.set(pulse, pulse, dist);
+    superBeamOuter.rotation.z = tNow * 2.8;
+
+    superImpactGroup.visible = true;
+    superImpactGroup.position.copy(targetPoint);
+    superImpactDome.scale.setScalar(1.0 + Math.sin(tNow * 7) * 0.22);
+    superImpactRing.scale.setScalar(1.0 + Math.cos(tNow * 6) * 0.28);
+    impactLight.position.copy(targetPoint);
+    impactLight.color.setHex(0x38bdf8);
+    impactLight.intensity = 7.5;
+  };
+
+  const prewarmShaders = (renderer: THREE.WebGLRenderer, camera: THREE.Camera) => {
+    // Briefly reveal all laser & superpower VFX meshes inside frustum so WebGL compiles every shader upfront!
+    const targets = [
+      leftBeam,
+      rightBeam,
+      laserImpactGroup,
+      superSphereGroup,
+      superBeamGroup,
+      superImpactGroup,
+      chargeRing,
+      chargeInnerRing,
+      slipstreamGroup,
+      warpRing,
+      parryShield,
+      webLine,
+      leftLeg.flame,
+      rightLeg.flame,
+    ];
+    const prevVis = targets.map((t) => t.visible);
+    for (const t of targets) t.visible = true;
+    leftBeam.position.set(0, 1.5, 80);
+    leftBeam.scale.set(0.001, 0.001, 0.001);
+    rightBeam.position.set(0, 1.5, 80);
+    rightBeam.scale.set(0.001, 0.001, 0.001);
+    laserImpactGroup.position.set(0, 1.5, 79);
+    laserImpactGroup.scale.setScalar(0.001);
+    superSphereGroup.position.set(0, 1.5, 79);
+    superSphereGroup.scale.setScalar(0.001);
+    superBeamGroup.position.set(0, 1.5, 79);
+    superBeamGroup.scale.set(0.001, 0.001, 0.001);
+    superImpactGroup.position.set(0, 1.5, 79);
+    superImpactGroup.scale.setScalar(0.001);
+    impactLight.intensity = 0.01;
+    renderer.compile(scene, camera);
+    impactLight.intensity = 0;
+    laserImpactGroup.scale.setScalar(1);
+    superSphereGroup.scale.setScalar(1);
+    superBeamGroup.scale.setScalar(1);
+    superImpactGroup.scale.setScalar(1);
+    for (let i = 0; i < targets.length; i++) targets[i].visible = prevVis[i];
   };
 
   const setWebAnchor = (active: boolean, anchor: THREE.Vector3, swingSide: -1 | 1 = 1) => {
@@ -727,6 +1359,55 @@ export function createVillainRig(
     parryShield.visible = p.parryActive;
     if (p.parryActive) parryShield.rotation.y += dt * 7;
 
+    const healActive = Boolean(p.isHealing || animState === 'kneel_heal');
+    healRingGroup.visible = healActive && !p.isDriving;
+    if (healRingGroup.visible) {
+      healRingGroup.position.set(root.position.x, floorY + 0.06, root.position.z);
+      healOuterRing.rotation.z = elapsed * 2.4;
+      healInnerRing.rotation.z = -elapsed * 3.8;
+      const hPulse = 1 + Math.sin(elapsed * 7.5) * 0.08;
+      healOuterRing.scale.setScalar(hPulse);
+      healInnerRing.scale.setScalar(1.06 - Math.sin(elapsed * 7.5) * 0.07);
+      healAuraCylinder.rotation.y = elapsed * 1.4;
+      (healAuraCylinder.material as THREE.MeshBasicMaterial).opacity =
+        0.16 + Math.sin(elapsed * 6.0) * 0.07;
+    }
+
+    const tkTarget = p.telekinesisTarget ?? null;
+    if (tkTarget && !p.isDriving) {
+      tkLine.visible = true;
+      tkHalo.visible = true;
+      tkHalo.position.copy(tkTarget);
+      tkHalo.rotation.set(elapsed * 2.2, elapsed * 3.1, elapsed * 1.4);
+      const haloPulse = 1 + Math.sin(elapsed * 9) * 0.12;
+      tkHalo.scale.setScalar(haloPulse);
+      const ox = root.position.x + Math.sin(yaw) * 0.65;
+      const oy = root.position.y + 1.32;
+      const oz = root.position.z + Math.cos(yaw) * 0.65;
+      for (let i = 0; i < TK_SEGS; i++) {
+        const u = i / (TK_SEGS - 1);
+        const arc = Math.sin(u * Math.PI) * 0.55;
+        const wave = Math.sin(elapsed * 14 + u * 8) * 0.14 * Math.sin(u * Math.PI);
+        tkPositions[i * 3] = ox + (tkTarget.x - ox) * u + wave;
+        tkPositions[i * 3 + 1] = oy + (tkTarget.y - oy) * u + arc;
+        tkPositions[i * 3 + 2] = oz + (tkTarget.z - oz) * u - wave;
+      }
+      (tkGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    } else {
+      tkLine.visible = false;
+      tkHalo.visible = false;
+    }
+
+    if (darkCelState) {
+      darkAuraGroup.visible = !p.isFirstPerson && !p.isDriving;
+      darkCrown.rotation.z = elapsed * 2.2;
+      darkCrown.position.y = 1.94 + Math.sin(elapsed * 3.2) * 0.035;
+      darkOrbit1.rotation.set(0.65 + Math.sin(elapsed * 1.5) * 0.2, elapsed * 2.4, 0.35);
+      darkOrbit2.rotation.set(-0.72, -elapsed * 1.9, 0.8 + Math.cos(elapsed * 1.3) * 0.2);
+      const pulse = 1 + Math.sin(elapsed * 5.2) * 0.12;
+      darkCoreGlow.scale.setScalar(pulse);
+    }
+
     if (grounded && speed > 0.4) {
       gaitPhase += dt * Math.min(18, speed * 0.95);
     }
@@ -749,55 +1430,196 @@ export function createVillainRig(
     let headPitch = 0;
 
     const isFlyingState = animState === 'fly_hover' || animState === 'fly_cruise' || animState === 'fly_boost';
-    // Only show sleek boot plasma jets during active propulsion/boost (NEVER stiff white cones on idle hover!)
-    const showJets = animState === 'fly_boost' || animState === 'fly_cruise' || animState === 'jump_launch';
+    // Only show sleek boot plasma jets during active propulsion/boost/launch-kick (NEVER stiff cones on idle hover!)
+    const showJets =
+      animState === 'fly_boost' ||
+      animState === 'fly_cruise' ||
+      animState === 'jump_launch' ||
+      animState === 'melee_launch_kick' ||
+      animState === 'melee_dropkick';
     leftLeg.flame.visible = showJets;
     rightLeg.flame.visible = showJets;
     if (showJets) {
-      const fScale = animState === 'fly_boost' ? 1.4 + Math.sin(elapsed * 40) * 0.22 : 0.72 + Math.sin(elapsed * 28) * 0.14;
+      const fScale =
+        animState === 'fly_boost' || animState === 'melee_launch_kick'
+          ? 1.45 + Math.sin(elapsed * 40) * 0.22
+          : 0.78 + Math.sin(elapsed * 28) * 0.14;
       leftLeg.flame.scale.set(0.85, fScale, 0.85);
       rightLeg.flame.scale.set(0.85, fScale, 0.85);
     }
 
-    machCone.visible = p.isSonicBoom && isFlyingState;
-    if (machCone.visible) {
-      machCone.rotation.z = elapsed * 10;
+    // Sleek wingtip vapor trails + pulsing slipstream rings aligned cleanly along world flight velocity!
+    const fastFlight = isFlyingState && !p.isFirstPerson && (p.speed > 20 || p.isSonicBoom);
+    slipstreamGroup.visible = fastFlight;
+    if (fastFlight) {
+      const velLen = Math.hypot(vx, vy, vz);
+      const dirX = velLen > 0.5 ? vx / velLen : Math.sin(yaw);
+      const dirY = velLen > 0.5 ? vy / velLen : 0;
+      const dirZ = velLen > 0.5 ? vz / velLen : Math.cos(yaw);
+      slipstreamGroup.position.set(root.position.x, root.position.y + 1.05, root.position.z);
+      Scratch.v1.set(
+        slipstreamGroup.position.x + dirX * 10,
+        slipstreamGroup.position.y + dirY * 10,
+        slipstreamGroup.position.z + dirZ * 10,
+      );
+      slipstreamGroup.lookAt(Scratch.v1);
+
+      const intensity = p.isSonicBoom ? 1.0 : Math.min(0.7, (p.speed - 20) / 38);
+      contrailMat.opacity = 0.16 + intensity * 0.3;
+      contrailL.scale.z = 0.65 + intensity * 1.15;
+      contrailR.scale.z = 0.65 + intensity * 1.15;
+      contrailBootL.scale.z = 0.5 + intensity * 0.9;
+      contrailBootR.scale.z = 0.5 + intensity * 0.9;
+      slipRingMat.opacity = p.isSonicBoom ? 0.36 : intensity * 0.18;
+      for (let i = 0; i < slipRings.length; i++) {
+        const ring = slipRings[i];
+        const phase = (elapsed * 3.8 + i * 0.33) % 1;
+        ring.position.z = -0.35 - phase * 3.4;
+        const sc = 0.62 + phase * (p.isSonicBoom ? 1.35 : 0.85);
+        ring.scale.setScalar(sc);
+        ring.visible = p.isSonicBoom || i === 0;
+      }
     }
 
     leftWing.visible = p.isGliding;
     rightWing.visible = p.isGliding;
 
-    if (animState === 'fly_boost' || animState === 'fly_cruise') {
-      targetTiltX = animState === 'fly_boost' ? 1.32 : 1.04;
-      headPitch = -0.88;
-      rShoulderX = -2.85;
-      rShoulderZ = -0.18;
-      lShoulderX = animState === 'fly_boost' ? -2.75 : 0.35;
-      lShoulderZ = animState === 'fly_boost' ? 0.18 : -0.28;
-      lHipX = 0.18;
-      rHipX = -0.1;
-      lKneeX = 0.28;
+    if (animState === 'fallen') {
+      // Dramatic GTA-style collapse pose
+      targetPelvisY = 0.32;
+      targetTiltX = 1.48;
+      targetTiltZ = 0.28;
+      lShoulderX = -0.6;
+      rShoulderX = 0.45;
+      lShoulderZ = -0.95;
+      rShoulderZ = 0.82;
+      lElbowX = -0.45;
+      rElbowX = -0.35;
+      lHipX = 0.22;
+      rHipX = -0.32;
+      lKneeX = 0.48;
+      rKneeX = 0.65;
+    } else if (animState === 'kneel_heal') {
+      // Vulnerable kneeling meditation pose absorbing emerald healing energy
+      const pulse = Math.sin(elapsed * 4.5) * 0.03;
+      targetPelvisY = 0.56 + pulse * 0.4;
+      targetTiltX = 0.22;
+      targetTiltZ = 0;
+      lHipX = -1.18;
+      lKneeX = 1.85;
+      rHipX = -0.32;
+      rKneeX = 1.65;
+      lShoulderX = -0.88 + pulse;
+      rShoulderX = -0.88 + pulse;
+      lShoulderZ = 0.24;
+      rShoulderZ = -0.24;
+      lElbowX = -1.12;
+      rElbowX = -1.12;
+      headPitch = 0.32;
+    } else if (animState === 'telekinesis') {
+      // Dominant Dark Cel dual-palm psychic hold stance
+      const hum = Math.sin(elapsed * 12) * 0.04;
+      targetPelvisY = 0.98 + Math.sin(elapsed * 3.4) * 0.04;
+      targetTiltX = -0.1;
+      lShoulderX = -1.52 + hum;
+      rShoulderX = -1.52 - hum;
+      lShoulderZ = -0.22;
+      rShoulderZ = 0.22;
+      lElbowX = -0.22;
+      rElbowX = -0.22;
+      lHipX = -0.18;
+      rHipX = 0.14;
+      lKneeX = 0.24;
+      rKneeX = 0.18;
+    } else if (animState === 'super_laser_charge') {
+      // Iconic Kamehameha cupped-hand hip charge stance!
+      const tremble = Math.sin(elapsed * 38) * 0.04;
+      targetPelvisY = 0.82;
+      targetTiltX = 0.24;
+      targetTiltZ = -0.26;
+      lShoulderX = -0.95 + tremble;
+      rShoulderX = -0.78 - tremble;
+      lShoulderZ = 0.36;
+      rShoulderZ = -0.48;
+      lElbowX = -1.25;
+      rElbowX = -1.35;
+      lHipX = -0.52;
+      rHipX = 0.32;
+      lKneeX = 0.82;
+      rKneeX = 0.45;
+    } else if (animState === 'super_laser_fire') {
+      // Full double-palm Kamehameha release!
+      const recoil = Math.sin(elapsed * 34) * 0.05;
+      targetPelvisY = 0.86;
+      targetTiltX = -0.14 + recoil;
+      lShoulderX = -1.58;
+      rShoulderX = -1.58;
+      lShoulderZ = 0.24;
+      rShoulderZ = -0.24;
+      lElbowX = -0.1;
+      rElbowX = -0.1;
+      lHipX = -0.42;
+      rHipX = 0.38;
+      lKneeX = 0.62;
+      rKneeX = 0.36;
+      headPitch = -0.12;
+    } else if (animState === 'fly_boost' || animState === 'fly_cruise') {
+      // Dynamic Superman/Celestial flight aligned cleanly with ascent/descent & banking into turns
+      const horizSpeed = Math.max(1, Math.hypot(vx, vz));
+      const climbAngle = THREE.MathUtils.clamp(Math.atan2(vy, horizSpeed), -0.68, 0.68);
+      const flutter = Math.sin(elapsed * 9.5) * 0.045;
+      const forwardX = Math.sin(yaw);
+      const forwardZ = Math.cos(yaw);
+      const rightX = Math.cos(yaw);
+      const rightZ = -Math.sin(yaw);
+      const lateralVel = vx * rightX + vz * rightZ;
+      const bank = THREE.MathUtils.clamp(-lateralVel * 0.014, -0.45, 0.45);
+      const forwardSign = vx * forwardX + vz * forwardZ >= -1 ? 1 : -1;
+
+      targetTiltX = (animState === 'fly_boost' ? 1.24 : 0.96) - climbAngle * 0.62 * forwardSign;
+      targetTiltZ = bank;
+      targetPelvisY = 0.96 + Math.sin(elapsed * 5.2) * 0.03;
+      headPitch = THREE.MathUtils.clamp(-targetTiltX * 0.72, -1.02, 0.4);
+      rShoulderX = -2.82 + flutter;
+      rShoulderZ = -0.16;
+      rElbowX = -0.1;
+      lShoulderX = animState === 'fly_boost' ? -2.72 - flutter : 0.42 + Math.sin(elapsed * 6) * 0.08;
+      lShoulderZ = animState === 'fly_boost' ? 0.16 : -0.34;
+      lElbowX = animState === 'fly_boost' ? -0.1 : -0.42;
+      lHipX = 0.16 + Math.sin(elapsed * 6.4) * 0.07;
+      rHipX = -0.12 - Math.sin(elapsed * 6.4) * 0.07;
+      lKneeX = 0.24 + Math.cos(elapsed * 6.4) * 0.08;
       rKneeX = 0.12;
     } else if (animState === 'fly_hover') {
-      targetTiltX = 0.06;
-      targetPelvisY = 0.96 + Math.sin(elapsed * 2.8) * 0.04;
-      lShoulderZ = -0.36;
-      rShoulderZ = 0.36;
-      lShoulderX = 0.12;
-      rShoulderX = 0.12;
-      lElbowX = -0.26;
-      rElbowX = -0.26;
-      lHipX = -0.14;
-      rHipX = 0.1;
-      lKneeX = 0.32;
-      rKneeX = 0.12;
+      // Expressive levitating hover: buoyant bob, subtle breathing arm sweep, relaxed staggered legs
+      const breathe = Math.sin(elapsed * 2.6);
+      const sway = Math.cos(elapsed * 1.9);
+      targetTiltX = 0.06 + breathe * 0.03;
+      targetTiltZ = sway * 0.05;
+      targetPelvisY = 0.96 + breathe * 0.055;
+      lShoulderZ = -0.38 - breathe * 0.06;
+      rShoulderZ = 0.38 + breathe * 0.06;
+      lShoulderX = 0.14 + sway * 0.08;
+      rShoulderX = 0.14 - sway * 0.08;
+      lElbowX = -0.3 + breathe * 0.06;
+      rElbowX = -0.3 - breathe * 0.06;
+      lHipX = -0.22 + breathe * 0.07;
+      rHipX = 0.12 - breathe * 0.05;
+      lKneeX = 0.46 + breathe * 0.1;
+      rKneeX = 0.16 + sway * 0.06;
     } else if (animState === 'glide') {
-      targetTiltX = 1.14;
+      const glideSway = Math.sin(elapsed * 4.5) * 0.06;
+      targetTiltX = 1.08;
+      targetTiltZ = glideSway;
       headPitch = -0.75;
       lShoulderZ = -1.28;
       rShoulderZ = 1.28;
-      lShoulderX = -0.2;
-      rShoulderX = -0.2;
+      lShoulderX = -0.22 + glideSway;
+      rShoulderX = -0.22 - glideSway;
+      lHipX = 0.15;
+      rHipX = -0.08;
+      lKneeX = 0.28;
+      rKneeX = 0.14;
     } else if (animState === 'swing') {
       // Dynamic Spider-Man 2 pendulum pose: active arm reaches cleanly UP & OUTWARD outside head/cape
       // AND counterbalance arm flares wide outward so BOTH bright Pearl-White hands are 100% visible!
@@ -833,20 +1655,114 @@ export function createVillainRig(
       rShoulderX = s * 0.7;
       lShoulderZ = -0.26;
       rShoulderZ = 0.26;
-    } else if (animState === 'melee_1' || animState === 'melee_2' || animState === 'melee_3') {
-      const punch = Math.sin(Math.min(1, p.meleeTimer * 5) * Math.PI);
-      targetTiltX = 0.26 * punch;
-      lShoulderZ = -0.24;
-      rShoulderZ = 0.24;
-      if (animState === 'melee_1') {
-        rShoulderX = -1.75 * punch;
-        rElbowX = -0.35;
-      } else if (animState === 'melee_2') {
-        lShoulderX = -1.85 * punch;
-        lElbowX = -0.3;
+    } else if (
+      animState === 'melee_1' ||
+      animState === 'melee_2' ||
+      animState === 'melee_3' ||
+      animState === 'melee_4_slam' ||
+      animState === 'melee_dropkick' ||
+      animState === 'melee_uppercut' ||
+      animState === 'melee_launch_kick' ||
+      animState === 'melee_charge'
+    ) {
+      const punch = Math.sin(Math.min(1, p.meleeTimer * 4.5) * Math.PI);
+      if (animState === 'melee_dropkick') {
+        // Dynamic mid-air twin-boot flying dropkick!
+        targetTiltX = -0.96;
+        targetPelvisY = 0.92;
+        lHipX = -1.48;
+        rHipX = -1.36;
+        lKneeX = 0.08;
+        rKneeX = 0.12;
+        lShoulderX = 0.45;
+        rShoulderX = 0.45;
+        lShoulderZ = -1.05;
+        rShoulderZ = 1.05;
+        headPitch = 0.65;
+      } else if (animState === 'melee_launch_kick') {
+        // Prototype 2 supersonic homing missile kick!
+        targetTiltX = -1.16;
+        targetTiltZ = 0.18;
+        rHipX = -1.55;
+        rKneeX = 0.06;
+        lHipX = -0.68;
+        lKneeX = 1.45;
+        lShoulderX = 0.52;
+        rShoulderX = -0.35;
+        lShoulderZ = -0.92;
+        rShoulderZ = 0.88;
+        headPitch = 0.75;
+      } else if (animState === 'melee_uppercut') {
+        // Blazing skyward rising uppercut!
+        targetTiltX = -0.24;
+        targetTiltZ = -0.18;
+        rShoulderX = -2.95;
+        rShoulderZ = -0.15;
+        rElbowX = -0.12;
+        lShoulderX = 0.55;
+        lShoulderZ = -0.45;
+        lElbowX = -1.25;
+        rHipX = -0.62;
+        rKneeX = 1.1;
+        lHipX = 0.25;
+        lKneeX = 0.2;
+      } else if (animState === 'melee_4_slam') {
+        // 4-hit combo finisher: leap high with both fists raised, then crash both fists down!
+        const rising = p.meleeTimer > 0.26;
+        if (rising) {
+          targetTiltX = -0.18;
+          lShoulderX = -2.85;
+          rShoulderX = -2.85;
+          lShoulderZ = 0.22;
+          rShoulderZ = -0.22;
+          lElbowX = -0.35;
+          rElbowX = -0.35;
+          lHipX = -0.58;
+          rHipX = -0.48;
+          lKneeX = 1.05;
+          rKneeX = 0.95;
+        } else {
+          targetTiltX = 0.72;
+          targetPelvisY = 0.74;
+          lShoulderX = -1.22;
+          rShoulderX = -1.22;
+          lShoulderZ = -0.18;
+          rShoulderZ = 0.18;
+          lElbowX = -0.18;
+          rElbowX = -0.18;
+          lHipX = -0.68;
+          rHipX = -0.42;
+          lKneeX = 1.1;
+          rKneeX = 0.88;
+        }
+      } else if (animState === 'melee_charge') {
+        // Coiled bio-kinetic launch-kick charge stance!
+        targetPelvisY = 0.74;
+        targetTiltX = 0.34;
+        lShoulderX = 0.65;
+        rShoulderX = 0.65;
+        lShoulderZ = -0.68;
+        rShoulderZ = 0.68;
+        lElbowX = -1.1;
+        rElbowX = -1.1;
+        lHipX = -0.68;
+        rHipX = -0.48;
+        lKneeX = 1.12;
+        rKneeX = 0.92;
       } else {
-        rShoulderX = -2.1 * punch;
-        lShoulderX = -2.1 * punch;
+        targetTiltX = 0.26 * punch;
+        lShoulderZ = -0.24;
+        rShoulderZ = 0.24;
+        if (animState === 'melee_1') {
+          rShoulderX = -1.75 * punch;
+          rElbowX = -0.35;
+        } else if (animState === 'melee_2') {
+          lShoulderX = -1.85 * punch;
+          lElbowX = -0.3;
+        } else {
+          rShoulderX = -2.1 * punch;
+          lShoulderX = -2.1 * punch;
+        }
       }
     } else if (animState === 'devastator') {
       targetTiltX = -0.2;
@@ -854,16 +1770,97 @@ export function createVillainRig(
       rShoulderZ = 1.25;
       lShoulderX = -0.65;
       rShoulderX = -0.65;
+    } else if (animState === 'panic_cower') {
+      // Mid-air panic tremble & curled defensive posture as darkness consumes Cel
+      const shake = Math.sin(elapsed * 42) * 0.09;
+      targetPelvisY = 0.88 + Math.sin(elapsed * 5) * 0.04;
+      targetTiltX = 0.42 + shake * 0.5;
+      targetTiltZ = Math.cos(elapsed * 31) * 0.08;
+      headPitch = -0.35 + shake;
+      headGroup.rotation.y = Math.sin(elapsed * 7.5) * 0.34;
+      lShoulderX = -1.65;
+      rShoulderX = -1.72;
+      lShoulderZ = 0.42;
+      rShoulderZ = -0.42;
+      lElbowX = -1.78;
+      rElbowX = -1.78;
+      lHipX = -1.12;
+      rHipX = -0.96;
+      lKneeX = 1.68;
+      rKneeX = 1.54;
+    } else if (animState === 'roll') {
+      // Full tucked combat dodge roll!
+      targetPelvisY = 0.68;
+      targetTiltX = ((elapsed * 16) % (Math.PI * 2));
+      lHipX = -1.05;
+      rHipX = -1.05;
+      lKneeX = 1.65;
+      rKneeX = 1.65;
+      lShoulderX = -1.1;
+      rShoulderX = -1.1;
+      lElbowX = -1.2;
+      rElbowX = -1.2;
+    } else if (animState === 'land') {
+      // Dynamic superhero landing shock-absorption squat
+      targetPelvisY = 0.64;
+      targetTiltX = 0.44;
+      lHipX = -0.95;
+      rHipX = -0.45;
+      lKneeX = 1.42;
+      rKneeX = 0.92;
+      rShoulderX = -0.95;
+      rShoulderZ = 0.32;
+      lShoulderX = 0.58;
+      lShoulderZ = -0.78;
+      lElbowX = -0.4;
+      rElbowX = -0.25;
     } else if (!grounded) {
-      targetTiltX = Math.max(-0.28, Math.min(0.36, -vy * 0.012));
-      lHipX = -0.45;
-      lKneeX = 0.85;
-      rHipX = 0.24;
-      rKneeX = 0.3;
-      lShoulderZ = -0.64;
-      rShoulderZ = 0.64;
-      lShoulderX = -0.25;
-      rShoulderX = -0.25;
+      // Distinct, lively airborne animations: ascending jump, mid-air hang/fall, and terminal skydiving drop!
+      const windWave = Math.sin(elapsed * 11.5);
+      const windWave2 = Math.cos(elapsed * 9.2);
+      if (animState === 'jump_launch' || vy > 5.5) {
+        // Ascending superhero leap: one knee driven high, arms sweeping up/out
+        targetTiltX = -0.14;
+        lHipX = -0.82;
+        lKneeX = 1.24;
+        rHipX = 0.28;
+        rKneeX = 0.22;
+        lShoulderX = -1.45;
+        rShoulderX = -0.65;
+        lShoulderZ = -0.58;
+        rShoulderZ = 0.72;
+        lElbowX = -0.35;
+        rElbowX = -0.55;
+      } else if (animState === 'jump_fall_fast' || vy < -22) {
+        // High-speed terminal skydiver/meteor freefall: arched torso, arms swept back in rushing wind, legs cycling
+        targetTiltX = 0.56 + windWave2 * 0.06;
+        targetTiltZ = windWave * 0.08;
+        headPitch = -0.38;
+        lShoulderX = 0.72 + windWave * 0.14;
+        rShoulderX = 0.72 - windWave * 0.14;
+        lShoulderZ = -0.92;
+        rShoulderZ = 0.92;
+        lElbowX = -0.68;
+        rElbowX = -0.68;
+        lHipX = -0.32 + windWave * 0.18;
+        rHipX = -0.18 - windWave * 0.18;
+        lKneeX = 1.05 + windWave2 * 0.16;
+        rKneeX = 0.85 - windWave2 * 0.16;
+      } else {
+        // Expressive airborne fall / apex float: balancing arms + wind-buffeted kick posture
+        targetTiltX = THREE.MathUtils.clamp(-vy * 0.015, -0.24, 0.34);
+        targetTiltZ = windWave2 * 0.05;
+        lHipX = -0.48 + windWave * 0.16;
+        lKneeX = 0.88 + windWave2 * 0.12;
+        rHipX = 0.22 - windWave * 0.14;
+        rKneeX = 0.42 - windWave2 * 0.1;
+        lShoulderZ = -0.76 - windWave * 0.12;
+        rShoulderZ = 0.76 + windWave * 0.12;
+        lShoulderX = -0.38 + windWave2 * 0.18;
+        rShoulderX = -0.38 - windWave2 * 0.18;
+        lElbowX = -0.52;
+        rElbowX = -0.52;
+      }
     } else if (speed > 0.6) {
       const stride = Math.sin(gaitPhase);
       const isRun = speed > 8.5;
@@ -936,8 +1933,215 @@ export function createVillainRig(
     hairTail.rotation.x = Math.min(0.95, speed * 0.032) + Math.sin(elapsed * 8) * 0.05;
 
     if (fpViewModel.visible) {
-      fpViewModel.position.y = Math.sin(gaitPhase * 2) * (grounded && speed > 1 ? 0.018 : 0.004);
-      fpViewModel.position.z = p.meleeTimer > 0 ? -Math.sin(Math.min(1, p.meleeTimer * 6) * Math.PI) * 0.24 : 0;
+      const fpSmooth = 1 - Math.exp(-18 * dt);
+      const strideBobY = grounded && speed > 1 ? Math.sin(gaitPhase * 2) * 0.022 : Math.sin(elapsed * 2.3) * 0.006;
+      const strideBobX = grounded && speed > 1 ? Math.cos(gaitPhase) * 0.016 : 0;
+      const strideSwing = grounded && speed > 1 ? Math.sin(gaitPhase) * (speed > 8.5 ? 0.14 : 0.06) : 0;
+
+      // Default neutral fighter guard targets (L / R)
+      let lx = -0.3 + strideBobX, ly = -0.27 + strideBobY, lz = -0.44 + strideSwing * 0.25;
+      let lrx = 0.12 - strideSwing * 0.6, lry = 0.18, lrz = 0;
+      let rx = 0.3 + strideBobX, ry = -0.27 + strideBobY, rz = -0.44 - strideSwing * 0.25;
+      let rrx = 0.12 + strideSwing * 0.6, rry = -0.18, rrz = 0;
+      let orbColor = darkCelState ? 0xf43f5e : 0xc084fc;
+      let orbOpacity = 0;
+
+      const punchArc = Math.sin(Math.min(1, p.meleeTimer * 4.5) * Math.PI);
+
+      if (animState === 'melee_1') {
+        // Snappy right jab thrust straight into center crosshair
+        rx = 0.3 - punchArc * 0.19;
+        ry = -0.27 + punchArc * 0.11;
+        rz = -0.44 - punchArc * 0.36;
+        rrx = 0.12 + punchArc * 0.32;
+        rry = -0.18 + punchArc * 0.36;
+        lx = -0.34;
+        lz = -0.38;
+        orbOpacity = punchArc * 0.55;
+      } else if (animState === 'melee_2') {
+        // Snappy left cross hook
+        lx = -0.3 + punchArc * 0.22;
+        ly = -0.27 + punchArc * 0.12;
+        lz = -0.44 - punchArc * 0.38;
+        lrx = 0.12 + punchArc * 0.28;
+        lry = 0.18 - punchArc * 0.42;
+        rx = 0.35;
+        rz = -0.38;
+        orbOpacity = punchArc * 0.6;
+      } else if (animState === 'melee_3') {
+        // Twin-fist power burst
+        lx = -0.3 + punchArc * 0.16;
+        rx = 0.3 - punchArc * 0.16;
+        ly = -0.24 + punchArc * 0.14;
+        ry = -0.24 + punchArc * 0.14;
+        lz = -0.44 - punchArc * 0.38;
+        rz = -0.44 - punchArc * 0.38;
+        orbOpacity = punchArc * 0.78;
+      } else if (animState === 'melee_4_slam') {
+        // Overhead raise followed by violent twin-fist ground slam
+        const rising = p.meleeTimer > 0.26;
+        if (rising) {
+          lx = -0.22; rx = 0.22;
+          ly = 0.08; ry = 0.08;
+          lz = -0.42; rz = -0.42;
+          lrx = 0.82; rrx = 0.82;
+        } else {
+          lx = -0.18; rx = 0.18;
+          ly = -0.36; ry = -0.36;
+          lz = -0.68; rz = -0.68;
+          lrx = -0.78; rrx = -0.78;
+        }
+        orbOpacity = 0.85;
+      } else if (animState === 'melee_uppercut') {
+        // Explosive rising right uppercut
+        rx = 0.16;
+        ry = -0.28 + punchArc * 0.44;
+        rz = -0.42 - punchArc * 0.28;
+        rrx = 0.2 + punchArc * 0.95;
+        rry = 0.22;
+        lx = -0.36; ly = -0.32; lz = -0.36;
+        orbOpacity = punchArc * 0.8;
+      } else if (animState === 'melee_dropkick' || animState === 'melee_launch_kick') {
+        // High-G braced recoil guard while boots fly forward
+        lx = -0.38; rx = 0.38;
+        ly = -0.18; ry = -0.18;
+        lz = -0.34; rz = -0.34;
+        lrx = 0.45; rrx = 0.45;
+        lrz = 0.42; rrz = -0.42;
+        orbOpacity = 0.45;
+      } else if (animState === 'melee_charge') {
+        // Coiled double-fist kinetic charge vibration
+        const vib = Math.sin(elapsed * 42) * 0.015;
+        lx = -0.24 + vib; rx = 0.24 - vib;
+        ly = -0.32; ry = -0.32;
+        lz = -0.34; rz = -0.34;
+        lrx = 0.35; rrx = 0.35;
+        orbOpacity = 0.72;
+      } else if (animState === 'super_laser_charge') {
+        // Cupped twin palms at right hip charging plasma sphere
+        const vib = Math.sin(elapsed * 46) * 0.016;
+        lx = 0.06 + vib; ly = -0.22 + vib; lz = -0.44;
+        rx = 0.24 - vib; ry = -0.24 - vib; rz = -0.42;
+        lrx = 0.22; lry = -0.58; lrz = -0.45;
+        rrx = 0.22; rry = 0.48; rrz = 0.45;
+        orbColor = 0x38bdf8;
+        orbOpacity = 0.95;
+      } else if (animState === 'super_laser_fire') {
+        // Twin palms thrust straight ahead firing Kamehameha beam
+        const recoil = Math.sin(elapsed * 42) * 0.02;
+        lx = -0.11; rx = 0.11;
+        ly = -0.14; ry = -0.14;
+        lz = -0.66 + recoil; rz = -0.66 + recoil;
+        lrx = 0.05; rrx = 0.05;
+        lry = -0.18; rry = 0.18;
+        orbColor = 0x7dd3fc;
+        orbOpacity = 1.0;
+      } else if (animState === 'telekinesis' || Boolean(tkTarget)) {
+        // Dominant psychic outstretched dual-hand telekinesis
+        const hum = Math.sin(elapsed * 11) * 0.014;
+        lx = -0.22; rx = 0.22;
+        ly = -0.12 + hum; ry = -0.12 - hum;
+        lz = -0.62; rz = -0.62;
+        lrx = 0.28; rrx = 0.28;
+        lry = -0.16; rry = 0.16;
+        lrz = -0.24; rrz = 0.24;
+        orbColor = 0xf43f5e;
+        orbOpacity = 0.9;
+      } else if (animState === 'kneel_heal') {
+        // Palms cupped low-center radiating emerald sanctuary light
+        const pulse = Math.sin(elapsed * 5.5) * 0.018;
+        lx = -0.11; rx = 0.11;
+        ly = -0.26 + pulse; ry = -0.26 + pulse;
+        lz = -0.48; rz = -0.48;
+        lrx = 0.48; rrx = 0.48;
+        lry = -0.42; rry = 0.42;
+        orbColor = 0x34d399;
+        orbOpacity = 0.9;
+      } else if (p.parryActive) {
+        // Crossed defensive forearm guard
+        lx = -0.12; rx = 0.12;
+        ly = -0.1; ry = -0.14;
+        lz = -0.4; rz = -0.38;
+        lrx = 0.55; rrx = 0.55;
+        lrz = -0.78; rrz = 0.78;
+        orbColor = 0x38bdf8;
+        orbOpacity = 0.7;
+      } else if (animState === 'swing') {
+        // Active web-swinging arm reaches high forward gripping the web-line
+        if (swingSide >= 0) {
+          rx = 0.22; ry = 0.12; rz = -0.64; rrx = 0.72; rry = -0.1;
+          lx = -0.36; ly = -0.28; lz = -0.38; lrx = -0.15;
+        } else {
+          lx = -0.22; ly = 0.12; lz = -0.64; lrx = 0.72; lry = 0.1;
+          rx = 0.36; ry = -0.28; rz = -0.38; rrx = -0.15;
+        }
+      } else if (animState === 'fly_boost' || animState === 'fly_cruise') {
+        // Supersonic flight pose: right fist thrust ahead, left arm braced in wind
+        const tremor = Math.sin(elapsed * 28) * 0.012;
+        rx = 0.24 + tremor; ry = -0.14 + tremor; rz = -0.64;
+        rrx = 0.18; rry = -0.12;
+        lx = animState === 'fly_boost' ? -0.24 - tremor : -0.38;
+        ly = animState === 'fly_boost' ? -0.14 - tremor : -0.32;
+        lz = animState === 'fly_boost' ? -0.6 : -0.36;
+        lrx = animState === 'fly_boost' ? 0.18 : -0.22;
+      } else if (animState === 'fly_hover' || animState === 'glide') {
+        const hover = Math.sin(elapsed * 2.8) * 0.02;
+        lx = -0.35; rx = 0.35;
+        ly = -0.22 + hover; ry = -0.22 - hover;
+        lz = -0.46; rz = -0.46;
+        lrz = 0.22; rrz = -0.22;
+      } else if (p.laserActive) {
+        // Braced tense side guard with optic heat tremor
+        const vib = Math.sin(elapsed * 45) * 0.008;
+        lx = -0.36 + vib; rx = 0.36 - vib;
+        ly = -0.24; ry = -0.24;
+        lz = -0.42; rz = -0.42;
+        orbColor = 0xff2b55;
+        orbOpacity = 0.45;
+      } else if (animState === 'devastator') {
+        lx = -0.42; rx = 0.42;
+        ly = -0.12; ry = -0.12;
+        lz = -0.52; rz = -0.52;
+        orbOpacity = 0.9;
+      } else if (animState === 'land') {
+        lx = -0.26; rx = 0.26;
+        ly = -0.36; ry = -0.36;
+        lz = -0.48; rz = -0.48;
+        lrx = -0.45; rrx = -0.45;
+      } else if (!grounded) {
+        // Airborne wind-buffeted balance hands
+        const w = Math.sin(elapsed * 9) * 0.02;
+        lx = -0.36; rx = 0.36;
+        ly = -0.19 + w; ry = -0.19 - w;
+        lz = -0.45; rz = -0.45;
+        lrx = 0.26; rrx = 0.26;
+      }
+
+      fpLeftArm.pivot.position.x += (lx - fpLeftArm.pivot.position.x) * fpSmooth;
+      fpLeftArm.pivot.position.y += (ly - fpLeftArm.pivot.position.y) * fpSmooth;
+      fpLeftArm.pivot.position.z += (lz - fpLeftArm.pivot.position.z) * fpSmooth;
+      fpLeftArm.pivot.rotation.x += (lrx - fpLeftArm.pivot.rotation.x) * fpSmooth;
+      fpLeftArm.pivot.rotation.y += (lry - fpLeftArm.pivot.rotation.y) * fpSmooth;
+      fpLeftArm.pivot.rotation.z += (lrz - fpLeftArm.pivot.rotation.z) * fpSmooth;
+
+      fpRightArm.pivot.position.x += (rx - fpRightArm.pivot.position.x) * fpSmooth;
+      fpRightArm.pivot.position.y += (ry - fpRightArm.pivot.position.y) * fpSmooth;
+      fpRightArm.pivot.position.z += (rz - fpRightArm.pivot.position.z) * fpSmooth;
+      fpRightArm.pivot.rotation.x += (rrx - fpRightArm.pivot.rotation.x) * fpSmooth;
+      fpRightArm.pivot.rotation.y += (rry - fpRightArm.pivot.rotation.y) * fpSmooth;
+      fpRightArm.pivot.rotation.z += (rrz - fpRightArm.pivot.rotation.z) * fpSmooth;
+
+      const lOrbMat = fpLeftArm.palmOrb.material as THREE.MeshBasicMaterial;
+      const rOrbMat = fpRightArm.palmOrb.material as THREE.MeshBasicMaterial;
+      lOrbMat.color.setHex(orbColor);
+      rOrbMat.color.setHex(orbColor);
+      lOrbMat.opacity += (orbOpacity - lOrbMat.opacity) * fpSmooth;
+      rOrbMat.opacity += (orbOpacity - rOrbMat.opacity) * fpSmooth;
+      const orbScale = 0.85 + Math.sin(elapsed * 18) * 0.18;
+      fpLeftArm.palmOrb.scale.setScalar(orbScale);
+      fpRightArm.palmOrb.scale.setScalar(orbScale);
+
+      fpViewModel.position.set(0, 0, 0);
     }
 
     // =========================================================================
@@ -1078,15 +2282,23 @@ export function createVillainRig(
     rightEyeWorld,
     contactShadow,
     chargeRing,
-    machCone,
+    slipstreamGroup,
     warpRing,
     parryShield,
     webLine,
     get laserActive() {
       return laserActiveState;
     },
+    get darkCelActive() {
+      return darkCelState;
+    },
+    setDarkCelMode,
+    setSingularityTransform,
+    setAbsorptionFx,
     setLaserBeams,
+    setSuperLaser,
     setWebAnchor,
+    prewarmShaders,
     triggerWarpFlash,
     updateAnimation,
     dispose: () => {
@@ -1096,16 +2308,31 @@ export function createVillainRig(
         leftBeam,
         rightBeam,
         laserImpactGroup,
+        superSphereGroup,
+        superBeamGroup,
+        superImpactGroup,
+        slipstreamGroup,
+        impactLight,
         contactShadow,
         chargeRing,
         chargeInnerRing,
         warpRing,
         webLine,
+        healRingGroup,
+        tkLine,
+        tkHalo,
+        absorbOrb,
+        ...siphonLines,
       );
       capeGeo.dispose();
       beamCoreGeo.dispose();
       beamOuterGeo.dispose();
+      superBeamCoreGeo.dispose();
+      superBeamMidGeo.dispose();
+      superBeamOuterGeo.dispose();
       webGeo.dispose();
+      tkGeo.dispose();
+      for (const g of siphonGeos) g.dispose();
     },
   };
 }

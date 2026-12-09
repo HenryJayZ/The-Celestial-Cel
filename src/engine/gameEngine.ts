@@ -1,40 +1,83 @@
 import * as THREE from 'three';
 import {
   AtmospherePreset,
+  CheatState,
+  CutsceneState,
+  CutsceneVariant,
+  DEFAULT_KEYBINDS,
+  DifficultyMode,
+  DistrictId,
+  EarthZoneMode,
   GamePhase,
+  GraphicsSettings,
   HeroAnimState,
   HudSnapshot,
   KeyBindings,
   LockOnScreenInfo,
   MinimapBlip,
+  MiniTaskId,
+  MiniTaskSummary,
   MissionDef,
+  MobileControlsMode,
+  MobileHudLayout,
+  QualityPreset,
   SaveData,
+  SpacePowerMode,
+  SpaceWaypoint,
   UpgradeState,
+  VillainMissionKind,
   WeatherType,
 } from '../game/types';
 import { SpatialHashGrid } from '../game/spatialGrid';
 import {
   computeChargedJump,
+  computeFallImpact,
   createWeatherState,
+  MeleeMoveKind,
+  resolveMeleeMove,
   stepWeatherState,
 } from '../game/mechanics';
 import {
+  advanceCheatCodeBuffer,
+  applyActOfService,
+  BASE_UPGRADE_CAP,
+  clearAllPersistentSave,
+  computeDefaultMobileHudLayout,
+  computeFlightBuildingSmash,
   computeNotorietyStars,
+  computeProgressiveFlightSpeed,
+  computeSpaceRenderDistance,
+  computeSuperLaserHealthDrain,
+  createDefaultSave,
+  formatKeybindLabel,
+  getDifficultyMultipliers,
   getDistrictAt,
+  getGraphicsPresetDefaults,
   getRoadSurface,
   getUpgradeCost,
+  hydratePersistentSave,
+  LIMIT_BREAK_COST,
   loadSaveData,
   OCEAN_SURFACE_Y,
   persistSaveData,
+  sanitizeGraphicsSettings,
+  sanitizeMobileHudLayout,
+  SHADOW_CEL_MISSIONS,
+  UPGRADE_CAP_STEP,
 } from '../game/worldMath';
 import { createRendererContext, RendererContext } from './renderer';
 import { createCityTextures, CityTextures } from './textures';
 import { createAtmosphere, AtmosphereSystem } from './atmosphere';
-import { buildCityWorld, CityWorld, DestructibleProp } from './cityBuilder';
+import { buildCityWorld, BuildingDamageResult, CityWorld, DestructibleProp } from './cityBuilder';
 import { createDestructionFx } from './destructionFx';
+import { createCraterSystem } from './craterSystem';
+import { createMiniTaskManager } from './miniTasks';
 import { createVillainRig, VillainRig } from './villainRig';
 import { createLivingWorld, HelicopterUnit, LivingWorld, TrafficVehicle } from './livingWorld';
 import { createCombatSystem, CombatSystem, EnemyUnit } from './combatMissions';
+import { CosmicBody, createCosmicSandbox, CosmicSandbox } from './cosmicSandbox';
+import { createPlanetaryWorld, PlanetaryWorld } from './planetaryWorld';
+import { createProceduralEarth, ProceduralEarthWorld } from './proceduralEarth';
 import { RapierPhysicsWorld } from './rapierPhysics';
 import { SoundEngine } from './audio';
 import { Scratch } from './scratch';
@@ -43,22 +86,81 @@ export interface GameEngineAPI {
   startGame: () => void;
   togglePause: () => void;
   restartRun: () => void;
+  respawnCheckpoint: () => void;
   returnToTitle: () => void;
   setAtmosphere: (preset: AtmospherePreset) => void;
   setWeather: (weather: WeatherType | 'auto') => void;
   cycleWeather: () => void;
+  setQuality: (quality: QualityPreset) => void;
+  setGraphicsSettings: (partial: Partial<GraphicsSettings>) => void;
+  setMobileControlsMode: (mode: MobileControlsMode) => void;
+  setMobileHudLayout: (layout: MobileHudLayout) => void;
+  resetMobileHudLayout: () => void;
+  setDifficulty: (mode: DifficultyMode) => void;
+  clearProps: () => void;
   toggleMute: () => void;
   toggleFirstPerson: () => void;
   togglePhotoMode: () => void;
-  selectMission: (missionId: string) => void;
+  selectMission: (missionId: string, teleport?: boolean) => void;
+  selectVillainMission: (chapter: number) => void;
+  warpToSingularityBoss: () => void;
+  startMiniTask: (taskId: MiniTaskId, teleport?: boolean) => void;
+  cancelMiniTask: () => void;
+  teleportToDistrict: (district: Exclude<DistrictId, 'OCEAN' | 'STRATOSPHERE' | 'DEEP SPACE'>) => void;
   purchaseUpgrade: (key: keyof UpgradeState) => boolean;
+  buyLimitBreak: () => boolean;
+  jumpToMissionChapter: (chapter: number) => void;
   setKeybind: (action: keyof KeyBindings, code: string) => void;
+  resetSingleKeybind: (action: keyof KeyBindings) => void;
   resetKeybinds: () => void;
-  triggerPower: (slot: 'laser' | 'tendrils' | 'bioSlam' | 'devastator' | 'flight' | 'parry' | 'dodge' | 'hijack') => void;
+  triggerPower: (
+    slot:
+      | 'laser'
+      | 'superLaser'
+      | 'tendrils'
+      | 'bioSlam'
+      | 'devastator'
+      | 'flight'
+      | 'parry'
+      | 'dodge'
+      | 'hijack'
+      | 'telekinesis'
+      | 'lockOn',
+  ) => void;
+  triggerTelekinesis: () => void;
+  toggleSpacePowerMode: () => void;
+  skipDeathSequence: () => void;
+  setHealHold: (active: boolean) => void;
   setMobileInput: (moveX: number, moveY: number) => void;
+  addMobileLook: (dx: number, dy: number) => void;
+  setMobileAction: (
+    action: 'jump' | 'melee' | 'swing' | 'laser' | 'superLaser' | 'heal' | 'sneak' | 'sprint',
+    active: boolean,
+  ) => void;
+  toggleCheat: (key: keyof CheatState) => void;
+  setDarkCelActive: (active: boolean) => void;
+  replayAbsorptionCutscene: () => void;
+  skipCutscene: () => void;
+  warpToShadowCel: () => void;
+  enterSpace: () => void;
+  returnToCity: () => void;
+  teleportSpaceWaypoint: (id: string) => void;
+  warpToTargetStar: () => void;
+  chooseEarthEntryMode: (mode: EarthZoneMode) => void;
+  keepGoingProceduralEarth: () => void;
+  returnToCityFromPrompt: () => void;
+  returnToSpaceFromPrompt: () => void;
+  returnToOrbitFromPlanet: () => void;
+  setUiBlocked: (blocked: boolean) => void;
+  setWantedLevel: (stars: number) => void;
+  healFull: () => void;
+  maxUpgrades: () => void;
+  restorePlanets: () => void;
   getSaveData: () => SaveData;
   getMissions: () => MissionDef[];
+  getMiniTasks: () => MiniTaskSummary[];
   setMinimapCanvas: (canvas: HTMLCanvasElement | null) => void;
+  clearAllSaveData: () => void;
   dispose: () => void;
 }
 
@@ -67,7 +169,8 @@ export function createGameEngine(
   onHudUpdate: (snap: HudSnapshot) => void,
 ): GameEngineAPI {
   const save = loadSaveData();
-  const rctx: RendererContext = createRendererContext(container);
+  let userClearedAllData = false;
+  const rctx: RendererContext = createRendererContext(container, save.quality);
   const { scene, camera, renderer, isSoftwareGl } = rctx;
 
   const grid = new SpatialHashGrid(24);
@@ -75,11 +178,56 @@ export function createGameEngine(
   const atmosphere: AtmosphereSystem = createAtmosphere(scene, renderer, isSoftwareGl);
   const city: CityWorld = buildCityWorld(scene, grid, textures, isSoftwareGl);
   const destructionFx = createDestructionFx(scene);
+  const craters = createCraterSystem(scene);
+  const spawnGroundCrater = (x: number, y: number, z: number, radius: number, depth: number) => {
+    craters.spawnCrater(x, y, z, radius, depth);
+    city.deformGroundAtCrater(x, z, radius, depth);
+  };
   const rapier = new RapierPhysicsWorld(grid);
-  void rapier.init(grid.getAllBoxes());
+  rapier.setCraterDepthProvider(craters.sampleCraterDepth);
 
   const villain: VillainRig = createVillainRig(scene, textures, isSoftwareGl);
   const living: LivingWorld = createLivingWorld(scene, textures, isSoftwareGl);
+  const cosmic: CosmicSandbox = createCosmicSandbox(scene, isSoftwareGl);
+  const planetaryWorld: PlanetaryWorld = createPlanetaryWorld(scene, isSoftwareGl);
+  const proceduralEarth: ProceduralEarthWorld = createProceduralEarth(scene, grid, textures, isSoftwareGl, {
+    insert: (box) => rapier.insertStaticBox(box),
+    remove: (id) => rapier.removeColliderById(id),
+  });
+
+  let earthMode: EarthZoneMode = 'horizon_city';
+  let inSpace = false;
+
+  const getActiveEarthFloor = (x: number, z: number): { y: number; solid: boolean; onBridge: boolean } => {
+    if (combat.singularityArenaActive) {
+      return { y: 120000, solid: true, onBridge: false };
+    }
+    if (planetaryWorld.isActive()) {
+      return { y: planetaryWorld.sampleHeight(x, z), solid: true, onBridge: false };
+    }
+    if (earthMode === 'procedural_earth' && proceduralEarth.isActive()) {
+      return {
+        y: proceduralEarth.sampleHeight(x, z),
+        solid: proceduralEarth.getBiomeAt(x, z) !== 'ocean',
+        onBridge: false,
+      };
+    }
+    const s = getRoadSurface(x, z);
+    const dent = s.onLand && !s.onBridge ? craters.sampleCraterDepth(x, z) : 0;
+    return {
+      y: s.onLand ? s.y - dent : OCEAN_SURFACE_Y + 0.35,
+      solid: s.onLand,
+      onBridge: s.onBridge,
+    };
+  };
+
+  destructionFx.setGroundHeightSampler((x, z) => getActiveEarthFloor(x, z).y);
+  rapier.setGroundSurfaceProvider((x, z) => {
+    const f = getActiveEarthFloor(x, z);
+    return { y: f.y, solid: f.solid };
+  });
+  void rapier.init(grid.getAllBoxes());
+
   const sound = new SoundEngine();
   const combat: CombatSystem = createCombatSystem(
     scene,
@@ -88,6 +236,48 @@ export function createGameEngine(
     save.completedMissions,
     isSoftwareGl,
   );
+  combat.setDifficulty(save.difficulty);
+  const miniTasks = createMiniTaskManager(
+    scene,
+    save.miniTaskBestTimes,
+    save.miniTaskBestScores,
+  );
+
+  const applyCustomGraphics = (g: GraphicsSettings) => {
+    const cosmicSpaceView = inSpace && !planetaryWorld.isActive() && !combat.singularityArenaActive;
+    rctx.applyGraphicsSettings(g, cosmicSpaceView);
+    cosmic.setMaxViewDistance(computeSpaceRenderDistance(g.renderDistance));
+    cosmic.setShowOrbitLines(g.showOrbitLines);
+    const atmoQ: QualityPreset =
+      g.shadowQuality === 'off'
+        ? 'low'
+        : g.shadowQuality === 'low'
+          ? 'medium'
+          : g.shadowQuality === 'medium'
+            ? 'high'
+            : save.quality === 'max'
+              ? 'max'
+              : 'ultra';
+    atmosphere.setQuality(atmoQ);
+    atmosphere.setWaterQuality(g.waterQuality);
+    atmosphere.setRenderDistance(g.renderDistance);
+    proceduralEarth.setRenderDistance(g.renderDistance);
+    planetaryWorld.setRenderDistance(g.renderDistance);
+    destructionFx.setPhysicsMode(g.destructionPhysics);
+    city.setTextureRenderDistance(g.textureRenderDistance);
+    textures.setAnisotropy(
+      save.quality === 'max'
+        ? 16
+        : g.textureRenderDistance >= 900
+          ? 16
+          : save.quality === 'ultra'
+            ? 12
+            : 8,
+    );
+    living.setCrowdDensity(g.crowdDensity);
+    living.setParticleScale(0.5 + g.crowdDensity * 0.75);
+  };
+  applyCustomGraphics(save.graphics);
 
   const weather = createWeatherState(save.atmosphere === 'night_rain' ? 'rain' : 'clear');
 
@@ -99,7 +289,7 @@ export function createGameEngine(
   living.setRainUmbrellas(weather.rainIntensity > 0.25);
 
   if (!isSoftwareGl) {
-    renderer.compile(scene, camera);
+    villain.prewarmShaders(renderer, camera);
   }
 
   // =========================================================================
@@ -127,6 +317,12 @@ export function createGameEngine(
     x: SPAWN_X,
     y: SPAWN_Y,
     z: SPAWN_Z,
+    prevX: SPAWN_X,
+    prevY: SPAWN_Y,
+    prevZ: SPAWN_Z,
+    renderX: SPAWN_X,
+    renderY: SPAWN_Y,
+    renderZ: SPAWN_Z,
     vx: 0,
     vy: 0,
     vz: 0,
@@ -157,7 +353,19 @@ export function createGameEngine(
     buildingsToppled: 0,
     enemiesDefeated: 0,
     meleeCombo: 0,
+    meleeComboWindow: 0,
     meleeTimer: 0,
+    meleeAction: 'none' as MeleeMoveKind | 'none',
+    meleeAnimState: 'melee_1' as HeroAnimState,
+    meleeCharging: false,
+    meleeChargeTime: 0,
+    meleeSlamPending: false,
+    dropkickActive: false,
+    launchKickTimer: 0,
+    launchKickDamage: 90,
+    launchKickTarget: null as THREE.Vector3 | null,
+    launchKickEnemy: null as EnemyUnit | null,
+    launchKickVehicle: null as TrafficVehicle | null,
     parryTimer: 0,
     invulnTimer: 0,
     stepTimer: 0,
@@ -168,15 +376,98 @@ export function createGameEngine(
     laserToggle: false,
     laserActive: false,
     laserTickAcc: 0,
+    superLaserCharging: false,
+    superLaserCharge: 0,
+    superLaserFireTimer: 0,
+    superLaserTickAcc: 0,
+    cdSuperLaser: 0,
     cdTendrils: 0,
     cdBioSlam: 0,
     cdDevastator: 0,
     cdDodge: 0,
+    heliMissileCd: 0,
+    heliBigMissileCd: 0,
+    deathTimer: 0,
+    outOfCombatTimer: 0,
+    fallDuration: 0,
+    peakFallSpeed: 0,
+    rollTimer: 0,
+    landTimer: 0,
+    prevHorizSpeed: 0,
     isFirstPerson: false,
     photoMode: false,
     drivingVehicle: null as TrafficVehicle | null,
     pilotingHeli: null as HelicopterUnit | null,
+    lockedHeli: null as HelicopterUnit | null,
   };
+
+  // Helicopter Missile Pool (rapid rockets + BIG tactical warhead)
+  interface HeliMissile {
+    mesh: THREE.Mesh;
+    x: number;
+    y: number;
+    z: number;
+    vx: number;
+    vy: number;
+    vz: number;
+    isBig: boolean;
+    life: number;
+  }
+  const heliMissiles: HeliMissile[] = [];
+  const rocketGeo = new THREE.CylinderGeometry(0.14, 0.22, 1.5, 6);
+  rocketGeo.rotateX(Math.PI / 2);
+  const bigMissileGeo = new THREE.CylinderGeometry(0.36, 0.56, 3.2, 8);
+  bigMissileGeo.rotateX(Math.PI / 2);
+  const rocketMat = new THREE.MeshBasicMaterial({ color: 0xf97316 });
+  const bigMissileMat = new THREE.MeshBasicMaterial({ color: 0xff244c });
+  let mobileSuperLaserHeld = false;
+  let mobileLaserHeld = false;
+  let mobileHealHeld = false;
+  let mobileSneakHeld = false;
+  let mobileSprintHeld = false;
+
+  // Kneeling Healing Sanctuary state (Hold Parry >= 0.24s; 2x incoming damage if ambushed)
+  let parryHoldSec = 0;
+  let parryHoldStartMs = 0;
+  let parryWasHeld = false;
+  let isHealing = false;
+  let healPulseAcc = 0;
+
+  // Look-away auto-untarget timer
+  let lockLookAwaySec = 0;
+
+  // Targeted Bio-Slam homing leap state
+  let bioSlamLeapTimer = 0;
+  const bioSlamLeapTarget = new THREE.Vector3();
+
+  // Dark Cel Universal Telekinesis state (planets, enemies, vehicles, ripped building slabs)
+  interface TelekinesisHold {
+    kind: 'planet' | 'enemy' | 'vehicle' | 'chunk';
+    body?: CosmicBody;
+    enemy?: EnemyUnit;
+    vehicle?: TrafficVehicle;
+    chunkMesh?: THREE.Mesh;
+    label: string;
+    holdDist: number;
+    pos: THREE.Vector3;
+  }
+  interface ThrownTkChunk {
+    mesh: THREE.Mesh;
+    vx: number;
+    vy: number;
+    vz: number;
+    life: number;
+  }
+  let tkHold: TelekinesisHold | null = null;
+  const tkThrownChunks: ThrownTkChunk[] = [];
+  const tkChunkGeo = new THREE.BoxGeometry(3.2, 2.2, 3.2);
+  const tkChunkMat = new THREE.MeshStandardMaterial({
+    color: 0x3b2c54,
+    emissive: 0x9d174d,
+    emissiveIntensity: 0.55,
+    roughness: 0.65,
+    metalness: 0.2,
+  });
 
   // Camera tracking state
   let camYaw = 0; // Camera sits behind Cel looking north (-Z)
@@ -196,21 +487,571 @@ export function createGameEngine(
   let minimapCanvas: HTMLCanvasElement | null = null;
   let squadSpawnAcc = 0;
   let disposed = false;
+  let uiBlocked = false;
 
   const setBanner = (text: string, dur = 2.6) => {
     bannerText = text;
     bannerTimer = dur;
   };
 
+  // Cosmic Godhood, Persistent Cheats ("HENRYJAYZ") & Absorption Cutscene State
+  const cheats: CheatState = {
+    godMode: false,
+    noCooldowns: false,
+    oneHitKill: false,
+    superSpeed: false,
+  };
+  let cheatBuffer = '';
+  let darkCelActive = Boolean(save.darkCelActive);
+  let spacePowerMode: SpacePowerMode = 'space';
+  let spaceReentryCooldown = 0;
+  let landedPlanetId: string | null = null;
+  let landedPlanetName = '';
+  let earthEntryChoiceOpen = false;
+  let proceduralEdgePromptOpen = false;
+  let proceduralEdgePromptDismissed = false;
+  let copInterceptorCd = 5.5;
+  let dyingElapsedSec = 0;
+  let flightSmashFxCd = 0;
+  let superBeamDarken = 0;
+  let superLaserFiring = false;
+  let flightHoldSec = 0;
+  let flightAccelTier = 0;
+  let cutsceneTimer = 0;
+  let cutsceneDuration = 6.2;
+  let cutsceneVariant: CutsceneVariant = 'absorption';
+  let cutsceneTransformed = false;
+  const cutsceneSourcePos = new THREE.Vector3();
+  let nearestPlanetName: string | null = null;
+  let nearestPlanetIntegrity = 100;
+  let nearestPlanetSliced = false;
+
+  // 45-Chapter Villain Arc persistent state & Singularity Void Finale helpers
+  let villainArcChapter = Math.max(1, Math.min(SHADOW_CEL_MISSIONS.length, save.villainArcChapter ?? 1));
+  let villainArcProgress = Math.max(0, save.villainArcProgress ?? 0);
+  const villainCompletedSet = new Set<string>(save.villainCompletedMissions ?? []);
+  const countedSlicedPlanets = new Set<string>();
+  const countedDestroyedPlanets = new Set<string>();
+
+  const currentVillainDef = () => SHADOW_CEL_MISSIONS[villainArcChapter - 1] ?? SHADOW_CEL_MISSIONS[0];
+
+  const advanceVillainProgress = (kind: VillainMissionKind, delta = 1, targetPlanetId?: string) => {
+    if (!darkCelActive && !save.darkCelUnlocked) return;
+    const def = currentVillainDef();
+    if (!def || def.kind !== kind) return;
+    if (def.targetPlanetId && targetPlanetId && def.targetPlanetId !== targetPlanetId) return;
+    if (villainCompletedSet.has(def.id)) return;
+    villainArcProgress = Math.min(def.targetCount, villainArcProgress + delta);
+    if (villainArcProgress >= def.targetCount) {
+      villainCompletedSet.add(def.id);
+      save.villainCompletedMissions = Array.from(villainCompletedSet);
+      save.chaosPoints += def.rewardCp;
+      sound.playBioSlam();
+      if (villainArcChapter < SHADOW_CEL_MISSIONS.length) {
+        villainArcChapter += 1;
+        villainArcProgress = 0;
+        const nextDef = currentVillainDef();
+        setBanner(`VILLAIN CHAPTER COMPLETE (+${def.rewardCp.toLocaleString()} CP) · NEXT: ${nextDef.title}`, 3.6);
+      } else {
+        setBanner(`ALL 45 VILLAIN CHAPTERS MASTERED!`, 4.0);
+      }
+    }
+    save.villainArcChapter = villainArcChapter;
+    save.villainArcProgress = villainArcProgress;
+    save.villainCompletedMissions = Array.from(villainCompletedSet);
+    persistSaveData(save);
+  };
+
+  const withCheatDmg = (base: number) => (cheats.oneHitKill ? Math.max(15000, base * 150) : base);
+  const flightBoxQuery: import('../game/spatialGrid').AABB[] = [];
+
+  const syncPlayerPowerScale = () => {
+    const upgTotal =
+      save.upgrades.laserPower +
+      save.upgrades.flightThrust +
+      save.upgrades.armorPlating +
+      save.upgrades.bioDevastation;
+    combat.setPlayerPowerScale(player.maxHp, upgTotal);
+  };
+  villain.setDarkCelMode(darkCelActive);
+  syncPlayerPowerScale();
+
+  const snapTransitionView = () => {
+    const dist = player.isFlying ? 6.6 : 5.2;
+    const cosP = Math.cos(camPitch);
+    camPos.set(
+      player.renderX + Math.sin(camYaw) * cosP * dist,
+      player.renderY + 1.65 + Math.sin(camPitch) * dist + 0.5,
+      player.renderZ + Math.cos(camYaw) * cosP * dist,
+    );
+    camLook.set(
+      player.renderX - Math.sin(camYaw) * 8,
+      player.renderY + 1.65 - Math.sin(camPitch) * 6,
+      player.renderZ - Math.cos(camYaw) * 8,
+    );
+    camera.position.copy(camPos);
+    camera.lookAt(camLook);
+    camera.updateMatrixWorld();
+    villain.root.position.set(player.renderX, player.renderY, player.renderZ);
+    const cosmicSpaceView = inSpace && !planetaryWorld.isActive() && !combat.singularityArenaActive;
+    atmosphere.update(
+      0.016,
+      elapsed,
+      camera.position.x,
+      camera.position.y,
+      camera.position.z,
+      weather,
+      city.wetMaterials,
+      camYaw,
+      cosmicSpaceView || combat.singularityArenaActive,
+      superBeamDarken,
+      earthMode === 'procedural_earth' && !cosmicSpaceView && !planetaryWorld.isActive() && !combat.singularityArenaActive,
+    );
+    rctx.setBlackHoleLensing(cosmicSpaceView ? cosmic.getBlackHoleScreenLensing(camera) : []);
+    syncBodyDataset();
+    emitHud();
+    rctx.renderFrame();
+  };
+
+  const enterDyingPhase = () => {
+    exitVehicleIfAny();
+    clearInputs();
+    player.laserActive = false;
+    player.superLaserCharging = false;
+    player.superLaserFireTimer = 0;
+    superLaserFiring = false;
+    superBeamDarken = 0;
+    villain.setLaserBeams(false, Scratch.v1, 1);
+    villain.setSuperLaser('off', Scratch.v1, 0);
+    player.animState = 'fallen';
+    player.deathTimer = 2.15;
+    dyingElapsedSec = 0;
+    phase = 'dying';
+    sound.playDeathTheme();
+    document.exitPointerLock?.();
+    syncBodyDataset();
+    emitHud();
+  };
+
+  const skipDeathSequence = () => {
+    if (phase !== 'dying') return;
+    player.deathTimer = 0;
+    sound.stopDeathTheme();
+    phase = 'gameover';
+    syncBodyDataset();
+    emitHud();
+  };
+
+  const toggleSpacePowerMode = () => {
+    spacePowerMode = spacePowerMode === 'space' ? 'earth' : 'space';
+    sound.playWebZip();
+    setBanner(
+      spacePowerMode === 'earth'
+        ? 'EARTH COMBAT POWERS ACTIVE IN SPACE (WHIP · SMASH · THORNS)'
+        : 'SPACE COSMIC POWERS ACTIVE (MICRO-HOLE · NOVA · ROGUE MOON)',
+      2.2,
+    );
+    emitHud();
+  };
+
+  const enterSingularityBossFight = () => {
+    exitVehicleIfAny();
+    clearInputs();
+    inSpace = true;
+    landedPlanetId = null;
+    landedPlanetName = '';
+    earthEntryChoiceOpen = false;
+    proceduralEdgePromptOpen = false;
+    planetaryWorld.exitPlanet();
+    proceduralEarth.setActive(false);
+    cosmic.setVisible(false);
+    city.root.visible = false;
+    living.root.visible = false;
+    atmosphere.setPlanetaryAtmosphereOverride(null);
+    rctx.setBlackHoleLensing([]);
+
+    const boss = combat.spawnSingularityArena(0, 120000, 0);
+    boss.group.visible = true;
+    player.x = 0;
+    player.y = 120000.25;
+    player.z = 36;
+    player.prevX = player.x;
+    player.prevY = player.y;
+    player.prevZ = player.z;
+    player.renderX = player.x;
+    player.renderY = player.y;
+    player.renderZ = player.z;
+    player.vx = 0;
+    player.vy = 0;
+    player.vz = 0;
+    player.yaw = Math.PI;
+    camYaw = 0;
+    camPitch = 0.08;
+    player.grounded = true;
+    player.isFlying = false;
+    applyCustomGraphics(save.graphics);
+    sound.playDevastator();
+    sound.playSonicBoom();
+    villain.triggerWarpFlash(player.x, player.y + 1, player.z);
+    setBanner("BREACHED CEL'S SINGULARITY — DEFEAT SINGULARITY INSIDE THE EVENT HORIZON!", 3.8);
+    snapTransitionView();
+  };
+
+  const enterSpaceMode = () => {
+    if (inSpace && !planetaryWorld.isActive() && !combat.singularityArenaActive) return;
+    exitVehicleIfAny();
+    combat.clearSingularityArena();
+    inSpace = true;
+    landedPlanetId = null;
+    landedPlanetName = '';
+    earthEntryChoiceOpen = false;
+    proceduralEdgePromptOpen = false;
+    spaceReentryCooldown = 5.0;
+    planetaryWorld.exitPlanet();
+    proceduralEarth.setActive(false);
+    atmosphere.setPlanetaryAtmosphereOverride(null);
+    player.isFlying = true;
+    player.isSwinging = false;
+    player.isGliding = false;
+    player.grounded = false;
+    const sp = cosmic.getEarthSpawnPoint();
+    player.x = sp.x;
+    player.y = sp.y;
+    player.z = sp.z;
+    player.prevX = sp.x;
+    player.prevY = sp.y;
+    player.prevZ = sp.z;
+    player.renderX = sp.x;
+    player.renderY = sp.y;
+    player.renderZ = sp.z;
+    player.vx = 0;
+    player.vy = 22;
+    player.vz = 42;
+    player.yaw = 0;
+    camYaw = Math.PI;
+    camPitch = -0.06;
+    city.root.visible = false;
+    living.root.visible = false;
+    for (const e of combat.enemies) e.group.visible = false;
+    cosmic.setVisible(true);
+    applyCustomGraphics(save.graphics);
+    sound.playSonicBoom();
+    villain.triggerWarpFlash(player.x, player.y, player.z);
+    setBanner(
+      darkCelActive
+        ? "ENTERED CEL'S UNIVERSE — DEEP SPACE SANDBOX!"
+        : 'DEEP SPACE REACHED — VACUUM CHOKING (-1 HP/S) WITHOUT DARK CEL!',
+      3.4,
+    );
+    snapTransitionView();
+  };
+
+  const enterLandedPlanet = (body: CosmicBody) => {
+    exitVehicleIfAny();
+    const spec = planetaryWorld.enterPlanet(body);
+    landedPlanetId = body.id;
+    landedPlanetName = body.name;
+    earthEntryChoiceOpen = false;
+    cosmic.setVisible(false);
+    city.root.visible = false;
+    living.root.visible = false;
+    proceduralEarth.setActive(false);
+    atmosphere.setPlanetaryAtmosphereOverride(spec);
+    applyCustomGraphics(save.graphics);
+
+    const floorY = planetaryWorld.sampleHeight(0, 12);
+    player.x = 0;
+    player.y = floorY + 52;
+    player.z = 12;
+    player.prevX = player.x;
+    player.prevY = player.y;
+    player.prevZ = player.z;
+    player.renderX = player.x;
+    player.renderY = player.y;
+    player.renderZ = player.z;
+    player.vx = 0;
+    player.vy = -8;
+    player.vz = 0;
+    player.isFlying = true;
+    player.grounded = false;
+    flightHoldSec = 0;
+    sound.playSonicBoom();
+    villain.triggerWarpFlash(player.x, player.y, player.z);
+    advanceVillainProgress('land_planets', 1, body.id);
+    setBanner(
+      spec.rainKind === 'diamond'
+        ? `LANDED ON ${body.name.toUpperCase()} — DIAMOND RAIN STORM!`
+        : `LANDED ON ${body.name.toUpperCase()} — ${spec.subtitle}`,
+      3.4,
+    );
+    snapTransitionView();
+  };
+
+  const returnToOrbitFromPlanet = () => {
+    if (!inSpace || !planetaryWorld.isActive()) return;
+    const src = planetaryWorld.getSourceBody();
+    planetaryWorld.exitPlanet();
+    atmosphere.setPlanetaryAtmosphereOverride(null);
+    landedPlanetId = null;
+    landedPlanetName = '';
+    spaceReentryCooldown = 4.5;
+    cosmic.setVisible(true);
+    applyCustomGraphics(save.graphics);
+
+    const sx = src ? src.pos.x : 0;
+    const sy = src ? src.pos.y + src.radius + 95 : 220;
+    const sz = src ? src.pos.z + src.radius + 110 : 120;
+    player.x = sx;
+    player.y = sy;
+    player.z = sz;
+    player.prevX = sx;
+    player.prevY = sy;
+    player.prevZ = sz;
+    player.renderX = sx;
+    player.renderY = sy;
+    player.renderZ = sz;
+    player.vx = 0;
+    player.vy = 28;
+    player.vz = 44;
+    player.isFlying = true;
+    player.grounded = false;
+    sound.playSonicBoom();
+    villain.triggerWarpFlash(player.x, player.y, player.z);
+    setBanner('RETURNED TO PLANETARY ORBIT!', 2.2);
+    snapTransitionView();
+  };
+
+  const applyEarthMode = (mode: EarthZoneMode, reEntryDrop = true) => {
+    earthMode = mode;
+    inSpace = false;
+    combat.clearSingularityArena();
+    landedPlanetId = null;
+    landedPlanetName = '';
+    earthEntryChoiceOpen = false;
+    proceduralEdgePromptOpen = false;
+    proceduralEdgePromptDismissed = false;
+    spaceReentryCooldown = 0;
+    cosmic.setVisible(false);
+    planetaryWorld.exitPlanet();
+    atmosphere.setPlanetaryAtmosphereOverride(null);
+    rctx.setBlackHoleLensing([]);
+
+    if (mode === 'procedural_earth') {
+      city.root.visible = false;
+      living.root.visible = false;
+      for (const e of combat.enemies) e.group.visible = false;
+      proceduralEarth.setActive(true);
+      proceduralEarth.update(0.016, 0, 0);
+      const startY = proceduralEarth.sampleHeight(0, 0) + (reEntryDrop ? 68 : 1.5);
+      player.x = 0;
+      player.y = startY;
+      player.z = 0;
+    } else {
+      proceduralEarth.setActive(false);
+      city.root.visible = true;
+      living.root.visible = true;
+      for (const e of combat.enemies) e.group.visible = true;
+      player.x = 0;
+      player.y = reEntryDrop ? 168 : 0.15;
+      player.z = 82;
+    }
+    player.prevX = player.x;
+    player.prevY = player.y;
+    player.prevZ = player.z;
+    player.renderX = player.x;
+    player.renderY = player.y;
+    player.renderZ = player.z;
+    player.vx = 0;
+    player.vy = reEntryDrop ? -12 : 0;
+    player.vz = reEntryDrop ? -16 : 0;
+    player.isFlying = reEntryDrop;
+    player.grounded = !reEntryDrop;
+    flightHoldSec = 0;
+    nearestPlanetName = null;
+    applyCustomGraphics(save.graphics);
+    sound.playSonicBoom();
+    villain.triggerWarpFlash(player.x, player.y, player.z);
+    setBanner(
+      mode === 'procedural_earth'
+        ? 'ATMOSPHERIC RE-ENTRY — PROCEDURAL EARTH'
+        : 'ATMOSPHERIC RE-ENTRY — HORIZON CITY',
+      2.6,
+    );
+    snapTransitionView();
+  };
+
+  const returnToCityMode = () => {
+    if (!inSpace && !planetaryWorld.isActive() && !combat.singularityArenaActive && earthMode === 'horizon_city') return;
+    applyEarthMode('horizon_city', true);
+  };
+
+  const startAbsorptionCutscene = (sx: number, sy: number, sz: number) => {
+    exitVehicleIfAny();
+    clearInputs();
+    combat.clearSingularityArena();
+    if (inSpace) returnToCityMode();
+    player.laserActive = false;
+    player.superLaserCharging = false;
+    player.superLaserFireTimer = 0;
+    superLaserFiring = false;
+    superBeamDarken = 0;
+    villain.setLaserBeams(false, Scratch.v1, 1);
+    villain.setSuperLaser('off', Scratch.v1, 0);
+    villain.setSingularityTransform(0);
+
+    // Always play Absorption Cutscene dramatically above ground — never inside craters or underground!
+    const surfCut = getRoadSurface(player.x, player.z);
+    const safeElevation = (surfCut.onLand ? surfCut.y : OCEAN_SURFACE_Y) + 12.0;
+    player.y = Math.max(player.y, safeElevation);
+    player.prevY = player.y;
+    player.renderY = player.y;
+    const clampedSy = Math.max(sy, safeElevation);
+    cutsceneSourcePos.set(sx, clampedSy, sz);
+    // Position Cel facing the collapsing Shadow Cel energy source
+    const dx = sx - player.x;
+    const dz = sz - player.z;
+    const d = Math.hypot(dx, dz);
+    if (d < 3.5 || d > 14) {
+      cutsceneSourcePos.set(player.x - Math.sin(camYaw) * 6.5, player.y, player.z - Math.cos(camYaw) * 6.5);
+    }
+    player.yaw = Math.atan2(cutsceneSourcePos.x - player.x, cutsceneSourcePos.z - player.z);
+    player.vx = 0;
+    player.vy = 0;
+    player.vz = 0;
+    player.isFlying = true;
+    player.grounded = false;
+    cutsceneVariant = 'absorption';
+    cutsceneDuration = 6.2;
+    cutsceneTimer = 0;
+    cutsceneTransformed = false;
+    phase = 'cutscene';
+    document.exitPointerLock?.();
+    sound.playDevastator();
+    syncBodyDataset();
+    emitHud();
+  };
+
+  const startSingularityEndingCutscene = () => {
+    exitVehicleIfAny();
+    clearInputs();
+    combat.clearSingularityArena();
+    inSpace = true;
+    landedPlanetId = null;
+    landedPlanetName = '';
+    earthEntryChoiceOpen = false;
+    proceduralEdgePromptOpen = false;
+    planetaryWorld.exitPlanet();
+    proceduralEarth.setActive(false);
+    city.root.visible = false;
+    living.root.visible = false;
+    cosmic.setVisible(true);
+    rctx.setBlackHoleLensing([]);
+    player.laserActive = false;
+    player.superLaserCharging = false;
+    player.superLaserFireTimer = 0;
+    superLaserFiring = false;
+    superBeamDarken = 0;
+    villain.setLaserBeams(false, Scratch.v1, 1);
+    villain.setSuperLaser('off', Scratch.v1, 0);
+
+    // Float Cel dramatically above space & time outside Cel's Singularity
+    const sing = cosmic.getBodyById('singularity');
+    const bx = sing ? sing.pos.x : 0;
+    const by = sing ? sing.pos.y + sing.radius * 3.2 : 18000;
+    const bz = sing ? sing.pos.z + sing.radius * 3.2 : 18000;
+    player.x = bx;
+    player.y = by;
+    player.z = bz;
+    player.prevX = bx;
+    player.prevY = by;
+    player.prevZ = bz;
+    player.renderX = bx;
+    player.renderY = by;
+    player.renderZ = bz;
+    player.vx = 0;
+    player.vy = 0;
+    player.vz = 0;
+    player.yaw = Math.PI;
+    player.isFlying = true;
+    player.grounded = false;
+    cutsceneVariant = 'singularity_ending';
+    cutsceneDuration = 14.5;
+    cutsceneTimer = 0;
+    cutsceneTransformed = false;
+    phase = 'cutscene';
+    document.exitPointerLock?.();
+    sound.playDevastator();
+    syncBodyDataset();
+    emitHud();
+  };
+
+  const finishAbsorptionCutscene = () => {
+    if (phase !== 'cutscene') return;
+    villain.setAbsorptionFx(0);
+    if (cutsceneVariant === 'singularity_ending') {
+      villain.setSingularityTransform(0);
+      darkCelActive = true;
+      save.darkCelUnlocked = true;
+      save.darkCelActive = true;
+      villain.setDarkCelMode(true);
+      spaceReentryCooldown = 5.0;
+      const sing = cosmic.getBodyById('singularity');
+      if (sing) {
+        player.x = sing.pos.x;
+        player.y = sing.pos.y + sing.radius * 4.5 + 420;
+        player.z = sing.pos.z + sing.radius * 4.5 + 420;
+        player.prevX = player.x;
+        player.prevY = player.y;
+        player.prevZ = player.z;
+        player.renderX = player.x;
+        player.renderY = player.y;
+        player.renderZ = player.z;
+      }
+      villainCompletedSet.add('vm_45_singularity');
+      save.villainCompletedMissions = Array.from(villainCompletedSet);
+      save.villainArcChapter = 45;
+      save.villainArcProgress = 1;
+      save.chaosPoints += 100000;
+      persistSaveData(save);
+      player.maxHp = 100 + save.upgrades.armorPlating * 25 + 150;
+      player.hp = player.maxHp;
+      syncPlayerPowerScale();
+      phase = 'playing';
+      setBanner('SINGULARITY CONTAINMENT COMPLETE — +100,000 CP & COSMIC MASTER UNLOCKED!', 4.8);
+      syncBodyDataset();
+      emitHud();
+      return;
+    }
+    darkCelActive = true;
+    save.darkCelUnlocked = true;
+    save.darkCelActive = true;
+    persistSaveData(save);
+    villain.setDarkCelMode(true);
+    player.maxHp = 100 + save.upgrades.armorPlating * 25 + 150;
+    player.hp = player.maxHp;
+    syncPlayerPowerScale();
+    phase = 'playing';
+    setBanner('DARK CEL AWAKENED — FLY PAST THE CLOUDS TO SHATTER PLANETS IN SPACE!', 4.2);
+    syncBodyDataset();
+    emitHud();
+  };
+
   const syncBodyDataset = () => {
     const bodyState = phase === 'victory' ? 'gameover' : phase;
-    const interior = city.getInteriorAt(player.x, player.y, player.z);
+    const interior = inSpace ? null : city.getInteriorAt(player.x, player.y, player.z);
     document.body.dataset.state = bodyState;
-    document.body.dataset.district = getDistrictAt(player.x, player.z);
+    document.body.dataset.district = inSpace
+      ? 'DEEP SPACE'
+      : player.y > 260
+        ? 'STRATOSPHERE'
+        : getDistrictAt(player.x, player.z);
     document.body.dataset.interior = interior?.name ?? '';
     document.body.dataset.flying = player.isFlying ? 'true' : 'false';
     document.body.dataset.swinging = player.isSwinging ? 'true' : 'false';
     document.body.dataset.lasers = player.laserActive ? 'true' : 'false';
+    document.body.dataset.darkcel = darkCelActive ? 'true' : 'false';
+    document.body.dataset.space = inSpace ? 'true' : 'false';
+    document.body.dataset.cheats = save.cheatUnlocked ? 'true' : 'false';
     document.body.dataset.atmosphere = atmosphere.preset;
     document.body.dataset.weather = weather.current;
     document.body.dataset.physics = rapier.isWasmReady ? 'rapier3d-wasm' : 'fallback';
@@ -224,6 +1065,16 @@ export function createGameEngine(
     keysJustPressed.clear();
     mouseLeftHeld = false;
     mouseRightHeld = false;
+    mobileSuperLaserHeld = false;
+    mobileLaserHeld = false;
+    mobileHealHeld = false;
+    mobileSneakHeld = false;
+    mobileSprintHeld = false;
+    parryHoldSec = 0;
+    parryWasHeld = false;
+    isHealing = false;
+    player.meleeCharging = false;
+    player.meleeChargeTime = 0;
     mobileMoveX = 0;
     mobileMoveY = 0;
   };
@@ -251,6 +1102,12 @@ export function createGameEngine(
     player.x = SPAWN_X;
     player.y = SPAWN_Y;
     player.z = SPAWN_Z;
+    player.prevX = SPAWN_X;
+    player.prevY = SPAWN_Y;
+    player.prevZ = SPAWN_Z;
+    player.renderX = SPAWN_X;
+    player.renderY = SPAWN_Y;
+    player.renderZ = SPAWN_Z;
     player.vx = 0;
     player.vy = 0;
     player.vz = 0;
@@ -261,6 +1118,18 @@ export function createGameEngine(
     player.isGliding = false;
     player.isSwinging = false;
     player.isWallRunning = false;
+    player.meleeCombo = 0;
+    player.meleeComboWindow = 0;
+    player.meleeTimer = 0;
+    player.meleeAction = 'none';
+    player.meleeCharging = false;
+    player.meleeChargeTime = 0;
+    player.meleeSlamPending = false;
+    player.dropkickActive = false;
+    player.launchKickTimer = 0;
+    player.launchKickTarget = null;
+    player.launchKickEnemy = null;
+    player.launchKickVehicle = null;
     player.maxHp = 100 + save.upgrades.armorPlating * 25;
     player.hp = player.maxHp;
     player.surge = 100;
@@ -274,12 +1143,25 @@ export function createGameEngine(
     player.laserOverheated = false;
     player.laserToggle = false;
     player.laserActive = false;
+    player.superLaserCharging = false;
+    player.superLaserCharge = 0;
+    player.superLaserFireTimer = 0;
+    superLaserFiring = false;
+    superBeamDarken = 0;
+    player.cdSuperLaser = 0;
     player.cdTendrils = 0;
     player.cdBioSlam = 0;
     player.cdDevastator = 0;
     player.cdDodge = 0;
+    player.heliMissileCd = 0;
+    player.heliBigMissileCd = 0;
+    player.deathTimer = 0;
+    player.outOfCombatTimer = 0;
+    player.lockedHeli = null;
     player.photoMode = false;
     rctx.photoControls.enabled = false;
+    villain.setLaserBeams(false, Scratch.v1, 1);
+    villain.setSuperLaser('off', Scratch.v1, 0);
     camYaw = 0;
     camPitch = 0.16;
     camPos.set(0, 6, 94);
@@ -293,31 +1175,151 @@ export function createGameEngine(
   const addScore = (pts: number, chaosGain = 2) => {
     player.combo++;
     player.comboTimer = 5.0;
-    const mult = 1 + Math.min(4, Math.floor(player.combo / 5) * 0.5);
+    player.outOfCombatTimer = 0;
+    const diffMult = getDifficultyMultipliers(save.difficulty).scoreMult;
+    const mult = (1 + Math.min(4, Math.floor(player.combo / 5) * 0.5)) * diffMult;
     player.score += Math.round(pts * mult);
-    save.chaosPoints += Math.round(pts * 0.2);
-    player.chaosHeat = Math.min(100, player.chaosHeat + chaosGain);
+    save.chaosPoints += Math.round(pts * 0.2 * diffMult);
+    // Slower, well-paced 5-star escalation (0..240 heat; 5 stars at >= 210)
+    player.chaosHeat = Math.min(240, player.chaosHeat + chaosGain * 0.55);
     if (player.score > save.bestScore) {
       save.bestScore = player.score;
       persistSaveData(save);
     }
   };
 
+  const markEnemyKilled = () => {
+    player.enemiesDefeated++;
+    advanceVillainProgress('defeat_enemies', 1);
+  };
+
+  const handleBuildingDamage = (
+    buildingId: string,
+    amount: number,
+    impactX: number,
+    impactZ: number,
+    impactY = 6,
+    collapseLabel = 'SKYSCRAPER COLLAPSED!',
+  ): BuildingDamageResult => {
+    if (buildingId.startsWith('pe_b_')) {
+      const collapsedPe = proceduralEarth.damageBuilding(buildingId, amount, (bx, by, bz) => {
+        player.buildingsToppled++;
+        advanceVillainProgress('destroy_buildings', 1);
+        sound.playBuildingCollapse();
+        destructionFx.spawnExplosion(bx, by, bz, 2.35);
+        destructionFx.spawnBuildingCollapseRubble(bx, 3.8, bz, 20, 26, 20, 0x64748b);
+        addScore(1500, 12);
+        setBanner(collapseLabel, 2.4);
+      });
+      if (!collapsedPe) {
+        destructionFx.spawnDebrisBurst(impactX, impactY, impactZ, 12, 0x94a3b8, 1.0);
+      }
+      return {
+        sectionBroken: collapsedPe,
+        collapsed: collapsedPe,
+        removedColliderIds: collapsedPe ? [buildingId.replace('pe_b_', 'pe_col_')] : [],
+        impactX,
+        impactY,
+        impactZ,
+      };
+    }
+    if (miniTasks.isProtectedQuestObject(impactX, impactZ)) {
+      return {
+        sectionBroken: false,
+        collapsed: false,
+        removedColliderIds: [],
+        impactX,
+        impactY,
+        impactZ,
+      };
+    }
+    const res = city.damageBuilding(buildingId, amount, impactX, impactZ, impactY);
+    for (let i = 0; i < res.removedColliderIds.length; i++) {
+      rapier.removeColliderById(res.removedColliderIds[i]);
+    }
+    if (res.collapsed) {
+      rapier.removeBuilding(buildingId);
+      player.buildingsToppled++;
+      advanceVillainProgress('destroy_buildings', 1);
+      sound.playBuildingCollapse();
+      destructionFx.spawnExplosion(res.impactX, Math.max(5, res.impactY), res.impactZ, 2.35);
+      const collapsedBld = city.buildings.find((b) => b.id === buildingId);
+      if (collapsedBld) {
+        destructionFx.spawnBuildingCollapseRubble(
+          collapsedBld.x,
+          0,
+          collapsedBld.z,
+          collapsedBld.w,
+          collapsedBld.h,
+          collapsedBld.d,
+          0x64748b,
+        );
+        living.spawnFallingCivilians(
+          collapsedBld.x,
+          0,
+          collapsedBld.z,
+          collapsedBld.w,
+          collapsedBld.d,
+          collapsedBld.h,
+        );
+      }
+      addScore(1800, 18);
+      setBanner(collapseLabel, 2.8);
+    } else if (res.sectionBroken) {
+      sound.playExplosion();
+      destructionFx.spawnExplosion(res.impactX, Math.max(2, res.impactY), res.impactZ, 1.35, 0xf97316);
+      destructionFx.spawnDebrisBurst(res.impactX, Math.max(2, res.impactY), res.impactZ, 16, 0x94a3b8, 1.2);
+      if (save.graphics.destructionPhysics === 'physics') {
+        destructionFx.spawnBuildingCollapseRubble(
+          res.impactX,
+          Math.max(1, res.impactY - 2),
+          res.impactZ,
+          7,
+          6,
+          7,
+          0x64748b,
+        );
+      }
+      addScore(420, 6);
+      setBanner('BUILDING SECTION TORN APART!', 1.8);
+    }
+    return res;
+  };
+
   const damageDestructibleProp = (prop: DestructibleProp, amount: number) => {
     if (prop.destroyed) return;
+    if (prop.kind !== 'glass' && miniTasks.isProtectedQuestObject(prop.x, prop.z)) {
+      return;
+    }
     prop.hp -= amount;
     destructionFx.spawnDebrisBurst(
       prop.x,
-      prop.y + 0.5,
+      prop.y + (prop.kind === 'glass' ? 0 : 0.5),
       prop.z,
-      prop.kind === 'core' ? 10 : 6,
-      prop.kind === 'core' ? 0xff2b57 : prop.kind === 'hydrant' ? 0x38bdf8 : 0x94a3b8,
-      1.0,
+      prop.kind === 'core' ? 10 : prop.kind === 'glass' ? 14 : 6,
+      prop.kind === 'core'
+        ? 0xff2b57
+        : prop.kind === 'glass'
+          ? 0xbbeeff
+          : prop.kind === 'hydrant'
+            ? 0x38bdf8
+            : 0x94a3b8,
+      prop.kind === 'glass' ? 1.15 : 1.0,
     );
     if (prop.hp > 0) return;
 
     prop.destroyed = true;
     prop.mesh.visible = false;
+    if (prop.colliderId) {
+      rapier.removeColliderById(prop.colliderId);
+    }
+
+    if (prop.kind === 'glass') {
+      living.spawnBurst(prop.x, prop.y, prop.z, 14, 0xdbeafe, 1.1, 0.85);
+      sound.playParryClang();
+      addScore(95, 2);
+      return;
+    }
 
     if (prop.kind === 'core') {
       // Interior structural core meltdown -> colossal chain-reaction building collapse!
@@ -325,12 +1327,16 @@ export function createGameEngine(
       destructionFx.addTrauma(0.95, 0.055);
       sound.playExplosion();
       living.panicPedestriansNear(prop.x, prop.z, 46, true);
-      if (prop.buildingId && city.damageBuilding(prop.buildingId, 9999, prop.x, prop.z)) {
-        rapier.removeBuilding(prop.buildingId);
-        player.buildingsToppled++;
-        sound.playBuildingCollapse();
-        addScore(2400, 24);
-        setBanner('STRUCTURAL CORE DETONATED — BUILDING COLLAPSING!', 3.2);
+      if (prop.buildingId) {
+        const res = handleBuildingDamage(
+          prop.buildingId,
+          9999,
+          prop.x,
+          prop.z,
+          prop.y + 1,
+          'STRUCTURAL CORE DETONATED — BUILDING COLLAPSING!',
+        );
+        if (!res.collapsed) addScore(500, 10);
       } else {
         addScore(500, 10);
       }
@@ -351,21 +1357,34 @@ export function createGameEngine(
   };
 
   const getAimTargetPoint = (
-    maxRange = 140,
+    maxRange = 750,
   ): {
     point: THREE.Vector3;
     enemy: EnemyUnit | null;
     vehicle: TrafficVehicle | null;
+    heli: HelicopterUnit | null;
     prop: DestructibleProp | null;
     buildingId: string | null;
   } => {
-    // If locked onto an enemy, track them cleanly!
+    // If locked onto an enemy or patrol helicopter, track them cleanly!
     if (combat.lockedTarget && !combat.lockedTarget.dead && combat.lockedTarget.koTimer <= 0) {
       const e = combat.lockedTarget;
       return {
         point: new THREE.Vector3(e.x, e.y + e.height * 0.55, e.z),
         enemy: e,
         vehicle: null,
+        heli: null,
+        prop: null,
+        buildingId: null,
+      };
+    }
+    if (player.lockedHeli && !player.lockedHeli.destroyed && !player.lockedHeli.hijacked) {
+      const h = player.lockedHeli;
+      return {
+        point: new THREE.Vector3(h.x, h.y, h.z),
+        enemy: null,
+        vehicle: null,
+        heli: h,
         prop: null,
         buildingId: null,
       };
@@ -374,7 +1393,7 @@ export function createGameEngine(
     const origin = camera.position.clone();
     const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
 
-    // Soft enemy ray-sphere check along crosshair
+    // Soft enemy ray-sphere check along crosshair (gently widened at long sniper distances)
     let bestT = maxRange;
     let hitEnemy: EnemyUnit | null = null;
     for (const e of combat.enemies) {
@@ -385,10 +1404,29 @@ export function createGameEngine(
       const proj = cx * dir.x + cy * dir.y + cz * dir.z;
       if (proj < 1 || proj > bestT) continue;
       const perpSq = cx * cx + cy * cy + cz * cz - proj * proj;
-      const hitR = e.radius + 1.25;
+      const distAssist = Math.min(2.6, proj * 0.0045);
+      const hitR = e.radius + 1.25 + distAssist;
       if (perpSq <= hitR * hitR) {
         bestT = proj;
         hitEnemy = e;
+      }
+    }
+
+    // Check patrol helicopters along crosshair (full targetability!)
+    let hitHeli: HelicopterUnit | null = null;
+    for (const h of living.helicopters) {
+      if (h.destroyed || h.hijacked) continue;
+      const cx = h.x - origin.x;
+      const cy = h.y - origin.y;
+      const cz = h.z - origin.z;
+      const proj = cx * dir.x + cy * dir.y + cz * dir.z;
+      if (proj < 2 || proj > bestT) continue;
+      const perpSq = cx * cx + cy * cy + cz * cz - proj * proj;
+      const hitR = 4.4 + Math.min(3.4, proj * 0.005);
+      if (perpSq <= hitR * hitR) {
+        bestT = proj;
+        hitHeli = h;
+        hitEnemy = null;
       }
     }
 
@@ -402,10 +1440,12 @@ export function createGameEngine(
       const proj = cx * dir.x + cy * dir.y + cz * dir.z;
       if (proj < 2 || proj > bestT) continue;
       const perpSq = cx * cx + cy * cy + cz * cz - proj * proj;
-      if (perpSq <= 2.6 * 2.6) {
+      const hitR = 2.6 + Math.min(2.0, proj * 0.0035);
+      if (perpSq <= hitR * hitR) {
         bestT = proj;
         hitVehicle = v;
         hitEnemy = null;
+        hitHeli = null;
       }
     }
 
@@ -419,16 +1459,17 @@ export function createGameEngine(
       const proj = cx * dir.x + cy * dir.y + cz * dir.z;
       if (proj < 1.2 || proj > bestT) continue;
       const perpSq = cx * cx + cy * cy + cz * cz - proj * proj;
-      const hitR = p.kind === 'core' ? 1.9 : 1.5;
+      const hitR = (p.kind === 'core' ? 1.9 : 1.5) + Math.min(1.4, proj * 0.0025);
       if (perpSq <= hitR * hitR) {
         bestT = proj;
         hitProp = p;
         hitEnemy = null;
         hitVehicle = null;
+        hitHeli = null;
       }
     }
 
-    // Check static world & buildings via SpatialHashGrid
+    // Check static world & buildings via SpatialHashGrid (supports up to 750m skyline laser sniping!)
     const endX = origin.x + dir.x * bestT;
     const endY = origin.y + dir.y * bestT;
     const endZ = origin.z + dir.z * bestT;
@@ -438,13 +1479,14 @@ export function createGameEngine(
         point: new THREE.Vector3(wallHit.hitX, wallHit.hitY, wallHit.hitZ),
         enemy: null,
         vehicle: null,
+        heli: null,
         prop: null,
         buildingId: wallHit.box.buildingId ?? null,
       };
     }
 
     // Check ground plane intersection
-    if (!hitEnemy && !hitVehicle && !hitProp && dir.y < -0.02) {
+    if (!hitEnemy && !hitVehicle && !hitHeli && !hitProp && dir.y < -0.02) {
       const tG = (0.08 - origin.y) / dir.y;
       if (tG > 1 && tG < bestT) {
         bestT = tG;
@@ -455,44 +1497,463 @@ export function createGameEngine(
       point: origin.addScaledVector(dir, bestT),
       enemy: hitEnemy,
       vehicle: hitVehicle,
+      heli: hitHeli,
       prop: hitProp,
       buildingId: null,
     };
   };
 
-  const performMelee = () => {
-    if (player.meleeTimer > 0.08 || player.drivingVehicle || player.pilotingHeli) return;
-    player.meleeCombo = (player.meleeCombo % 3) + 1;
-    player.meleeTimer = 0.28;
-    sound.playMelee(player.meleeCombo);
+  const detonateHeliMissile = (x: number, y: number, z: number, isBig: boolean) => {
+    const blastRadius = isBig ? 22 : 9.5;
+    const enemyDmg = isBig ? 240 : 62;
+    const buildDmg = isBig ? 320 : 75;
+    destructionFx.spawnExplosion(x, y, z, isBig ? 2.8 : 1.35, isBig ? 0xff244c : 0xf97316);
+    destructionFx.spawnDebrisBurst(x, y, z, isBig ? 32 : 12, 0x64748b, isBig ? 1.7 : 1.0);
+    living.spawnShockwave(x, Math.max(0.2, y), z, blastRadius, isBig ? 0xff244c : 0xf97316);
+    sound.playExplosion();
+    if (isBig) sound.playBioSlam();
+    trauma = Math.min(1, trauma + (isBig ? 0.78 : 0.3));
+    destructionFx.addTrauma(isBig ? 0.85 : 0.32, isBig ? 0.055 : 0.028);
 
-    // Lunge forward slightly
+    const surf = getRoadSurface(x, z);
+    if (surf.onLand && !surf.onBridge && Math.abs(y - surf.y) < 6) {
+      spawnGroundCrater(x, surf.y, z, isBig ? 6.0 : 2.4, isBig ? 0.56 : 0.22);
+    }
+
+    for (const e of combat.enemies) {
+      if (e.dead || e.koTimer > 0) continue;
+      if (Math.hypot(e.x - x, e.y - y, e.z - z) < blastRadius + e.radius) {
+        const res = combat.applyAttackToEnemy(e, withCheatDmg(enemyDmg), 'heli_missile', x, z, save.upgrades);
+        if (res.scoreGain > 0) addScore(res.scoreGain, isBig ? 8 : 3);
+        if (res.killed) markEnemyKilled();
+      }
+    }
+    for (const v of living.vehicles) {
+      if (v.destroyed || v.hijacked) continue;
+      const dx = v.x - x;
+      const dz = v.z - z;
+      const d = Math.hypot(dx, dz) || 1;
+      if (d < blastRadius) {
+        const boom = living.damageVehicle(v, isBig ? 180 : 65, (dx / d) * 26, isBig ? 18 : 10, (dz / d) * 26);
+        addScore(boom ? 320 : 80, boom ? 6 : 2);
+        if (boom) destructionFx.spawnExplosion(v.x, v.y + 0.8, v.z, 1.5);
+      }
+    }
+    for (const h of living.helicopters) {
+      if (h.destroyed || h.hijacked) continue;
+      if (Math.hypot(h.x - x, h.y - y, h.z - z) < blastRadius + 3) {
+        const downed = living.damageHelicopter(h, isBig ? 240 : 75);
+        if (downed) {
+          addScore(950, 14);
+          setBanner('PATROL HELICOPTER SHOT DOWN!', 2.2);
+        }
+      }
+    }
+    for (const p of city.destructibles) {
+      if (p.destroyed) continue;
+      if (Math.hypot(p.x - x, p.y - y, p.z - z) < blastRadius) {
+        damageDestructibleProp(p, isBig ? 250 : 90);
+      }
+    }
+    for (const b of city.buildings) {
+      if (b.collapsed) continue;
+      if (Math.hypot(b.x - x, b.z - z) < Math.max(b.w, b.d) * 0.65 + blastRadius * 0.72) {
+        handleBuildingDamage(
+          b.id,
+          buildDmg,
+          x,
+          z,
+          Math.max(2, y),
+          isBig ? 'TACTICAL MISSILE LEVELED TOWER!' : 'SKYSCRAPER COLLAPSED!',
+        );
+      }
+    }
+    living.panicPedestriansNear(x, z, blastRadius * 2.1, true, isBig);
+  };
+
+  const fireHeliMissile = (isBig: boolean) => {
+    const h = player.pilotingHeli;
+    if (!h || h.destroyed) return;
+    if (isBig) {
+      if (player.heliBigMissileCd > 0) return;
+      player.heliBigMissileCd = 3.5;
+    } else {
+      if (player.heliMissileCd > 0) return;
+      player.heliMissileCd = 0.22;
+    }
+
+    const aim = getAimTargetPoint(650).point;
+    const sideOffset = isBig ? 0 : (Math.random() > 0.5 ? 1.8 : -1.8);
+    const rx = Math.cos(h.yaw) * sideOffset;
+    const rz = -Math.sin(h.yaw) * sideOffset;
+    const sx = h.x + Math.sin(h.yaw) * 2.8 + rx;
+    const sy = h.y - (isBig ? 1.2 : 0.7);
+    const sz = h.z + Math.cos(h.yaw) * 2.8 + rz;
+
+    const dx = aim.x - sx;
+    const dy = aim.y - sy;
+    const dz = aim.z - sz;
+    const dist = Math.hypot(dx, dy, dz) || 1;
+    const spd = isBig ? 95 : 132;
+    const mesh = new THREE.Mesh(isBig ? bigMissileGeo : rocketGeo, isBig ? bigMissileMat : rocketMat);
+    mesh.position.set(sx, sy, sz);
+    mesh.lookAt(aim);
+    scene.add(mesh);
+    heliMissiles.push({
+      mesh,
+      x: sx,
+      y: sy,
+      z: sz,
+      vx: (dx / dist) * spd,
+      vy: (dy / dist) * spd,
+      vz: (dz / dist) * spd,
+      isBig,
+      life: 5.5,
+    });
+    sound.playWebZip();
+    if (isBig) {
+      setBanner('BIG TACTICAL MISSILE LAUNCHED!', 1.5);
+    }
+  };
+
+  const updateHeliMissiles = (dt: number) => {
+    for (let i = heliMissiles.length - 1; i >= 0; i--) {
+      const m = heliMissiles[i];
+      m.life -= dt;
+      const nx = m.x + m.vx * dt;
+      const ny = m.y + m.vy * dt;
+      const nz = m.z + m.vz * dt;
+
+      let hit = false;
+      const wall = grid.raycastSegment(m.x, m.y, m.z, nx, ny, nz);
+      if (wall) {
+        m.x = wall.hitX;
+        m.y = wall.hitY;
+        m.z = wall.hitZ;
+        hit = true;
+      } else {
+        m.x = nx;
+        m.y = ny;
+        m.z = nz;
+        const surf = getRoadSurface(m.x, m.z);
+        const groundY = surf.onLand ? surf.y : OCEAN_SURFACE_Y;
+        if (m.y <= groundY + 0.35) {
+          m.y = groundY + 0.35;
+          hit = true;
+        }
+      }
+
+      if (!hit) {
+        for (const e of combat.enemies) {
+          if (e.dead || e.koTimer > 0) continue;
+          if (Math.hypot(e.x - m.x, e.y + e.height * 0.5 - m.y, e.z - m.z) < e.radius + (m.isBig ? 2.8 : 1.6)) {
+            hit = true;
+            break;
+          }
+        }
+      }
+      if (!hit) {
+        for (const h of living.helicopters) {
+          if (h.destroyed || h.hijacked) continue;
+          if (Math.hypot(h.x - m.x, h.y - m.y, h.z - m.z) < 4.2) {
+            hit = true;
+            break;
+          }
+        }
+      }
+
+      if (hit || m.life <= 0) {
+        if (hit) {
+          detonateHeliMissile(m.x, m.y, m.z, m.isBig);
+        }
+        scene.remove(m.mesh);
+        heliMissiles.splice(i, 1);
+      } else {
+        m.mesh.position.set(m.x, m.y, m.z);
+      }
+    }
+  };
+
+  const triggerMeleeImpactBurst = (
+    ix: number,
+    iy: number,
+    iz: number,
+    radius: number,
+    damage: number,
+    mode: 'slam' | 'launch_kick' | 'dropkick' | 'uppercut',
+  ): boolean => {
+    let hitAny = false;
     const fwdX = Math.sin(player.yaw);
     const fwdZ = Math.cos(player.yaw);
-    player.vx += fwdX * 7;
-    player.vz += fwdZ * 7;
+
+    for (const e of combat.enemies) {
+      if (e.dead || e.koTimer > 0) continue;
+      const d = Math.hypot(e.x - ix, e.z - iz);
+      if (d < e.radius + radius && Math.abs(e.y - iy) < radius + 3.2) {
+        const atkKind = mode === 'slam' ? 'bio_slam' : 'melee';
+        const res = combat.applyAttackToEnemy(e, withCheatDmg(damage), atkKind, ix, iz, save.upgrades);
+        if (mode === 'uppercut') {
+          e.vy = Math.max(e.vy, 16.5);
+          e.vx += fwdX * 5;
+          e.vz += fwdZ * 5;
+        } else if (mode === 'launch_kick' || mode === 'dropkick') {
+          e.vx += fwdX * 22;
+          e.vy = Math.max(e.vy, 9.5);
+          e.vz += fwdZ * 22;
+        } else if (mode === 'slam') {
+          const dx = e.x - ix;
+          const dz = e.z - iz;
+          const dl = Math.hypot(dx, dz) || 1;
+          e.vx += (dx / dl) * 18;
+          e.vy = Math.max(e.vy, 11);
+          e.vz += (dz / dl) * 18;
+        }
+        living.spawnBurst(e.x, e.y + 1.4, e.z, 14, mode === 'uppercut' ? 0xc084fc : 0xff2b57, 1.15);
+        if (res.scoreGain > 0) addScore(res.scoreGain, 4);
+        if (res.killed) markEnemyKilled();
+        if (res.feedback) setBanner(res.feedback, 1.8);
+        hitAny = true;
+      }
+    }
+
+    for (const v of living.vehicles) {
+      if (v.hijacked || v.destroyed) continue;
+      const dx = v.x - ix;
+      const dz = v.z - iz;
+      const d = Math.hypot(dx, dz) || 1;
+      if (d < radius + 1.8 && Math.abs(v.y - iy) < 5.0) {
+        const pushX = mode === 'slam' ? (dx / d) * 24 : fwdX * (mode === 'launch_kick' ? 30 : 22);
+        const pushY = mode === 'uppercut' ? 15 : mode === 'slam' ? 12 : 9;
+        const pushZ = mode === 'slam' ? (dz / d) * 24 : fwdZ * (mode === 'launch_kick' ? 30 : 22);
+        const boom = living.damageVehicle(v, damage * 0.9, pushX, pushY, pushZ);
+        addScore(boom ? 380 : 120, boom ? 8 : 3);
+        if (boom) {
+          sound.playExplosion();
+          destructionFx.spawnExplosion(v.x, v.y + 0.8, v.z, 1.6);
+        }
+        hitAny = true;
+      }
+    }
+
+    for (const p of city.destructibles) {
+      if (p.destroyed) continue;
+      if (Math.hypot(p.x - ix, p.z - iz) < radius + 1.2 && Math.abs(p.y - iy) < 4.8) {
+        damageDestructibleProp(p, damage * 1.35);
+        hitAny = true;
+      }
+    }
+
+    if (mode === 'slam') {
+      const surf = getRoadSurface(ix, iz);
+      if (surf.onLand && !surf.onBridge && Math.abs(iy - surf.y) < 3.5) {
+        spawnGroundCrater(ix, surf.y, iz, 3.1, 0.28);
+      }
+      living.spawnShockwave(ix, iy + 0.15, iz, 13.5, 0xc084fc);
+      living.spawnShockwave(ix, iy + 0.25, iz, 8.5, 0xff2b57);
+      destructionFx.spawnExplosion(ix, iy + 0.4, iz, 1.35, 0xc084fc);
+      destructionFx.spawnDebrisBurst(ix, iy + 0.35, iz, 18, 0x64748b, 1.15);
+      sound.playBioSlam();
+      hitstopTimer = 0.055;
+      trauma = Math.min(1, trauma + 0.55);
+      destructionFx.addTrauma(0.55, 0.042);
+      living.panicPedestriansNear(ix, iz, 28, true);
+      for (const b of city.buildings) {
+        if (b.collapsed) continue;
+        if (Math.hypot(b.x - ix, b.z - iz) < Math.max(b.w, b.d) * 0.65 + 9) {
+          handleBuildingDamage(b.id, 78, ix, iz, iy + 1.5);
+        }
+      }
+    } else if (mode === 'launch_kick') {
+      living.spawnShockwave(ix, iy + 0.8, iz, 10.5, 0xff2b57);
+      destructionFx.spawnExplosion(ix, iy + 0.8, iz, 1.2, 0xff2b57);
+      sound.playBioSlam();
+      hitstopTimer = 0.058;
+      trauma = Math.min(1, trauma + 0.48);
+      destructionFx.addTrauma(0.48, 0.042);
+      living.panicPedestriansNear(ix, iz, 24, true);
+    } else if (mode === 'dropkick') {
+      living.spawnShockwave(ix, iy + 0.5, iz, 8.0, 0xd8b4fe);
+      sound.playMelee(3);
+      hitstopTimer = 0.045;
+      trauma = Math.min(1, trauma + 0.36);
+      destructionFx.addTrauma(0.36, 0.036);
+      living.panicPedestriansNear(ix, iz, 22);
+    } else if (mode === 'uppercut') {
+      living.spawnShockwave(ix, iy + 0.4, iz, 7.2, 0xc084fc);
+      living.spawnBurst(ix, iy + 1.2, iz, 16, 0xe9d5ff, 1.15, 1.2);
+      sound.playJump(true);
+      sound.playMelee(3);
+      if (hitAny) {
+        hitstopTimer = 0.048;
+        trauma = Math.min(1, trauma + 0.38);
+        destructionFx.addTrauma(0.38, 0.038);
+      }
+    }
+
+    if (hitAny) {
+      player.surge = Math.min(player.maxSurge, player.surge + 14);
+    }
+    return hitAny;
+  };
+
+  const performMelee = (chargeSec = 0) => {
+    if (player.meleeTimer > 0.11 || player.drivingVehicle || player.pilotingHeli) return;
+
+    // SPACE MODE: Cosmic God Punch carves planets directly in front of Dark Cel!
+    if (inSpace && !combat.singularityArenaActive && !planetaryWorld.isActive()) {
+      player.meleeTimer = 0.34;
+      player.meleeAnimState = 'melee_4_slam';
+      sound.playMelee(3);
+      sound.playSonicBoom();
+      const camDir = Scratch.v1.set(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
+      const hit = cosmic.raycastBodies(camera.position, camDir, darkCelActive ? 4200 : 1800);
+      if (hit) {
+        const res = cosmic.carvePlanetPolygon(hit.body, hit.point, darkCelActive ? 160 : 65, darkCelActive);
+        if (hit.body.sliced && !countedSlicedPlanets.has(hit.body.id)) {
+          countedSlicedPlanets.add(hit.body.id);
+          advanceVillainProgress('slice_planets', 1, hit.body.id);
+        }
+        if (hit.body.shattered && !countedDestroyedPlanets.has(hit.body.id)) {
+          countedDestroyedPlanets.add(hit.body.id);
+          advanceVillainProgress('destroy_planets', 1, hit.body.id);
+        }
+        trauma = Math.min(1, trauma + 0.55);
+        setBanner(res.message ?? `COSMIC IMPACT CARVED ${hit.body.name}!`, 2.0);
+      } else {
+        setBanner('COSMIC SHOCKWAVE PUNCH!', 1.1);
+      }
+      return;
+    }
+
+    const aimTarget = chargeSec >= 0.24 ? getAimTargetPoint(64) : null;
+    const hasTargetLock = Boolean(
+      combat.lockedTarget && !combat.lockedTarget.dead && combat.lockedTarget.koTimer <= 0,
+    ) || Boolean(aimTarget?.enemy || aimTarget?.vehicle);
+
+    const move = resolveMeleeMove({
+      grounded: player.grounded,
+      isFlying: player.isFlying,
+      camPitch,
+      chargeSec,
+      prevCombo: player.meleeCombo,
+      comboWindowOpen: player.meleeComboWindow > 0,
+      hasTargetLock,
+    });
+
+    player.meleeAction = move.kind;
+    player.meleeAnimState = move.animState;
+    player.meleeCombo = move.nextCombo;
+    player.meleeTimer = move.durationSec;
+    player.meleeComboWindow = move.kind === 'combo_4_slam' ? 0 : 0.92;
+    player.meleeSlamPending = false;
+    player.dropkickActive = false;
+    player.launchKickTimer = 0;
+    player.launchKickTarget = null;
+    player.launchKickEnemy = null;
+    player.launchKickVehicle = null;
+
+    // Face camera aim direction for crisp responsive punches
+    const camFwdX = -Math.sin(camYaw);
+    const camFwdZ = -Math.cos(camYaw);
+    player.yaw = Math.atan2(camFwdX, camFwdZ);
+    const fwdX = Math.sin(player.yaw);
+    const fwdZ = Math.cos(player.yaw);
+
+    if (move.bannerText) {
+      setBanner(move.bannerText, 1.35);
+    }
+
+    // 1. Prototype 2 Charged Homing Launch Kick!
+    if (move.kind === 'launch_kick') {
+      player.isSwinging = false;
+      player.isFlying = false;
+      player.grounded = false;
+      const targetPt = aimTarget
+        ? aimTarget.point.clone()
+        : new THREE.Vector3(player.x + camFwdX * 36, player.y + 1.5 - Math.sin(camPitch) * 18, player.z + camFwdZ * 36);
+      const dx = targetPt.x - player.x;
+      const dy = targetPt.y - (player.y + 1.0);
+      const dz = targetPt.z - player.z;
+      const dist = Math.hypot(dx, dy, dz) || 1;
+      player.yaw = Math.atan2(dx, dz);
+      player.vx = (dx / dist) * move.forwardImpulse;
+      player.vy = (dy / dist) * move.forwardImpulse + move.upwardImpulse * 0.45;
+      player.vz = (dz / dist) * move.forwardImpulse;
+      player.launchKickTarget = targetPt;
+      player.launchKickEnemy = aimTarget?.enemy ?? null;
+      player.launchKickVehicle = aimTarget?.vehicle ?? null;
+      player.launchKickTimer = Math.min(0.68, Math.max(0.28, dist / move.forwardImpulse + 0.14));
+      player.launchKickDamage = move.damage;
+      sound.playSonicBoom();
+      sound.playMelee(3);
+      villain.triggerWarpFlash(player.x, player.y + 0.8, player.z);
+      living.spawnShockwave(player.x, player.y + 0.8, player.z, 6.5, 0xd8b4fe);
+      return;
+    }
+
+    // 2. Mid-Air Flying Dropkick!
+    if (move.kind === 'dropkick') {
+      player.isSwinging = false;
+      player.dropkickActive = true;
+      player.vx = fwdX * move.forwardImpulse;
+      player.vy = Math.min(player.vy, move.upwardImpulse);
+      player.vz = fwdZ * move.forwardImpulse;
+      sound.playMelee(3);
+      living.spawnBurst(player.x, player.y + 0.9, player.z, 10, 0xd8b4fe, 0.95);
+      // Immediate close-range mid-air hit check
+      if (triggerMeleeImpactBurst(player.x + fwdX * 1.6, player.y + 0.8, player.z + fwdZ * 1.6, 4.4, move.damage, 'dropkick')) {
+        player.dropkickActive = false;
+      }
+      return;
+    }
+
+    // 3. Grounded Looking-Up Sky Uppercut!
+    if (move.kind === 'uppercut') {
+      player.grounded = false;
+      player.vx += fwdX * move.forwardImpulse;
+      player.vy = move.upwardImpulse;
+      player.vz += fwdZ * move.forwardImpulse;
+      triggerMeleeImpactBurst(player.x + fwdX * 1.4, player.y + 0.9, player.z + fwdZ * 1.4, 5.4, move.damage, 'uppercut');
+      return;
+    }
+
+    // 4. 4-Hit Spam Combo Finisher: Leap & Two-Fist Meteor Ground Slam!
+    if (move.kind === 'combo_4_slam') {
+      player.grounded = false;
+      player.vx += fwdX * move.forwardImpulse;
+      player.vy = move.upwardImpulse;
+      player.vz += fwdZ * move.forwardImpulse;
+      player.meleeSlamPending = true;
+      sound.playJump(true);
+      sound.playMelee(3);
+      living.spawnBurst(player.x, player.y + 0.4, player.z, 14, 0xc084fc, 1.1);
+      return;
+    }
+
+    // Standard 1-2-3 snappy grounded punches
+    sound.playMelee(Math.min(3, Math.max(1, move.nextCombo)));
+    player.vx += fwdX * move.forwardImpulse;
+    player.vz += fwdZ * move.forwardImpulse;
 
     let hitAny = false;
     for (const e of combat.enemies) {
       if (e.dead || e.koTimer > 0) continue;
       const d = Math.hypot(e.x - player.x, e.z - player.z);
       if (d < e.radius + 4.8 && Math.abs(e.y - player.y) < 4.5) {
-        const dmg = player.meleeCombo === 3 ? 52 : 30;
-        const res = combat.applyAttackToEnemy(e, dmg, 'melee', player.x, player.z, save.upgrades);
+        const res = combat.applyAttackToEnemy(e, withCheatDmg(move.damage), 'melee', player.x, player.z, save.upgrades);
         living.spawnBurst(e.x, e.y + 1.4, e.z, 10, 0xff2b57, 1.0);
         if (res.scoreGain > 0) addScore(res.scoreGain, 3);
-        if (res.killed) player.enemiesDefeated++;
+        if (res.killed) markEnemyKilled();
         if (res.feedback) setBanner(res.feedback, 1.8);
         hitAny = true;
       }
     }
 
-    // Punch nearby cars flying!
     for (const v of living.vehicles) {
       if (v.hijacked || v.destroyed) continue;
       const d = Math.hypot(v.x - player.x, v.z - player.z);
       if (d < 5.5 && Math.abs(v.y - player.y) < 3.5) {
-        const boom = living.damageVehicle(v, 45, fwdX * 22, 9, fwdZ * 22);
+        const boom = living.damageVehicle(v, move.damage * 1.1, fwdX * 22, 9, fwdZ * 22);
         addScore(boom ? 350 : 90, boom ? 8 : 3);
         if (boom) {
           sound.playExplosion();
@@ -502,51 +1963,69 @@ export function createGameEngine(
       }
     }
 
-    // Smash nearby interior furniture, structural cores, hydrants & food carts!
     for (const p of city.destructibles) {
       if (p.destroyed) continue;
       if (Math.hypot(p.x - player.x, p.z - player.z) < 5.2 && Math.abs(p.y - player.y) < 4.0) {
-        damageDestructibleProp(p, player.meleeCombo === 3 ? 65 : 38);
+        damageDestructibleProp(p, move.kind === 'combo_3' ? 65 : 38);
         hitAny = true;
       }
     }
 
     if (hitAny) {
-      hitstopTimer = 0.045;
-      trauma = Math.min(1, trauma + 0.32);
-      destructionFx.addTrauma(0.32, 0.036);
+      hitstopTimer = 0.042;
+      trauma = Math.min(1, trauma + 0.3);
+      destructionFx.addTrauma(0.3, 0.035);
       player.surge = Math.min(player.maxSurge, player.surge + 10);
       living.panicPedestriansNear(player.x, player.z, 22);
     }
   };
 
   const triggerTendrilBlackhole = () => {
-    if (player.cdTendrils > 0) return;
-    player.cdTendrils = 4.5;
+    if (player.cdTendrils > 0 && !cheats.noCooldowns) return;
+    player.cdTendrils = cheats.noCooldowns ? 0 : 4.5;
+    if (inSpace && !planetaryWorld.isActive() && !combat.singularityArenaActive && spacePowerMode === 'space') {
+      const camDir = Scratch.v1.set(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
+      const spawnPt = new THREE.Vector3(player.x, player.y + 1, player.z).addScaledVector(camDir, 130);
+      cosmic.spawnMicroBlackHole(spawnPt);
+      sound.playDevastator();
+      trauma = Math.min(1, trauma + 0.55);
+      setBanner('MICRO-SINGULARITY BLACK HOLE DEPLOYED!', 2.2);
+      return;
+    }
     sound.playWebZip();
     trauma = Math.min(1, trauma + 0.35);
 
     const origin = new THREE.Vector3(player.x, player.y + 1.25, player.z);
     const targets: THREE.Vector3[] = [];
-    const aim = getAimTargetPoint(65).point;
+    // Long-range tendrils reach up to 140m across the skyline and snap directly onto locked targets!
+    const lockedE =
+      combat.lockedTarget && !combat.lockedTarget.dead && combat.lockedTarget.koTimer <= 0
+        ? combat.lockedTarget
+        : null;
+    const aim = lockedE
+      ? new THREE.Vector3(lockedE.x, lockedE.y + 1.1, lockedE.z)
+      : getAimTargetPoint(140).point;
 
     for (const e of combat.enemies) {
       if (e.dead || e.koTimer > 0) continue;
-      const d = Math.hypot(e.x - player.x, e.z - player.z);
-      if (d < 36) {
+      const distFromPlayer = Math.hypot(e.x - player.x, e.z - player.z);
+      const distFromAim = Math.hypot(e.x - aim.x, e.z - aim.z);
+      if (e === lockedE || distFromPlayer < 140 && distFromAim < 44 || distFromPlayer < 48) {
         targets.push(new THREE.Vector3(e.x, e.y + 1.2, e.z));
-        // Pull enemy inward toward vortex center
-        e.vx += (aim.x - e.x) * 1.4;
-        e.vz += (aim.z - e.z) * 1.4;
-        const res = combat.applyAttackToEnemy(e, 75, 'tendrils', player.x, player.z, save.upgrades);
+        e.vx += (aim.x - e.x) * 1.45;
+        e.vz += (aim.z - e.z) * 1.45;
+        const dmg = withCheatDmg(darkCelActive ? 150 : 75);
+        const res = combat.applyAttackToEnemy(e, dmg, 'tendrils', player.x, player.z, save.upgrades);
         if (res.scoreGain > 0) addScore(res.scoreGain, 5);
-        if (res.killed) player.enemiesDefeated++;
+        if (res.killed) markEnemyKilled();
         if (res.feedback) setBanner(res.feedback, 2.0);
       }
     }
     for (const v of living.vehicles) {
       if (v.hijacked || v.destroyed) continue;
-      if (Math.hypot(v.x - player.x, v.z - player.z) < 28) {
+      const dP = Math.hypot(v.x - player.x, v.z - player.z);
+      const dA = Math.hypot(v.x - aim.x, v.z - aim.z);
+      if (dP < 135 && (dA < 36 || dP < 34)) {
         targets.push(new THREE.Vector3(v.x, v.y + 1, v.z));
         const boom = living.damageVehicle(v, 55, (aim.x - v.x) * 1.2, 10, (aim.z - v.z) * 1.2);
         if (boom) {
@@ -558,7 +2037,7 @@ export function createGameEngine(
     }
     for (const p of city.destructibles) {
       if (p.destroyed) continue;
-      if (Math.hypot(p.x - player.x, p.z - player.z) < 24) {
+      if (Math.hypot(p.x - aim.x, p.z - aim.z) < 28 || Math.hypot(p.x - player.x, p.z - player.z) < 28) {
         targets.push(new THREE.Vector3(p.x, p.y + 0.8, p.z));
         damageDestructibleProp(p, 85);
       }
@@ -570,45 +2049,41 @@ export function createGameEngine(
       }
     }
     combat.triggerTendrilVfx(origin, targets.slice(0, 6));
-    living.spawnShockwave(aim.x, Math.max(0.2, aim.y), aim.z, 14, 0xff2b57);
+    living.spawnShockwave(aim.x, Math.max(0.2, aim.y), aim.z, 16, 0xff2b57);
     destructionFx.spawnExplosion(aim.x, Math.max(0.4, aim.y), aim.z, 1.15, 0xc084fc);
     destructionFx.addTrauma(0.42);
-    living.panicPedestriansNear(player.x, player.z, 34, true);
+    living.panicPedestriansNear(aim.x, aim.z, 36, true);
   };
 
-  const triggerBioSlam = () => {
-    if (player.cdBioSlam > 0) return;
-    player.cdBioSlam = 5.5;
+  const detonateBioSlamAt = (cx: number, cy: number, cz: number) => {
     sound.playBioSlam();
     sound.playExplosion();
     hitstopTimer = 0.06;
     trauma = Math.min(1, trauma + 0.65);
 
-    const surf = getRoadSurface(player.x, player.z);
-    if (!player.grounded) {
-      player.vy = -38;
-    }
-    const blastY = Math.max(surf.y, player.y);
-    living.spawnShockwave(player.x, blastY, player.z, 22, 0xc084fc);
-    living.spawnShockwave(player.x, blastY + 0.2, player.z, 14, 0xff2b57);
-    living.spawnBurst(player.x, player.y + 0.8, player.z, 28, 0xc084fc, 1.5, 1.3);
-    destructionFx.spawnExplosion(player.x, blastY + 0.5, player.z, 1.85, 0xff6a1a);
+    const surf = getRoadSurface(cx, cz);
+    const blastY = Math.max(surf.y, cy);
+    living.spawnShockwave(cx, blastY, cz, 22, 0xc084fc);
+    living.spawnShockwave(cx, blastY + 0.2, cz, 14, 0xff2b57);
+    living.spawnBurst(cx, cy + 0.8, cz, 28, 0xc084fc, 1.5, 1.3);
+    destructionFx.spawnExplosion(cx, blastY + 0.5, cz, 1.85, 0xff6a1a);
     destructionFx.addTrauma(0.82, 0.052);
-    living.panicPedestriansNear(player.x, player.z, 36, true);
+    living.panicPedestriansNear(cx, cz, 36, true);
 
     for (const e of combat.enemies) {
       if (e.dead || e.koTimer > 0) continue;
-      if (Math.hypot(e.x - player.x, e.z - player.z) < 22) {
-        const res = combat.applyAttackToEnemy(e, 115, 'bio_slam', player.x, player.z, save.upgrades);
+      if (Math.hypot(e.x - cx, e.z - cz) < 22) {
+        const dmg = withCheatDmg(darkCelActive ? 240 : 115);
+        const res = combat.applyAttackToEnemy(e, dmg, 'bio_slam', cx, cz, save.upgrades);
         if (res.scoreGain > 0) addScore(res.scoreGain, 6);
-        if (res.killed) player.enemiesDefeated++;
+        if (res.killed) markEnemyKilled();
         if (res.feedback) setBanner(res.feedback, 2.0);
       }
     }
     for (const v of living.vehicles) {
       if (v.hijacked || v.destroyed) continue;
-      const dx = v.x - player.x;
-      const dz = v.z - player.z;
+      const dx = v.x - cx;
+      const dz = v.z - cz;
       const d = Math.hypot(dx, dz) || 1;
       if (d < 22) {
         const boom = living.damageVehicle(v, 95, (dx / d) * 20, 13, (dz / d) * 20);
@@ -619,59 +2094,123 @@ export function createGameEngine(
         addScore(220, 6);
       }
     }
-    // Obliterate interior furniture, Power Cores, hydrants & food carts in blast radius!
     for (const p of city.destructibles) {
       if (p.destroyed) continue;
-      if (Math.hypot(p.x - player.x, p.z - player.z) < 20) {
+      if (Math.hypot(p.x - cx, p.z - cz) < 20) {
         damageDestructibleProp(p, 125);
       }
     }
-    // Damage nearby buildings!
+    if (surf.onLand && !surf.onBridge && Math.abs(cy - surf.y) < 4.5) {
+      spawnGroundCrater(cx, surf.y, cz, 4.2, 0.95);
+    }
     for (const b of city.buildings) {
       if (b.collapsed) continue;
-      if (Math.hypot(b.x - player.x, b.z - player.z) < Math.max(b.w, b.d) * 0.75 + 16) {
-        if (city.damageBuilding(b.id, 140, player.x, player.z)) {
-          rapier.removeBuilding(b.id);
-          player.buildingsToppled++;
-          sound.playBuildingCollapse();
-          destructionFx.spawnExplosion(b.x, 8, b.z, 2.4);
-          addScore(1500, 18);
-          setBanner('SKYSCRAPER COLLAPSED!', 2.8);
-        }
+      if (Math.hypot(b.x - cx, b.z - cz) < Math.max(b.w, b.d) * 0.75 + 16) {
+        handleBuildingDamage(b.id, 140, cx, cz, cy + 1.5, 'SKYSCRAPER COLLAPSED!');
       }
     }
   };
 
+  const triggerBioSlam = () => {
+    if (player.cdBioSlam > 0 && !cheats.noCooldowns) return;
+    player.cdBioSlam = cheats.noCooldowns ? 0 : 5.5;
+    if (inSpace && !planetaryWorld.isActive() && !combat.singularityArenaActive && spacePowerMode === 'space') {
+      const msg = cosmic.triggerCosmicNova(new THREE.Vector3(player.x, player.y, player.z), darkCelActive);
+      sound.playBioSlam();
+      sound.playExplosion();
+      trauma = Math.min(1, trauma + 0.85);
+      setBanner(msg, 2.4);
+      return;
+    }
+
+    // Targeted Bio-Slam: if locked onto an enemy within 95m, leap straight onto their position to slam!
+    const lockedE =
+      combat.lockedTarget && !combat.lockedTarget.dead && combat.lockedTarget.koTimer <= 0
+        ? combat.lockedTarget
+        : null;
+    if (lockedE && !player.drivingVehicle && !player.pilotingHeli) {
+      const dist = Math.hypot(lockedE.x - player.x, lockedE.z - player.z);
+      if (dist > 6.5 && dist < 95) {
+        bioSlamLeapTarget.set(lockedE.x, lockedE.y, lockedE.z);
+        bioSlamLeapTimer = 0.75;
+        player.isFlying = false;
+        player.isSwinging = false;
+        player.grounded = false;
+        const dx = lockedE.x - player.x;
+        const dz = lockedE.z - player.z;
+        const flightTime = Math.max(0.28, Math.min(0.62, dist / 62));
+        player.vx = dx / flightTime;
+        player.vz = dz / flightTime;
+        player.vy = Math.max(15, (lockedE.y - player.y) / flightTime + 0.5 * 27.5 * flightTime);
+        player.yaw = Math.atan2(dx, dz);
+        sound.playJump(true);
+        living.spawnShockwave(player.x, player.y + 0.2, player.z, 9, 0xc084fc);
+        setBanner(`HOMING SMASH LEAP -> ${lockedE.name}!`, 1.5);
+        return;
+      }
+    }
+
+    if (!player.grounded) {
+      player.vy = -38;
+    }
+    detonateBioSlamAt(player.x, player.y, player.z);
+  };
+
   const triggerDevastator = () => {
-    if (player.cdDevastator > 0) return;
-    player.cdDevastator = 9.0;
-    player.surge = Math.max(0, player.surge - 35);
+    if (player.cdDevastator > 0 && !cheats.noCooldowns) return;
+    player.cdDevastator = cheats.noCooldowns ? 0 : 9.0;
+    if (inSpace && !planetaryWorld.isActive() && !combat.singularityArenaActive && spacePowerMode === 'space') {
+      const camDir = Scratch.v1.set(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
+      cosmic.launchRogueMoon(new THREE.Vector3(player.x, player.y + 1, player.z), camDir, darkCelActive);
+      sound.playSonicBoom();
+      setBanner('ROGUE MOON LAUNCHED — GRAVITY COLLISION COURSE!', 2.0);
+      return;
+    }
     player.animState = 'devastator';
     sound.playDevastator();
     sound.playExplosion();
     hitstopTimer = 0.08;
     trauma = Math.min(1, trauma + 0.85);
 
-    combat.triggerBioSpikesVfx(player.x, Math.max(0, player.y), player.z);
-    living.spawnShockwave(player.x, player.y + 0.2, player.z, 28, 0xff1e4d);
-    living.spawnBurst(player.x, player.y + 1.5, player.z, 36, 0xff2b57, 1.8, 1.4);
-    destructionFx.spawnExplosion(player.x, Math.max(0.5, player.y + 0.6), player.z, 2.35, 0xff244c);
+    // Targeted Thorns: spawn directly beneath locked enemy when targeting!
+    const lockedE =
+      combat.lockedTarget && !combat.lockedTarget.dead && combat.lockedTarget.koTimer <= 0
+        ? combat.lockedTarget
+        : null;
+    const useTargetPos = lockedE && Math.hypot(lockedE.x - player.x, lockedE.z - player.z) < 115;
+    const sx = useTargetPos ? lockedE.x : player.x;
+    const sy = useTargetPos ? Math.max(0, lockedE.y) : Math.max(0, player.y);
+    const sz = useTargetPos ? lockedE.z : player.z;
+    if (useTargetPos) {
+      setBanner(`TARGETED THORNS ERUPTED UNDER ${lockedE.name}!`, 1.8);
+    }
+
+    combat.triggerBioSpikesVfx(sx, sy, sz);
+    living.spawnShockwave(sx, sy + 0.2, sz, 28, 0xff1e4d);
+    living.spawnBurst(sx, sy + 1.5, sz, 36, 0xff2b57, 1.8, 1.4);
+    destructionFx.spawnExplosion(sx, Math.max(0.5, sy + 0.6), sz, 2.35, 0xff244c);
     destructionFx.addTrauma(0.95, 0.06);
-    living.panicPedestriansNear(player.x, player.z, 45, true);
+    living.panicPedestriansNear(sx, sz, 45, true, true);
+
+    const devSurf = getRoadSurface(sx, sz);
+    if (devSurf.onLand && !devSurf.onBridge && Math.abs(sy - devSurf.y) < 4.5) {
+      spawnGroundCrater(sx, devSurf.y, sz, 5.8, 1.35);
+    }
 
     for (const e of combat.enemies) {
       if (e.dead || e.koTimer > 0) continue;
-      if (Math.hypot(e.x - player.x, e.z - player.z) < 28) {
-        const res = combat.applyAttackToEnemy(e, 190, 'devastator', player.x, player.z, save.upgrades);
+      if (Math.hypot(e.x - sx, e.z - sz) < 28) {
+        const dmg = withCheatDmg(darkCelActive ? 320 : 190);
+        const res = combat.applyAttackToEnemy(e, dmg, 'devastator', sx, sz, save.upgrades);
         if (res.scoreGain > 0) addScore(res.scoreGain, 10);
-        if (res.killed) player.enemiesDefeated++;
+        if (res.killed) markEnemyKilled();
         if (res.feedback) setBanner(res.feedback, 2.2);
       }
     }
     for (const v of living.vehicles) {
       if (v.hijacked || v.destroyed) continue;
-      const dx = v.x - player.x;
-      const dz = v.z - player.z;
+      const dx = v.x - sx;
+      const dz = v.z - sz;
       const d = Math.hypot(dx, dz) || 1;
       if (d < 28) {
         const boom = living.damageVehicle(v, 140, (dx / d) * 26, 16, (dz / d) * 26);
@@ -681,23 +2220,167 @@ export function createGameEngine(
     }
     for (const p of city.destructibles) {
       if (p.destroyed) continue;
-      if (Math.hypot(p.x - player.x, p.z - player.z) < 26) {
+      if (Math.hypot(p.x - sx, p.z - sz) < 26) {
         damageDestructibleProp(p, 220);
       }
     }
     for (const b of city.buildings) {
       if (b.collapsed) continue;
-      if (Math.hypot(b.x - player.x, b.z - player.z) < Math.max(b.w, b.d) * 0.8 + 20) {
-        if (city.damageBuilding(b.id, 260, player.x, player.z)) {
-          rapier.removeBuilding(b.id);
-          player.buildingsToppled++;
-          sound.playBuildingCollapse();
-          destructionFx.spawnExplosion(b.x, 10, b.z, 2.6);
-          addScore(1800, 20);
-          setBanner('DEVASTATOR BUILDING COLLAPSE!', 3.0);
-        }
+      if (Math.hypot(b.x - sx, b.z - sz) < Math.max(b.w, b.d) * 0.8 + 20) {
+        handleBuildingDamage(b.id, 260, sx, sz, sy + 2, 'THORNS BUILDING COLLAPSE!');
       }
     }
+  };
+
+  // Dark Cel Universal Telekinesis: Grab & Hurl PLANETS, Enemies, Vehicles, or Building Chunks!
+  const releaseTelekinesisThrow = () => {
+    if (!tkHold) return;
+    const camDir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
+    sound.playTelekinesisThrow();
+    trauma = Math.min(0.9, trauma + 0.35);
+
+    if (tkHold.kind === 'planet' && tkHold.body) {
+      const speed = darkCelActive ? 3400 : 1800;
+      cosmic.telekinesisThrowBody(tkHold.body, camDir.clone().multiplyScalar(speed));
+      setBanner(`HURLED ${tkHold.label.toUpperCase()} ACROSS THE COSMOS!`, 2.4);
+    } else if (tkHold.kind === 'enemy' && tkHold.enemy) {
+      const e = tkHold.enemy;
+      e.vx = camDir.x * 64;
+      e.vy = Math.max(12, camDir.y * 56 + 14);
+      e.vz = camDir.z * 64;
+      const dmg = withCheatDmg(darkCelActive ? 220 : 120);
+      const res = combat.applyAttackToEnemy(e, dmg, 'thrown_car', player.x, player.z, save.upgrades);
+      if (res.scoreGain > 0) addScore(res.scoreGain, 5);
+      if (res.killed) markEnemyKilled();
+      living.spawnShockwave(e.x, e.y + 1, e.z, 12, 0xf43f5e);
+      setBanner(`HURLED ${tkHold.label}!`, 1.8);
+    } else if (tkHold.kind === 'vehicle' && tkHold.vehicle) {
+      const v = tkHold.vehicle;
+      living.damageVehicle(v, 90, camDir.x * 58, Math.max(10, camDir.y * 45 + 12), camDir.z * 58);
+      living.spawnShockwave(v.x, v.y + 1, v.z, 12, 0xf43f5e);
+      setBanner(`LAUNCHED ${tkHold.label}!`, 1.8);
+    } else if (tkHold.kind === 'chunk' && tkHold.chunkMesh) {
+      tkThrownChunks.push({
+        mesh: tkHold.chunkMesh,
+        vx: camDir.x * 74,
+        vy: camDir.y * 74 + 6,
+        vz: camDir.z * 74,
+        life: 4.5,
+      });
+      setBanner('HURLED BUILDING SLAB!', 1.6);
+    }
+    tkHold = null;
+  };
+
+  const triggerTelekinesis = () => {
+    if (phase !== 'playing' || player.drivingVehicle || player.pilotingHeli) return;
+    if (tkHold) {
+      releaseTelekinesisThrow();
+      return;
+    }
+    if (!darkCelActive && !cheats.godMode) {
+      setBanner('UNLOCK DARK CEL (CH. 55 OR CHEAT MENU) FOR TELEKINESIS!', 2.5);
+      return;
+    }
+
+    const camDir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
+
+    // 1. Space Mode: Grab ANY Celestial Body (Planet, Moon, Asteroid, Even Stars!)
+    if (inSpace) {
+      const hit = cosmic.raycastBodies(camera.position, camDir, 65000);
+      if (hit && !hit.body.shattered && hit.body.kind !== 'blackhole') {
+        const holdDist = Math.max(hit.body.radius * 2.2 + 120, Math.min(24000, hit.distance * 0.72));
+        tkHold = {
+          kind: 'planet',
+          body: hit.body,
+          label: hit.body.name,
+          holdDist,
+          pos: hit.body.pos.clone(),
+        };
+        sound.playTelekinesisGrab();
+        setBanner(`TELEKINESIS LOCK: ${hit.body.name.toUpperCase()} — PRESS [${formatKeybindLabel(save.keybinds.telekinesis)}] OR LMB TO HURL!`, 2.6);
+      } else {
+        setBanner('AIM AT ANY PLANET OR MOON TO SEIZE WITH TELEKINESIS', 1.8);
+      }
+      return;
+    }
+
+    // 2. City Mode: Check Locked/Aimed Enemy first
+    const aim = getAimTargetPoint(95);
+    const enemyTarget =
+      aim.enemy ??
+      (combat.lockedTarget &&
+      !combat.lockedTarget.dead &&
+      combat.lockedTarget.koTimer <= 0 &&
+      Math.hypot(combat.lockedTarget.x - player.x, combat.lockedTarget.z - player.z) < 95
+        ? combat.lockedTarget
+        : null);
+    if (enemyTarget) {
+      tkHold = {
+        kind: 'enemy',
+        enemy: enemyTarget,
+        label: enemyTarget.name,
+        holdDist: 10.5,
+        pos: new THREE.Vector3(enemyTarget.x, enemyTarget.y + 1.2, enemyTarget.z),
+      };
+      sound.playTelekinesisGrab();
+      setBanner(`TELEKINESIS SEIZED: ${enemyTarget.name} — PRESS [${formatKeybindLabel(save.keybinds.telekinesis)}] OR LMB TO HURL!`, 2.2);
+      return;
+    }
+
+    // 3. Vehicle in sight or nearby
+    let vehTarget = aim.vehicle;
+    if (!vehTarget) {
+      let bestV: TrafficVehicle | null = null;
+      let bestScore = -Infinity;
+      for (const v of living.vehicles) {
+        if (v.hijacked || v.destroyed) continue;
+        const dx = v.x - player.x;
+        const dy = v.y + 1 - (player.y + 1.4);
+        const dz = v.z - player.z;
+        const d = Math.hypot(dx, dy, dz);
+        if (d > 85) continue;
+        const dot = (dx * camDir.x + dy * camDir.y + dz * camDir.z) / (d || 1);
+        if (dot > 0.78 && dot * 100 - d > bestScore) {
+          bestScore = dot * 100 - d;
+          bestV = v;
+        }
+      }
+      vehTarget = bestV;
+    }
+    if (vehTarget) {
+      tkHold = {
+        kind: 'vehicle',
+        vehicle: vehTarget,
+        label: vehTarget.kind.toUpperCase(),
+        holdDist: 11.5,
+        pos: new THREE.Vector3(vehTarget.x, vehTarget.y + 1.0, vehTarget.z),
+      };
+      sound.playTelekinesisGrab();
+      setBanner(`TELEKINESIS LIFTED ${vehTarget.kind.toUpperCase()}!`, 2.0);
+      return;
+    }
+
+    // 4. Building Facade: Rip a massive architectural slab straight out of the skyscraper!
+    if (aim.buildingId && aim.point.distanceTo(camera.position) < 98) {
+      handleBuildingDamage(aim.buildingId, 160, aim.point.x, aim.point.z, aim.point.y);
+      const chunkMesh = new THREE.Mesh(tkChunkGeo, tkChunkMat);
+      chunkMesh.position.copy(aim.point);
+      scene.add(chunkMesh);
+      destructionFx.spawnDebrisBurst(aim.point.x, aim.point.y, aim.point.z, 16, 0x94a3b8, 1.3);
+      tkHold = {
+        kind: 'chunk',
+        chunkMesh,
+        label: 'SKYSCRAPER SLAB',
+        holdDist: 12.0,
+        pos: aim.point.clone(),
+      };
+      sound.playTelekinesisGrab();
+      setBanner('RIPPED SKYSCRAPER SLAB WITH TELEKINESIS!', 2.2);
+      return;
+    }
+
+    setBanner('AIM AT A BUILDING, VEHICLE, ENEMY, OR PLANET FOR TELEKINESIS', 1.8);
   };
 
   const triggerShadowWarpDodge = () => {
@@ -717,10 +2400,22 @@ export function createGameEngine(
   };
 
   const triggerHijackOrConsume = () => {
+    const actKey = formatKeybindLabel(save.keybinds.hijack);
     if (player.drivingVehicle || player.pilotingHeli) {
       exitVehicleIfAny();
       setBanner('EXITED VEHICLE', 1.4);
       return;
+    }
+
+    // 0. Start active Conquest Mission on-site at its Free-Roam Mission Beacon!
+    const actM = combat.activeMission;
+    if (actM && !actM.completed && !combat.missionEngaged) {
+      if (Math.hypot(actM.spawnX - player.x, actM.spawnZ - player.z) < 20) {
+        combat.engageActiveMission();
+        sound.playSonicBoom();
+        setBanner(`CONQUEST ENGAGED: ${actM.bossName}!`, 2.6);
+        return;
+      }
     }
 
     // 1. Check nearby Helicopter (when flying or jumping high!)
@@ -731,8 +2426,8 @@ export function createGameEngine(
         player.pilotingHeli = h;
         player.isFlying = false;
         player.isSwinging = false;
-        setBanner('HELICOPTER HIJACKED — WASD FLY · SPACE/CTRL ALT · G EXIT', 2.6);
-        addScore(400, 12);
+        setBanner(`HELI HIJACKED — LMB ROCKETS · RMB BIG MISSILE · ${actKey} EXIT`, 2.8);
+        addScore(400, 10);
         return;
       }
     }
@@ -753,12 +2448,39 @@ export function createGameEngine(
       player.drivingVehicle = nearestVeh;
       player.isFlying = false;
       player.isSwinging = false;
-      setBanner(`HIJACKED ${nearestVeh.kind.toUpperCase()} — WASD DRIVE · G EXIT`, 2.4);
-      addScore(250, 8);
+      setBanner(`HIJACKED ${nearestVeh.kind.toUpperCase()} — WASD DRIVE · ${actKey} EXIT`, 2.4);
+      addScore(250, 6);
       return;
     }
 
-    // 3. Consume nearby Pedestrian / Enforcer for Villain Biomass Heal!
+    // 3. Start nearby on-map Side Quest beacon if standing inside one!
+    const nearBeacon = miniTasks.getNearestStartBeacon(player.x, player.z, 11);
+    if (nearBeacon) {
+      miniTasks.startTask(nearBeacon.id);
+      setBanner(`SIDE QUEST STARTED: ${nearBeacon.title.toUpperCase()}`, 2.4);
+      return;
+    }
+
+    // 4. Act of Service: When Wanted (Heat >= 1 Star), calm/protect panicking citizens to drop Wanted Stars!
+    if (computeNotorietyStars(player.chaosHeat) >= 1) {
+      const calmed = living.calmPedestriansNear(player.x, player.z, 22);
+      if (calmed > 0) {
+        const res = applyActOfService(player.chaosHeat);
+        player.chaosHeat = res.nextHeat;
+        player.hp = Math.min(player.maxHp, player.hp + 12);
+        living.spawnShockwave(player.x, player.y + 0.3, player.z, 14, 0x38bdf8);
+        sound.playParryClang();
+        setBanner(
+          res.starsDropped > 0
+            ? `ACT OF SERVICE · CALMED ${calmed} CITIZENS (-${res.starsDropped} WANTED STAR)`
+            : `ACT OF SERVICE · CALMED ${calmed} CITIZENS (HEAT REDUCED)`,
+          2.4,
+        );
+        return;
+      }
+    }
+
+    // 5. Consume nearby Pedestrian / Enforcer for Villain Biomass Heal!
     for (const p of living.pedestrians) {
       if (p.consumed) continue;
       if (Math.hypot(p.x - player.x, p.z - player.z) < 5.5) {
@@ -773,15 +2495,132 @@ export function createGameEngine(
         return;
       }
     }
-    setBanner('MOVE CLOSER TO A CAR, HELI, OR TARGET TO HIJACK / CONSUME', 1.6);
+    setBanner('MOVE CLOSER TO A BEACON, CAR, HELI, OR CITIZEN', 1.6);
   };
 
   // =========================================================================
-  // INPUT LISTENERS (Window-level, clean focus hygiene, zero stuck keys)
+  // INPUT LISTENERS (Keyboard + Gaming Mouse Buttons Mouse0-Mouse5)
   // =========================================================================
+  const isCodeBoundToKeybind = (code: string): boolean => {
+    for (const val of Object.values(save.keybinds)) {
+      if (val === code) return true;
+    }
+    return false;
+  };
+
+  const releaseChargedJump = () => {
+    if (phase !== 'playing' || player.isFlying || player.drivingVehicle || player.pilotingHeli) return;
+    if (player.grounded || player.coyoteTimer > 0) {
+      const pct = Math.min(1, player.chargeTime / 0.85);
+      const sprinting = keysHeld.has(save.keybinds.sprint) || keysHeld.has('ShiftRight');
+      const jump = computeChargedJump(pct, sprinting, save.upgrades.flightThrust);
+
+      player.vy = jump.vy;
+      const fwdX = Math.sin(player.yaw);
+      const fwdZ = Math.cos(player.yaw);
+      player.vx += fwdX * jump.forwardBoost;
+      player.vz += fwdZ * jump.forwardBoost;
+      player.grounded = false;
+      player.coyoteTimer = 0;
+      player.animState = 'jump_launch';
+      sound.playJump(jump.isSuperJump);
+
+      if (jump.isSuperJump) {
+        living.spawnShockwave(player.x, player.y, player.z, jump.shockwaveRadius, 0xc084fc);
+        living.spawnBurst(player.x, player.y + 0.3, player.z, 18, 0xe9d5ff, 1.25, 1.1);
+        trauma = Math.min(0.65, trauma + 0.25 + pct * 0.25);
+        const spooked = living.panicPedestriansNear(player.x, player.z, jump.panicRadius);
+        if (spooked > 0) sound.playCrowdPanic();
+        setBanner(`SUPER-JUMP LAUNCH (${Math.round(pct * 100)}%)`, 1.4);
+      }
+    } else if (!player.grounded && player.vy > 4) {
+      player.vy *= 0.65;
+    }
+    player.chargeTime = 0;
+  };
+
+  const cycleTargetLockOn = () => {
+    const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+    if (player.lockedHeli) {
+      player.lockedHeli = null;
+      setBanner('LOCK-ON RELEASED', 1.1);
+      return;
+    }
+    const tgt = combat.cycleLockOn(player.x, player.y, player.z, dir);
+    if (tgt) {
+      player.lockedHeli = null;
+      setBanner(`LOCKED ON: ${tgt.name}`, 1.2);
+      return;
+    }
+    // If no ground/boss enemy locked, allow locking onto patrol helicopters!
+    let bestHeli: HelicopterUnit | null = null;
+    let bestScore = -Infinity;
+    for (const h of living.helicopters) {
+      if (h.destroyed || h.hijacked) continue;
+      const dx = h.x - player.x;
+      const dy = h.y - player.y;
+      const dz = h.z - player.z;
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist > 280) continue;
+      const dot = (dx * dir.x + dy * dir.y + dz * dir.z) / (dist || 1);
+      if (dot > 0.35 && dot * 100 - dist * 0.2 > bestScore) {
+        bestScore = dot * 100 - dist * 0.2;
+        bestHeli = h;
+      }
+    }
+    player.lockedHeli = bestHeli;
+    setBanner(bestHeli ? 'LOCKED ON: PATROL HELICOPTER' : 'LOCK-ON RELEASED', 1.2);
+  };
+
   const onKeyDown = (e: KeyboardEvent) => {
+    if (!document.hasFocus() || document.hidden) return;
     sound.unlock();
     const code = e.code;
+
+    // Suppress accidental tab/window close/reload/find browser shortcuts during live gameplay
+    if (phase === 'playing' && (e.ctrlKey || e.metaKey)) {
+      const k = e.key.toLowerCase();
+      if (k === 'w' || k === 'r' || k === 't' || k === 's' || k === 'f') {
+        e.preventDefault();
+      }
+    }
+
+    if (uiBlocked) {
+      if (code === 'Escape' && (phase === 'playing' || phase === 'paused')) {
+        // React App handles Escape for open modals cleanly
+      }
+      return;
+    }
+
+    // Permanent secret cheat code detector ("HENRYJAYZ") — works anywhere, saves forever!
+    if (e.key && e.key.length === 1 && !e.ctrlKey && !e.metaKey) {
+      const cheatCheck = advanceCheatCodeBuffer(cheatBuffer, e.key);
+      cheatBuffer = cheatCheck.nextBuffer;
+      if (cheatCheck.matched) {
+        save.cheatUnlocked = true;
+        persistSaveData(save);
+        sound.playBioSlam();
+        setBanner('HENRYJAYZ GOD CONSOLE UNLOCKED PERMANENTLY!', 3.8);
+        syncBodyDataset();
+        emitHud();
+      }
+    }
+
+    if (phase === 'dying') {
+      if (dyingElapsedSec >= 0.25 && !e.repeat) {
+        e.preventDefault();
+        skipDeathSequence();
+      }
+      return;
+    }
+
+    if (phase === 'cutscene') {
+      if (code === 'Escape' && cutsceneTimer >= 1.2 && !e.repeat) {
+        e.preventDefault();
+        finishAbsorptionCutscene();
+      }
+      return;
+    }
 
     if (phase === 'title' && (code === 'Enter' || code === 'Space')) {
       e.preventDefault();
@@ -798,6 +2637,16 @@ export function createGameEngine(
     }
 
     if (phase !== 'playing') return;
+
+    if (code === 'KeyB' && inSpace && !planetaryWorld.isActive() && !e.repeat) {
+      e.preventDefault();
+      toggleSpacePowerMode();
+      return;
+    }
+
+    if (code === 'AltLeft' || code === 'AltRight' || code === 'Tab' || code === 'Space') {
+      e.preventDefault();
+    }
 
     if (!keysHeld.has(code)) {
       keysJustPressed.add(code);
@@ -823,9 +2672,6 @@ export function createGameEngine(
       }
     }
     keysHeld.add(code);
-
-    if (code === 'Tab') e.preventDefault();
-    if (code === 'Space') e.preventDefault();
   };
 
   // Real skyscraper web-anchor finder (picks nearest forward building facade + TRUE local-X hand side!)
@@ -886,89 +2732,105 @@ export function createGameEngine(
     const code = e.code;
     keysHeld.delete(code);
 
-    // Prototype 2 Charged Super-Jump: release Space to launch (tap = agile hop, hold = explosive skyscraper vault!)
-    if (code === save.keybinds.jump && phase === 'playing' && !player.isFlying && !player.drivingVehicle && !player.pilotingHeli) {
-      if (player.grounded || player.coyoteTimer > 0) {
-        const pct = Math.min(1, player.chargeTime / 0.85);
-        const sprinting = keysHeld.has(save.keybinds.sprint) || keysHeld.has('ShiftRight');
-        const jump = computeChargedJump(pct, sprinting, save.upgrades.flightThrust);
-
-        player.vy = jump.vy;
-        const fwdX = Math.sin(player.yaw);
-        const fwdZ = Math.cos(player.yaw);
-        player.vx += fwdX * jump.forwardBoost;
-        player.vz += fwdZ * jump.forwardBoost;
-        player.grounded = false;
-        player.coyoteTimer = 0;
-        player.animState = 'jump_launch';
-        sound.playJump(jump.isSuperJump);
-
-        if (jump.isSuperJump) {
-          living.spawnShockwave(player.x, player.y, player.z, jump.shockwaveRadius, 0xc084fc);
-          living.spawnBurst(player.x, player.y + 0.3, player.z, 18, 0xe9d5ff, 1.25, 1.1);
-          trauma = Math.min(0.65, trauma + 0.25 + pct * 0.25);
-          const spooked = living.panicPedestriansNear(player.x, player.z, jump.panicRadius);
-          if (spooked > 0) sound.playCrowdPanic();
-          setBanner(`SUPER-JUMP LAUNCH (${Math.round(pct * 100)}%)`, 1.4);
-        }
-      } else if (!player.grounded && player.vy > 4) {
-        // Variable mid-air jump height trim
-        player.vy *= 0.65;
-      }
-      player.chargeTime = 0;
+    if (code === save.keybinds.jump && !uiBlocked && document.hasFocus() && !document.hidden) {
+      releaseChargedJump();
     }
   };
 
   const onMouseDown = (e: MouseEvent) => {
+    if (e.button >= 3) {
+      e.preventDefault();
+    }
+    if (!document.hasFocus() || document.hidden || uiBlocked) return;
     if (phase !== 'playing' || player.photoMode) return;
     if ((e.target as HTMLElement)?.closest('[data-ui-interactive="true"]')) return;
     sound.unlock();
+
+    const mCode = `Mouse${e.button}`;
+    const bound = isCodeBoundToKeybind(mCode);
+    if (!keysHeld.has(mCode)) {
+      keysJustPressed.add(mCode);
+    }
+    keysHeld.add(mCode);
+
     if (e.button === 0) {
       mouseLeftHeld = true;
-      performMelee();
+      if (tkHold) {
+        releaseTelekinesisThrow();
+      } else if (player.pilotingHeli) {
+        fireHeliMissile(false);
+      } else if (!bound && !player.drivingVehicle) {
+        player.meleeCharging = true;
+        player.meleeChargeTime = 0;
+      }
     } else if (e.button === 2) {
       mouseRightHeld = true;
-      if (player.grounded && !player.isFlying) {
-        player.parryTimer = 0.42;
-        sound.playParryClang();
-      } else if (!player.drivingVehicle && !player.pilotingHeli) {
-        // Shoot real skyscraper-anchored silk-violet web line from Cel's visible hand!
-        const { anchor, side } = findBestSwingAnchor();
-        player.webAnchor.copy(anchor);
-        player.swingSide = side;
-        const dist = Math.hypot(anchor.x - player.x, anchor.y - player.y, anchor.z - player.z);
-        player.webLength = Math.max(12, Math.min(46, dist * 0.92));
-        player.isSwinging = true;
-        player.isFlying = false;
-        player.isGliding = false;
-        sound.playWebZip();
+      if (player.pilotingHeli) {
+        fireHeliMissile(true);
+      } else if (!bound) {
+        if (player.grounded && !player.isFlying) {
+          player.parryTimer = 0.42;
+          sound.playParryClang();
+        } else if (!player.drivingVehicle) {
+          // Shoot real skyscraper-anchored silk-violet web line from Cel's visible hand!
+          const { anchor, side } = findBestSwingAnchor();
+          player.webAnchor.copy(anchor);
+          player.swingSide = side;
+          const dist = Math.hypot(anchor.x - player.x, anchor.y - player.y, anchor.z - player.z);
+          player.webLength = Math.max(12, Math.min(48, dist * 0.94));
+          player.isSwinging = true;
+          player.isFlying = false;
+          player.isGliding = false;
+          player.launchKickTimer = 0;
+          player.dropkickActive = false;
+          sound.playWebZip();
+        }
       }
     } else if (e.button === 1) {
       e.preventDefault();
-      const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
-      combat.cycleLockOn(player.x, player.y, player.z, dir);
+      if (!bound) {
+        cycleTargetLockOn();
+      }
     }
   };
 
   const onMouseUp = (e: MouseEvent) => {
-    if (e.button === 0) mouseLeftHeld = false;
+    const mCode = `Mouse${e.button}`;
+    keysHeld.delete(mCode);
+    if (mCode === save.keybinds.jump && !uiBlocked && document.hasFocus()) {
+      releaseChargedJump();
+    }
+    if (e.button === 0) {
+      mouseLeftHeld = false;
+      if (player.meleeCharging && phase === 'playing' && !player.photoMode && !uiBlocked) {
+        const held = player.meleeChargeTime;
+        player.meleeCharging = false;
+        player.meleeChargeTime = 0;
+        performMelee(held);
+      } else {
+        player.meleeCharging = false;
+        player.meleeChargeTime = 0;
+      }
+    }
     if (e.button === 2) {
       mouseRightHeld = false;
       if (player.isSwinging) {
         player.isSwinging = false;
         // Release boost sling forward & upward!
-        player.vy = Math.max(player.vy + 10, 14);
-        player.vx *= 1.18;
-        player.vz *= 1.18;
+        player.vy = Math.max(player.vy + 10, 14.5);
+        player.vx *= 1.15;
+        player.vz *= 1.15;
       }
     }
   };
 
   const onMouseMove = (e: MouseEvent) => {
+    if (!document.hasFocus() || document.hidden || uiBlocked) return;
     if (phase !== 'playing' || player.photoMode) return;
     if (pointerLocked || mouseLeftHeld || mouseRightHeld) {
       camYaw -= e.movementX * 0.0028;
-      camPitch = THREE.MathUtils.clamp(camPitch + e.movementY * 0.0024, -0.78, 1.05);
+      const pitchBound = player.isFirstPerson ? 1.54 : 1.38;
+      camPitch = THREE.MathUtils.clamp(camPitch + e.movementY * 0.0024, player.isFirstPerson ? -1.54 : -1.15, pitchBound);
     }
   };
 
@@ -977,15 +2839,28 @@ export function createGameEngine(
   };
 
   const onCanvasClick = () => {
-    if (phase === 'playing' && !player.photoMode && !pointerLocked) {
+    if (phase === 'dying' && dyingElapsedSec >= 0.2) {
+      skipDeathSequence();
+      return;
+    }
+    if (!uiBlocked && phase === 'playing' && !player.photoMode && !pointerLocked) {
       renderer.domElement.requestPointerLock?.();
     }
   };
 
   const onContextMenu = (e: MouseEvent) => e.preventDefault();
+  const onAuxClick = (e: MouseEvent) => {
+    if (phase === 'playing' || e.button >= 3) e.preventDefault();
+  };
   const onBlur = () => clearInputs();
+  const onFocusOut = () => clearInputs();
   const onVisibility = () => {
     if (document.hidden) clearInputs();
+  };
+  const onBeforeUnload = (e: BeforeUnloadEvent) => {
+    if (phase === 'playing') {
+      e.preventDefault();
+    }
   };
 
   window.addEventListener('keydown', onKeyDown);
@@ -994,7 +2869,10 @@ export function createGameEngine(
   window.addEventListener('mouseup', onMouseUp);
   window.addEventListener('mousemove', onMouseMove);
   window.addEventListener('contextmenu', onContextMenu);
+  window.addEventListener('auxclick', onAuxClick);
   window.addEventListener('blur', onBlur);
+  window.addEventListener('focusout', onFocusOut);
+  window.addEventListener('beforeunload', onBeforeUnload);
   document.addEventListener('visibilitychange', onVisibility);
   document.addEventListener('pointerlockchange', onPointerLockChange);
   renderer.domElement.addEventListener('click', onCanvasClick);
@@ -1019,14 +2897,51 @@ export function createGameEngine(
       player.comboTimer -= dt;
       if (player.comboTimer <= 0) player.combo = 0;
     }
-    if (player.meleeTimer > 0) player.meleeTimer = Math.max(0, player.meleeTimer - dt);
+    if (player.meleeTimer > 0) {
+      player.meleeTimer = Math.max(0, player.meleeTimer - dt);
+      if (player.meleeTimer <= 0) {
+        player.meleeAction = 'none';
+        player.dropkickActive = false;
+      }
+    }
+    if (player.meleeComboWindow > 0) {
+      player.meleeComboWindow = Math.max(0, player.meleeComboWindow - dt);
+      if (player.meleeComboWindow <= 0) player.meleeCombo = 0;
+    }
+    if (player.meleeCharging && !player.drivingVehicle && !player.pilotingHeli) {
+      player.meleeChargeTime += dt;
+      if (player.meleeChargeTime >= 0.82) {
+        const held = player.meleeChargeTime;
+        player.meleeCharging = false;
+        player.meleeChargeTime = 0;
+        performMelee(held);
+      }
+    }
     if (player.parryTimer > 0) player.parryTimer = Math.max(0, player.parryTimer - dt);
     if (player.invulnTimer > 0) player.invulnTimer = Math.max(0, player.invulnTimer - dt);
+    if (player.cdSuperLaser > 0) player.cdSuperLaser = Math.max(0, player.cdSuperLaser - dt);
     if (player.cdTendrils > 0) player.cdTendrils = Math.max(0, player.cdTendrils - dt);
     if (player.cdBioSlam > 0) player.cdBioSlam = Math.max(0, player.cdBioSlam - dt);
     if (player.cdDevastator > 0) player.cdDevastator = Math.max(0, player.cdDevastator - dt);
     if (player.cdDodge > 0) player.cdDodge = Math.max(0, player.cdDodge - dt);
+    if (player.heliMissileCd > 0) player.heliMissileCd = Math.max(0, player.heliMissileCd - dt);
+    if (player.heliBigMissileCd > 0) player.heliBigMissileCd = Math.max(0, player.heliBigMissileCd - dt);
+    if (player.rollTimer > 0) player.rollTimer = Math.max(0, player.rollTimer - dt);
+    if (player.landTimer > 0) player.landTimer = Math.max(0, player.landTimer - dt);
     player.surge = Math.min(player.maxSurge, player.surge + dt * 4.5);
+
+    // Calm out-of-combat heat cool-down so Wanted Stars decay gradually when laying low
+    player.outOfCombatTimer += dt;
+    if (player.outOfCombatTimer > 8.0 && player.chaosHeat > 0) {
+      player.chaosHeat = Math.max(0, player.chaosHeat - dt * 1.65);
+    }
+
+    if (player.lockedHeli && (player.lockedHeli.destroyed || player.lockedHeli.hijacked)) {
+      player.lockedHeli = null;
+    }
+
+    if (flightSmashFxCd > 0) flightSmashFxCd = Math.max(0, flightSmashFxCd - dt);
+    updateHeliMissiles(dt);
 
     // One-shot edge-triggered actions
     if (keysJustPressed.has(save.keybinds.flight)) {
@@ -1043,16 +2958,11 @@ export function createGameEngine(
     if (keysJustPressed.has(save.keybinds.tendrils)) triggerTendrilBlackhole();
     if (keysJustPressed.has(save.keybinds.bioSlam)) triggerBioSlam();
     if (keysJustPressed.has(save.keybinds.devastator)) triggerDevastator();
-    if (keysJustPressed.has(save.keybinds.parry)) {
-      player.parryTimer = 0.42;
-      sound.playParryClang();
-    }
+    if (keysJustPressed.has(save.keybinds.telekinesis)) triggerTelekinesis();
     if (keysJustPressed.has(save.keybinds.dodge)) triggerShadowWarpDodge();
     if (keysJustPressed.has(save.keybinds.hijack)) triggerHijackOrConsume();
     if (keysJustPressed.has(save.keybinds.lockOn)) {
-      const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
-      const tgt = combat.cycleLockOn(player.x, player.y, player.z, dir);
-      setBanner(tgt ? `LOCKED ON: ${tgt.name}` : 'LOCK-ON RELEASED', 1.2);
+      cycleTargetLockOn();
     }
     if (keysJustPressed.has(save.keybinds.cameraView)) {
       player.isFirstPerson = !player.isFirstPerson;
@@ -1065,6 +2975,171 @@ export function createGameEngine(
       api.cycleWeather();
     }
     keysJustPressed.clear();
+
+    // Hold Parry >= 0.24s (wall-clock) OR hold mobile HEAL = Kneel & Channel Healing Sanctuary (+22 HP/s, 2x incoming damage!)
+    // Quick Tap Parry < 0.24s = Classic 0.42s Perfect Parry!
+    const parryKeyHeld = keysHeld.has(save.keybinds.parry) || mobileHealHeld;
+    if (parryKeyHeld && !player.drivingVehicle && !player.pilotingHeli) {
+      if (!parryWasHeld) {
+        parryHoldStartMs = performance.now();
+        parryHoldSec = 0;
+      } else {
+        parryHoldSec = Math.max(parryHoldSec + dt, (performance.now() - parryHoldStartMs) * 0.001);
+      }
+      parryWasHeld = true;
+      if ((mobileHealHeld || parryHoldSec >= 0.24) && player.grounded && !player.isFlying && !player.isSwinging) {
+        isHealing = true;
+        if (player.hp < player.maxHp) {
+          player.hp = Math.min(player.maxHp, player.hp + 22 * dt);
+        }
+        healPulseAcc += dt;
+        if (healPulseAcc >= 0.68) {
+          healPulseAcc = 0;
+          sound.playHealPulse();
+          living.spawnBurst(player.x, player.y + 0.7, player.z, 8, 0x34d399, 0.9);
+        }
+      } else {
+        isHealing = false;
+      }
+    } else {
+      if (parryWasHeld && !mobileHealHeld && parryHoldSec > 0 && parryHoldSec < 0.24) {
+        player.parryTimer = 0.42;
+        sound.playParryClang();
+      }
+      parryHoldSec = 0;
+      parryHoldStartMs = 0;
+      parryWasHeld = false;
+      isHealing = false;
+      healPulseAcc = 0;
+    }
+
+    // Look-away auto-untarget: looking > 65 degrees away from locked target for 0.65s cleanly releases lock!
+    const activeLockPos =
+      combat.lockedTarget && !combat.lockedTarget.dead && combat.lockedTarget.koTimer <= 0
+        ? combat.lockedTarget
+        : player.lockedHeli && !player.lockedHeli.destroyed && !player.lockedHeli.hijacked
+          ? player.lockedHeli
+          : null;
+    if (activeLockPos) {
+      const lookDir = Scratch.v1.set(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
+      const ldx = activeLockPos.x - player.x;
+      const ldy = activeLockPos.y + 1.0 - (player.y + 1.5);
+      const ldz = activeLockPos.z - player.z;
+      const lDist = Math.hypot(ldx, ldy, ldz) || 1;
+      const lDot = (ldx * lookDir.x + ldy * lookDir.y + ldz * lookDir.z) / lDist;
+      if (lDot < 0.42 || lDist > 290) {
+        lockLookAwaySec += dt;
+        if (lockLookAwaySec >= 0.65) {
+          combat.clearLockOn();
+          player.lockedHeli = null;
+          lockLookAwaySec = 0;
+          setBanner('LOCK-ON RELEASED', 1.0);
+        }
+      } else {
+        lockLookAwaySec = 0;
+      }
+    } else {
+      lockLookAwaySec = 0;
+    }
+
+    // Update Active Dark Cel Telekinesis Held Object & Thrown Skyscraper Slabs
+    if (tkHold) {
+      const camDir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
+      const targetPos = new THREE.Vector3(player.x, player.y + 1.8, player.z).addScaledVector(camDir, tkHold.holdDist);
+      if (tkHold.kind === 'planet' && tkHold.body) {
+        if (!inSpace || tkHold.body.shattered) {
+          tkHold = null;
+        } else {
+          cosmic.telekinesisHoldBody(tkHold.body, targetPos, dt);
+          tkHold.pos.copy(tkHold.body.pos);
+        }
+      } else if (tkHold.kind === 'enemy' && tkHold.enemy) {
+        if (tkHold.enemy.dead || tkHold.enemy.koTimer > 0) {
+          tkHold = null;
+        } else {
+          const e = tkHold.enemy;
+          const k = 1 - Math.exp(-10 * dt);
+          e.x += (targetPos.x - e.x) * k;
+          e.y += (Math.max(2.2, targetPos.y) - e.y) * k;
+          e.z += (targetPos.z - e.z) * k;
+          e.vx = 0;
+          e.vy = 0;
+          e.vz = 0;
+          e.group.position.set(e.x, e.y, e.z);
+          tkHold.pos.set(e.x, e.y + 1.2, e.z);
+        }
+      } else if (tkHold.kind === 'vehicle' && tkHold.vehicle) {
+        if (tkHold.vehicle.destroyed || tkHold.vehicle.hijacked) {
+          tkHold = null;
+        } else {
+          const v = tkHold.vehicle;
+          const k = 1 - Math.exp(-10 * dt);
+          v.x += (targetPos.x - v.x) * k;
+          v.y += (Math.max(2.8, targetPos.y) - v.y) * k;
+          v.z += (targetPos.z - v.z) * k;
+          v.group.position.set(v.x, v.y, v.z);
+          v.group.rotation.x += dt * 1.4;
+          v.group.rotation.z += dt * 1.1;
+          tkHold.pos.set(v.x, v.y + 1.0, v.z);
+        }
+      } else if (tkHold.kind === 'chunk' && tkHold.chunkMesh) {
+        tkHold.chunkMesh.position.lerp(targetPos, 1 - Math.exp(-11 * dt));
+        tkHold.chunkMesh.rotation.x += dt * 1.6;
+        tkHold.chunkMesh.rotation.y += dt * 2.1;
+        tkHold.pos.copy(tkHold.chunkMesh.position);
+      }
+    }
+
+    for (let i = tkThrownChunks.length - 1; i >= 0; i--) {
+      const c = tkThrownChunks[i];
+      c.life -= dt;
+      c.vy -= 22 * dt;
+      const nx = c.mesh.position.x + c.vx * dt;
+      const ny = c.mesh.position.y + c.vy * dt;
+      const nz = c.mesh.position.z + c.vz * dt;
+      const hitWall = grid.raycastSegment(c.mesh.position.x, c.mesh.position.y, c.mesh.position.z, nx, ny, nz, 1.4, 1.4, 1.4);
+      c.mesh.position.set(nx, ny, nz);
+      c.mesh.rotation.x += dt * 5;
+      c.mesh.rotation.y += dt * 4;
+      const surfC = getRoadSurface(nx, nz);
+      const hitGround = ny <= (surfC.onLand ? surfC.y : OCEAN_SURFACE_Y) + 1.1;
+      let hitEnemy = false;
+      for (const e of combat.enemies) {
+        if (e.dead || e.koTimer > 0) continue;
+        if (Math.hypot(e.x - nx, e.y + 1 - ny, e.z - nz) < e.radius + 3.0) {
+          hitEnemy = true;
+          break;
+        }
+      }
+      if (hitWall || hitGround || hitEnemy || c.life <= 0) {
+        sound.playBuildingSmash();
+        destructionFx.spawnExplosion(nx, Math.max(0.6, ny), nz, 2.2, 0xf43f5e);
+        destructionFx.spawnDebrisBurst(nx, Math.max(0.8, ny), nz, 24, 0x94a3b8, 1.6);
+        living.spawnShockwave(nx, Math.max(0.2, ny), nz, 18, 0xf43f5e);
+        if (hitGround && surfC.onLand && !surfC.onBridge) {
+          spawnGroundCrater(nx, surfC.y, nz, 4.4, 1.1);
+        }
+        if (hitWall?.box.buildingId) {
+          handleBuildingDamage(hitWall.box.buildingId, 280, nx, nz, ny, 'TELEKINESIS SLAB COLLAPSED TOWER!');
+        }
+        for (const e of combat.enemies) {
+          if (e.dead || e.koTimer > 0) continue;
+          if (Math.hypot(e.x - nx, e.z - nz) < 14) {
+            const res = combat.applyAttackToEnemy(e, withCheatDmg(darkCelActive ? 280 : 160), 'thrown_car', nx, nz, save.upgrades);
+            if (res.scoreGain > 0) addScore(res.scoreGain, 6);
+            if (res.killed) markEnemyKilled();
+          }
+        }
+        for (const v of living.vehicles) {
+          if (v.hijacked || v.destroyed) continue;
+          if (Math.hypot(v.x - nx, v.z - nz) < 12) {
+            living.damageVehicle(v, 140, (v.x - nx) * 2.5, 12, (v.z - nz) * 2.5);
+          }
+        }
+        scene.remove(c.mesh);
+        tkThrownChunks.splice(i, 1);
+      }
+    }
 
     // Movement input axes relative to camera yaw
     let moveFwd = 0;
@@ -1083,67 +3158,196 @@ export function createGameEngine(
       moveRight /= moveLen;
     }
 
-    const sprinting = keysHeld.has(save.keybinds.sprint) || keysHeld.has('ShiftRight');
+    const sprinting = keysHeld.has(save.keybinds.sprint) || keysHeld.has('ShiftRight') || mobileSprintHeld;
     const jumpHeld = keysHeld.has(save.keybinds.jump);
+    const descendHeld = keysHeld.has('KeyC') || keysHeld.has('ControlLeft') || mobileSneakHeld;
 
     const camFwdX = -Math.sin(camYaw);
     const camFwdZ = -Math.cos(camYaw);
     const camRightX = Math.cos(camYaw);
     const camRightZ = -Math.sin(camYaw);
 
-    const wishX = camFwdX * moveFwd + camRightX * moveRight;
-    const wishZ = camFwdZ * moveFwd + camRightZ * moveRight;
+    const wishX = isHealing ? 0 : camFwdX * moveFwd + camRightX * moveRight;
+    const wishZ = isHealing ? 0 : camFwdZ * moveFwd + camRightZ * moveRight;
 
     // -----------------------------------------------------------------------
-    // A. DRIVING HIJACKED CAR OR PILOTING HIJACKED HELICOPTER
+    // A. DRIVING HIJACKED CAR (REALISTIC CRASH PHYSICS!) OR PILOTING HELICOPTER (MISSILES!)
     // -----------------------------------------------------------------------
     if (player.drivingVehicle) {
       const v = player.drivingVehicle;
-      const accel = sprinting ? 48 : 30;
-      const maxSpd = sprinting ? 44 : 30;
+      const accel = sprinting ? 50 : 32;
+      const maxSpd = sprinting ? 46 : 32;
       v.speed = THREE.MathUtils.clamp(v.speed + moveFwd * accel * dt, -14, maxSpd);
       if (Math.abs(moveFwd) < 0.05) v.speed *= Math.pow(0.18, dt);
       v.yaw -= moveRight * dt * (1.8 + Math.min(1, Math.abs(v.speed) * 0.06));
-      v.x += Math.sin(v.yaw) * v.speed * dt;
-      v.z += Math.cos(v.yaw) * v.speed * dt;
-      const surf = getRoadSurface(v.x, v.z);
-      v.y = surf.onLand ? surf.y : OCEAN_SURFACE_Y;
-      v.group.position.set(v.x, v.y, v.z);
-      v.group.rotation.order = 'YXZ';
-      v.group.rotation.y = v.yaw;
-      v.group.rotation.x = surf.pitchX * Math.cos(v.yaw) - surf.pitchZ * Math.sin(v.yaw);
-      for (const w of v.wheels) w.rotation.x += v.speed * dt * 2.5;
+      const stepDx = Math.sin(v.yaw) * v.speed * dt;
+      const stepDz = Math.cos(v.yaw) * v.speed * dt;
 
-      player.x = v.x;
-      player.y = v.y + 1.2;
-      player.z = v.z;
-      player.vx = Math.sin(v.yaw) * v.speed;
-      player.vy = 0;
-      player.vz = Math.cos(v.yaw) * v.speed;
-      player.yaw = v.yaw;
-      player.animState = 'driving';
+      // Swept solid collision against skyscrapers, walls & seawalls (ZERO ghosting!)
+      const sweep = grid.sweepHero(v.x, v.y + 0.35, v.z, stepDx, 0, stepDz, 1.45, 1.65);
+      v.x = sweep.posX;
+      v.z = sweep.posZ;
+      if (sweep.hit) {
+        const impactSpd = Math.abs(v.speed);
+        if (impactSpd > 6) {
+          const crashDmg = Math.min(45, (impactSpd - 5) * 1.15);
+          living.spawnBurst(v.x + Math.sin(v.yaw) * 2.1, v.y + 0.9, v.z + Math.cos(v.yaw) * 2.1, 14, 0xfbbf24, 1.15);
+          destructionFx.spawnDebrisBurst(v.x, v.y + 0.9, v.z, 8, 0x94a3b8, 0.9);
+          trauma = Math.min(0.85, trauma + Math.min(0.55, impactSpd * 0.015));
+          sound.playExplosion();
+          if (sweep.box?.buildingId && impactSpd > 16) {
+            handleBuildingDamage(sweep.box.buildingId, impactSpd * 2.2, v.x, v.z, v.y + 1.4);
+          }
+          const boom = living.damageVehicle(v, crashDmg, 0, 0, 0);
+          if (boom) {
+            destructionFx.spawnExplosion(v.x, v.y + 1.0, v.z, 2.0, 0xff5a24);
+            exitVehicleIfAny();
+            player.invulnTimer = 1.4;
+            setBanner('VEHICLE WRECKED — EJECTED SAFELY!', 2.2);
+          } else {
+            v.speed *= -0.34;
+          }
+        } else {
+          v.speed *= -0.2;
+        }
+      }
+
+      if (player.drivingVehicle) {
+        // Satisfying vehicle-to-vehicle crashes!
+        for (const other of living.vehicles) {
+          if (other === v || other.destroyed || other.hijacked) continue;
+          const dxO = other.x - v.x;
+          const dzO = other.z - v.z;
+          const dO = Math.hypot(dxO, dzO);
+          if (dO < 3.45 && dO > 0.01) {
+            const nx = dxO / dO;
+            const nz = dzO / dO;
+            const push = (3.45 - dO) * 0.65;
+            v.x -= nx * push;
+            v.z -= nz * push;
+            const impactSpd = Math.abs(v.speed);
+            if (impactSpd > 7) {
+              const otherBoom = living.damageVehicle(
+                other,
+                impactSpd * 2.4,
+                nx * Math.min(30, impactSpd * 0.95),
+                Math.min(12, impactSpd * 0.25),
+                nz * Math.min(30, impactSpd * 0.95),
+              );
+              living.spawnBurst((v.x + other.x) * 0.5, v.y + 1.0, (v.z + other.z) * 0.5, 16, 0xfbbf24, 1.2);
+              trauma = Math.min(0.75, trauma + 0.28);
+              sound.playExplosion();
+              addScore(otherBoom ? 360 : 120, otherBoom ? 7 : 3);
+              if (otherBoom) {
+                destructionFx.spawnExplosion(other.x, other.y + 0.9, other.z, 1.75);
+              }
+              v.speed *= 0.52;
+              const selfBoom = living.damageVehicle(v, Math.min(24, impactSpd * 0.45), 0, 0, 0);
+              if (selfBoom) {
+                destructionFx.spawnExplosion(v.x, v.y + 1.0, v.z, 2.0, 0xff5a24);
+                exitVehicleIfAny();
+                player.invulnTimer = 1.4;
+                setBanner('VEHICLE EXPLODED — EJECTED!', 2.2);
+                break;
+              }
+            }
+          }
+        }
+      }
+
+      if (player.drivingVehicle) {
+        // Smash props & ram enemies while driving!
+        const spdAbs = Math.abs(v.speed);
+        if (spdAbs > 6) {
+          for (const p of city.destructibles) {
+            if (p.destroyed) continue;
+            if (Math.hypot(p.x - v.x, p.z - v.z) < 2.9 && Math.abs(p.y - v.y) < 3.0) {
+              damageDestructibleProp(p, spdAbs * 3.5);
+            }
+          }
+          for (const e of combat.enemies) {
+            if (e.dead || e.koTimer > 0) continue;
+            if (Math.hypot(e.x - v.x, e.z - v.z) < e.radius + 2.4 && Math.abs(e.y - v.y) < 3.2) {
+              const res = combat.applyAttackToEnemy(e, spdAbs * 2.4, 'thrown_car', v.x, v.z, save.upgrades);
+              e.vx += Math.sin(v.yaw) * Math.min(26, spdAbs);
+              e.vy = Math.max(e.vy, 9);
+              e.vz += Math.cos(v.yaw) * Math.min(26, spdAbs);
+              if (res.scoreGain > 0) addScore(res.scoreGain, 3);
+              if (res.killed) markEnemyKilled();
+              v.speed *= 0.84;
+            }
+          }
+        }
+
+        const surf = getRoadSurface(v.x, v.z);
+        v.y = surf.onLand ? surf.y : OCEAN_SURFACE_Y;
+        v.group.position.set(v.x, v.y, v.z);
+        v.group.rotation.order = 'YXZ';
+        v.group.rotation.y = v.yaw;
+        v.group.rotation.x = surf.pitchX * Math.cos(v.yaw) - surf.pitchZ * Math.sin(v.yaw);
+        for (const w of v.wheels) w.rotation.x += v.speed * dt * 2.5;
+
+        player.x = v.x;
+        player.y = v.y + 1.2;
+        player.z = v.z;
+        player.vx = Math.sin(v.yaw) * v.speed;
+        player.vy = 0;
+        player.vz = Math.cos(v.yaw) * v.speed;
+        player.yaw = v.yaw;
+        player.animState = 'driving';
+      }
     } else if (player.pilotingHeli) {
       const h = player.pilotingHeli;
-      const spd = sprinting ? 42 : 28;
+      const spd = sprinting ? 46 : 30;
       h.vx += (wishX * spd - h.vx) * Math.min(1, dt * 3.5);
       h.vz += (wishZ * spd - h.vz) * Math.min(1, dt * 3.5);
-      const altCmd = (jumpHeld ? 1 : 0) - (keysHeld.has('KeyC') || keysHeld.has('ControlLeft') ? 1 : 0);
-      h.vy += (altCmd * 22 - h.vy) * Math.min(1, dt * 4);
-      h.x += h.vx * dt;
-      h.y = Math.max(4, Math.min(260, h.y + h.vy * dt));
-      h.z += h.vz * dt;
-      if (Math.hypot(h.vx, h.vz) > 2) h.yaw = Math.atan2(h.vx, h.vz);
-      h.group.position.set(h.x, h.y, h.z);
-      h.group.rotation.set(Math.min(0.28, Math.hypot(h.vx, h.vz) * 0.008), h.yaw, -moveRight * 0.25);
+      const altCmd = (jumpHeld ? 1 : 0) - (descendHeld ? 1 : 0);
+      h.vy += (altCmd * 24 - h.vy) * Math.min(1, dt * 4);
 
-      player.x = h.x;
-      player.y = h.y;
-      player.z = h.z;
-      player.vx = h.vx;
-      player.vy = h.vy;
-      player.vz = h.vz;
-      player.yaw = h.yaw;
-      player.animState = 'driving';
+      const hSweep = grid.sweepHero(h.x, h.y - 1.0, h.z, h.vx * dt, h.vy * dt, h.vz * dt, 2.2, 2.2);
+      h.x = hSweep.posX;
+      h.y = Math.max(4, Math.min(260, hSweep.posY + 1.0));
+      h.z = hSweep.posZ;
+      if (hSweep.hit) {
+        const hSpd = Math.hypot(h.vx, h.vz);
+        if (hSpd > 8) {
+          living.spawnBurst(h.x, h.y, h.z, 12, 0xfbbf24, 1.1);
+          trauma = Math.min(0.75, trauma + 0.3);
+          const downed = living.damageHelicopter(h, Math.min(40, hSpd * 0.85));
+          if (downed) {
+            destructionFx.spawnExplosion(h.x, h.y, h.z, 2.4, 0xff3b5c);
+            exitVehicleIfAny();
+            player.invulnTimer = 1.5;
+            setBanner('HELICOPTER CRASHED — EJECTED INTO FLIGHT!', 2.2);
+          } else {
+            h.vx *= -0.45;
+            h.vz *= -0.45;
+          }
+        }
+      }
+
+      if (player.pilotingHeli) {
+        // Hold LMB for rapid rocket barrage; RMB or Laser key fires BIG Tactical Missile!
+        if (mouseLeftHeld && player.heliMissileCd <= 0) {
+          fireHeliMissile(false);
+        }
+        if ((mouseRightHeld || keysHeld.has(save.keybinds.laserEyes)) && player.heliBigMissileCd <= 0) {
+          fireHeliMissile(true);
+        }
+
+        if (Math.hypot(h.vx, h.vz) > 2) h.yaw = Math.atan2(h.vx, h.vz);
+        h.group.position.set(h.x, h.y, h.z);
+        h.group.rotation.set(Math.min(0.28, Math.hypot(h.vx, h.vz) * 0.008), h.yaw, -moveRight * 0.25);
+
+        player.x = h.x;
+        player.y = h.y;
+        player.z = h.z;
+        player.vx = h.vx;
+        player.vy = h.vy;
+        player.vz = h.vz;
+        player.yaw = h.yaw;
+        player.animState = 'driving';
+      }
     } else {
       // ---------------------------------------------------------------------
       // B. FIXED 60Hz RAPIER3D RUST/WASM CHARACTER CONTROLLER PHYSICS!
@@ -1156,26 +3360,103 @@ export function createGameEngine(
       while (physicsAccum >= FIXED_DT) {
         physicsAccum -= FIXED_DT;
         const subDt = FIXED_DT;
+        player.prevX = player.x;
+        player.prevY = player.y;
+        player.prevZ = player.z;
 
-        if (player.isFlying) {
-          const flySpeed = (sprinting ? 64 : 32) * flightBonus;
+        // Active Prototype 2 Homing Launch Kick guidance & detonation!
+        if (player.launchKickTimer > 0) {
+          player.launchKickTimer = Math.max(0, player.launchKickTimer - subDt);
+          if (player.launchKickEnemy && !player.launchKickEnemy.dead && player.launchKickEnemy.koTimer <= 0) {
+            player.launchKickTarget?.set(
+              player.launchKickEnemy.x,
+              player.launchKickEnemy.y + player.launchKickEnemy.height * 0.55,
+              player.launchKickEnemy.z,
+            );
+          } else if (player.launchKickVehicle && !player.launchKickVehicle.destroyed) {
+            player.launchKickTarget?.set(
+              player.launchKickVehicle.x,
+              player.launchKickVehicle.y + 1.0,
+              player.launchKickVehicle.z,
+            );
+          }
+          if (player.launchKickTarget) {
+            const dx = player.launchKickTarget.x - player.x;
+            const dy = player.launchKickTarget.y - (player.y + 1.0);
+            const dz = player.launchKickTarget.z - player.z;
+            const dist = Math.hypot(dx, dy, dz) || 1;
+            const spd = Math.max(48, Math.hypot(player.vx, player.vy, player.vz));
+            player.vx = (dx / dist) * spd;
+            player.vy = (dy / dist) * spd;
+            player.vz = (dz / dist) * spd;
+            player.yaw = Math.atan2(dx, dz);
+            if (dist < 3.6 || player.launchKickTimer <= 0) {
+              triggerMeleeImpactBurst(player.x, player.y + 0.6, player.z, 7.2, player.launchKickDamage, 'launch_kick');
+              player.launchKickTimer = 0;
+              player.launchKickTarget = null;
+              player.launchKickEnemy = null;
+              player.launchKickVehicle = null;
+              player.vx *= 0.28;
+              player.vy = Math.max(4, player.vy * 0.2);
+              player.vz *= 0.28;
+            }
+          }
+        } else if (player.isFlying) {
+          // Progressive accelerating flight: the longer Cel flies, the faster she goes!
+          const cosmicSpace = inSpace && !planetaryWorld.isActive();
+          const activelyFlying = moveLen > 0.08 || jumpHeld || descendHeld;
+          if (activelyFlying) {
+            flightHoldSec = Math.min(18, flightHoldSec + subDt);
+          } else {
+            flightHoldSec = Math.max(0, flightHoldSec - subDt * 2.5);
+          }
+          const progFlight = computeProgressiveFlightSpeed({
+            holdSec: flightHoldSec,
+            sprinting,
+            isDarkCel: darkCelActive,
+            inSpace: cosmicSpace,
+            thrustLevel: save.upgrades.flightThrust,
+            superSpeedCheat: cheats.superSpeed,
+          });
+          const flySpeed = progFlight.speed;
+          flightAccelTier = progFlight.tier;
           const camDir3 = Scratch.v1.set(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
           const tvx = (camDir3.x * moveFwd + camRightX * moveRight) * flySpeed;
           let tvy = camDir3.y * moveFwd * flySpeed;
           const tvz = (camDir3.z * moveFwd + camRightZ * moveRight) * flySpeed;
-          if (jumpHeld) tvy += 24 * flightBonus;
-          if (keysHeld.has('KeyC')) tvy -= 22;
+          const vertThrust = (cosmicSpace ? (darkCelActive ? 140 : 80) : darkCelActive ? 48 : 30) * flightBonus;
+          if (jumpHeld) tvy += vertThrust;
+          if (descendHeld) tvy -= vertThrust * 0.9;
 
-          const accel = 1 - Math.exp(-7.5 * subDt);
+          const accel = 1 - Math.exp(-(cosmicSpace ? 5.2 : 7.5) * subDt);
           player.vx += (tvx - player.vx) * accel;
           player.vy += (tvy - player.vy) * accel;
           player.vz += (tvz - player.vz) * accel;
           player.grounded = false;
+        } else if (inSpace && !planetaryWorld.isActive()) {
+          // Pure 0-Gravity Space Float even when Flight Mode is toggled off!
+          const rcsSpd = sprinting ? 72 : 34;
+          const camDir3 = Scratch.v1.set(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
+          player.vx += (camDir3.x * moveFwd + camRightX * moveRight) * rcsSpd * subDt;
+          player.vy += camDir3.y * moveFwd * rcsSpd * subDt;
+          player.vz += (camDir3.z * moveFwd + camRightZ * moveRight) * rcsSpd * subDt;
+          if (jumpHeld) player.vy += 28 * subDt;
+          if (descendHeld) player.vy -= 28 * subDt;
+          const spaceDamp = Math.exp(-0.55 * subDt);
+          player.vx *= spaceDamp;
+          player.vy *= spaceDamp;
+          player.vz *= spaceDamp;
+          player.grounded = false;
+          player.isGliding = false;
+          player.fallDuration = 0;
+          player.peakFallSpeed = 0;
         } else if (player.isSwinging) {
-          // Smooth Spider-Man 2 Pendulum Rope Constraint with bottom-arc pump!
-          player.vy -= 25.5 * subDt;
-          player.vx += (wishX * 28 + camFwdX * 8) * subDt;
-          player.vz += (wishZ * 28 + camFwdZ * 8) * subDt;
+          // Zero-Stutter Velocity-Projected Spider-Man Pendulum Constraint!
+          // Never hard-teleports against Rapier; keeps silky tangential momentum across all speeds.
+          player.vy -= 24.5 * subDt;
+          const pumpBoost = player.vy < 4 ? 32 : 22;
+          player.vx += (wishX * pumpBoost + camFwdX * 10.5) * subDt;
+          player.vz += (wishZ * pumpBoost + camFwdZ * 10.5) * subDt;
 
           const rx = player.x - player.webAnchor.x;
           const ry = player.y - player.webAnchor.y;
@@ -1185,23 +3466,44 @@ export function createGameEngine(
             const nx = rx / dist;
             const ny = ry / dist;
             const nz = rz / dist;
-            const pull = dist - player.webLength;
-            player.x -= nx * pull * 0.85;
-            player.y -= ny * pull * 0.85;
-            player.z -= nz * pull * 0.85;
+            // Remove outward radial velocity cleanly so velocity stays purely tangential
             const radVel = player.vx * nx + player.vy * ny + player.vz * nz;
             if (radVel > 0) {
               player.vx -= nx * radVel;
               player.vy -= ny * radVel;
               player.vz -= nz * radVel;
             }
+            // Smooth spring-damper tension pulls back onto arc length without positional snapping jitter
+            const excess = dist - player.webLength;
+            const springVel = Math.min(24, excess * 12.5);
+            player.vx -= nx * springVel * subDt * 18;
+            player.vy -= ny * springVel * subDt * 18;
+            player.vz -= nz * springVel * subDt * 18;
           }
-          // Floor safety while swinging low so Cel smoothly skims streets
-          const surfLow = getRoadSurface(player.x, player.z);
-          if (player.y < surfLow.y + 1.4 && player.vy < 0) {
-            player.vy = Math.max(player.vy, 2.5);
+
+          // Smooth aerodynamic speed cap (74 m/s) so supersonic swinging stays rock-steady
+          const swingSpd = Math.hypot(player.vx, player.vy, player.vz);
+          if (swingSpd > 74) {
+            const sScale = 74 / swingSpd;
+            player.vx *= sScale;
+            player.vy *= sScale;
+            player.vz *= sScale;
+          }
+
+          // Auto-release smoothly into an upward sling if Cel vaults high above the anchor
+          if (player.y > player.webAnchor.y + 4.5 && player.vy > 4) {
+            player.isSwinging = false;
+            player.vy = Math.max(player.vy, 14);
+          } else {
+            // Smooth street-skim lift while swinging low
+            const surfLow = getActiveEarthFloor(player.x, player.z);
+            if (player.y < surfLow.y + 1.6 && player.vy < 0) {
+              player.vy = Math.max(player.vy, 3.2);
+            }
           }
         } else {
+          const pSpec = planetaryWorld.isActive() ? planetaryWorld.getSpec() : null;
+          const localGravMult = pSpec ? pSpec.gravityFactor : 1.0;
           if (player.grounded) {
             player.coyoteTimer = 0.12;
             player.airDashLeft = 2;
@@ -1224,17 +3526,17 @@ export function createGameEngine(
             player.vx += (targetVx - player.vx) * blend;
             player.vz += (targetVz - player.vz) * blend;
             // Gentle downward grounding stick so Rapier snapToGround stays rock-steady
-            player.vy = -2.2;
+            player.vy = -2.2 * Math.max(0.25, localGravMult);
           } else {
             player.coyoteTimer = Math.max(0, player.coyoteTimer - subDt);
             player.chargeTime = 0;
 
             // Web Wings Gliding when holding Shift in mid-air while descending
             player.isGliding = sprinting && player.vy < 1 && !player.isWallRunning;
-            const grav = player.isGliding ? 6.5 : player.isWallRunning ? 2.5 : 27.5;
+            const grav = (player.isGliding ? 6.5 : player.isWallRunning ? 2.5 : 27.5) * localGravMult;
             player.vy -= grav * subDt;
             if (player.isGliding) {
-              player.vy = Math.max(player.vy, -7.5);
+              player.vy = Math.max(player.vy, -7.5 * Math.max(0.35, localGravMult));
               player.vx += wishX * 28 * subDt;
               player.vz += wishZ * 28 * subDt;
             } else {
@@ -1251,27 +3553,298 @@ export function createGameEngine(
         }
 
         // Skyline Wind Tunnel Turbo Boost
-        for (const wt of city.windTunnels) {
-          const px = player.x - wt.start.x;
-          const py = player.y - wt.start.y;
-          const pz = player.z - wt.start.z;
-          const along = px * wt.dir.x + py * wt.dir.y + pz * wt.dir.z;
-          if (along >= 0 && along <= wt.length) {
-            const perpSq =
-              (px - wt.dir.x * along) ** 2 +
-              (py - wt.dir.y * along) ** 2 +
-              (pz - wt.dir.z * along) ** 2;
-            if (perpSq < wt.radius * wt.radius) {
-              player.vx += wt.dir.x * 95 * subDt;
-              player.vy += wt.dir.y * 95 * subDt;
-              player.vz += wt.dir.z * 95 * subDt;
+        if (!inSpace && earthMode === 'horizon_city') {
+          for (const wt of city.windTunnels) {
+            const px = player.x - wt.start.x;
+            const py = player.y - wt.start.y;
+            const pz = player.z - wt.start.z;
+            const along = px * wt.dir.x + py * wt.dir.y + pz * wt.dir.z;
+            if (along >= 0 && along <= wt.length) {
+              const perpSq =
+                (px - wt.dir.x * along) ** 2 +
+                (py - wt.dir.y * along) ** 2 +
+                (pz - wt.dir.z * along) ** 2;
+              if (perpSq < wt.radius * wt.radius) {
+                player.vx += wt.dir.x * 95 * subDt;
+                player.vy += wt.dir.y * 95 * subDt;
+                player.vz += wt.dir.z * 95 * subDt;
+              }
+            }
+          }
+        }
+
+        // Track free-fall duration & peak vertical speed for fall-scaled impact explosions & craters
+        if (
+          !player.grounded &&
+          !player.isFlying &&
+          !player.isGliding &&
+          !player.isSwinging &&
+          !player.isWallRunning &&
+          !(inSpace && !planetaryWorld.isActive()) &&
+          player.vy < -2
+        ) {
+          player.fallDuration += subDt;
+          player.peakFallSpeed = Math.max(player.peakFallSpeed, -player.vy);
+        } else if (player.isFlying || player.isGliding || player.isSwinging || player.isWallRunning || (inSpace && !planetaryWorld.isActive())) {
+          player.fallDuration = 0;
+          player.peakFallSpeed = 0;
+        }
+
+        // Pre-collision Swing/Flight/Sprint Window-Breach Check:
+        // Shatters breakable glass BEFORE Rapier stops Cel so you can swing straight through any window into the interior!
+        const preSpeed = Math.hypot(player.vx, player.vy, player.vz);
+        if (!inSpace && earthMode === 'horizon_city' && (player.isSwinging || preSpeed > 8.5 || player.meleeTimer > 0)) {
+          const predX = player.x + player.vx * subDt * 2.2;
+          const predY = player.y + 1.05 + player.vy * subDt * 1.4;
+          const predZ = player.z + player.vz * subDt * 2.2;
+          const reachXZ = player.isSwinging ? 3.8 : 2.9;
+          const reachY = player.isSwinging ? 3.1 : 2.4;
+          for (let gi = 0; gi < city.destructibles.length; gi++) {
+            const gp = city.destructibles[gi];
+            if (gp.destroyed || gp.kind !== 'glass') continue;
+            if (
+              (Math.abs(gp.x - predX) < reachXZ &&
+                Math.abs(gp.z - predZ) < reachXZ &&
+                Math.abs(gp.y - predY) < reachY) ||
+              (Math.abs(gp.x - player.x) < 2.6 &&
+                Math.abs(gp.z - player.z) < 2.6 &&
+                Math.abs(gp.y - (player.y + 1.0)) < 2.4)
+            ) {
+              damageDestructibleProp(gp, 999);
+              if (player.isSwinging) {
+                player.isSwinging = false;
+                player.rollTimer = 0.42;
+                setBanner('WINDOW BREACHED!', 1.15);
+              }
+            }
+          }
+        }
+
+        // Combo-4 Leap Two-Fist Meteor Slam downward crash acceleration
+        if (player.meleeSlamPending && player.meleeTimer <= 0.32) {
+          player.vy = Math.min(player.vy, -28);
+        }
+
+        // SPACE MODE PHYSICS: 0-G Free Flight, Black Hole 1/r^2 Pull, Planetary Landing & Earth Re-Entry Choice!
+        if (inSpace && !planetaryWorld.isActive() && !combat.singularityArenaActive) {
+          spaceReentryCooldown = Math.max(0, spaceReentryCooldown - subDt);
+          // Normal Cel suffocates in the vacuum of space (-1 HP/s); Dark Cel breathes effortlessly!
+          if (!darkCelActive && !cheats.godMode) {
+            player.hp = Math.max(0, player.hp - 1.0 * subDt);
+            if (player.hp <= 0) {
+              enterDyingPhase();
+              break;
+            }
+          }
+
+          const grav = cosmic.sampleGravityAndCollision(player.x, player.y, player.z);
+          nearestPlanetName = grav.nearestBody ? grav.nearestBody.name : null;
+          nearestPlanetIntegrity = grav.nearestBody ? Math.round(grav.nearestBody.integrity) : 100;
+          nearestPlanetSliced = grav.nearestBody ? grav.nearestBody.sliced : false;
+
+          // Relativistic gravity pulls toward massive bodies, while active outward flight thrusters can always escape!
+          let gWeight = player.isFlying ? 0.55 : 1.0;
+          if (player.isFlying && grav.nearestBody) {
+            const awayDot =
+              player.vx * grav.surfaceNormal.x +
+              player.vy * grav.surfaceNormal.y +
+              player.vz * grav.surfaceNormal.z;
+            if (awayDot > 15 || sprinting) {
+              gWeight = sprinting ? 0.2 : 0.35;
+            }
+          }
+          player.vx += grav.gx * gWeight * subDt;
+          player.vy += grav.gy * gWeight * subDt;
+          player.vz += grav.gz * gWeight * subDt;
+
+          if (!player.isFlying && grav.onSurface && grav.nearestBody) {
+            const surfN = grav.surfaceNormal;
+            const targetR = grav.nearestBody.radius + 0.9;
+            player.x = grav.nearestBody.pos.x + surfN.x * targetR;
+            player.y = grav.nearestBody.pos.y + surfN.y * targetR;
+            player.z = grav.nearestBody.pos.z + surfN.z * targetR;
+            const vn = player.vx * surfN.x + player.vy * surfN.y + player.vz * surfN.z;
+            if (vn < 0) {
+              player.vx -= surfN.x * vn;
+              player.vy -= surfN.y * vn;
+              player.vz -= surfN.z * vn;
+            }
+            if (jumpHeld) {
+              player.vx += surfN.x * 28;
+              player.vy += surfN.y * 28;
+              player.vz += surfN.z * 28;
+            }
+          } else if (
+            grav.nearestBody &&
+            grav.surfaceAltitude < 0.8 &&
+            !grav.nearestBody.sliced &&
+            grav.nearestBody.kind !== 'blackhole' &&
+            (!grav.nearestBody.canLand || spaceReentryCooldown > 0)
+          ) {
+            const surfN = grav.surfaceNormal;
+            const targetR = grav.nearestBody.radius + 1.4;
+            player.x = grav.nearestBody.pos.x + surfN.x * targetR;
+            player.y = grav.nearestBody.pos.y + surfN.y * targetR;
+            player.z = grav.nearestBody.pos.z + surfN.z * targetR;
+          }
+          player.grounded = false;
+
+          player.x += player.vx * subDt;
+          player.y += player.vy * subDt;
+          player.z += player.vz * subDt;
+
+          // Keep Cel inside expanded galactic cosmos bounds (beyond M33 Triangulum & M51 Whirlpool)
+          const rad = Math.hypot(player.x, player.y, player.z);
+          if (rad > 360000) {
+            const sc = 360000 / rad;
+            player.x *= sc;
+            player.y *= sc;
+            player.z *= sc;
+          }
+
+          if (spaceReentryCooldown <= 0 && grav.enteredSingularityHorizon) {
+            enterSingularityBossFight();
+            break;
+          } else if (grav.pulledIntoBlackHole && grav.nearestBody) {
+            // Physical event-horizon clamping & tidal shear (active thrusters & Shift-boost always break free!)
+            const b = grav.nearestBody;
+            const surfN = grav.surfaceNormal;
+            const minR = b.radius * 1.12;
+            player.x = b.pos.x + surfN.x * minR;
+            player.y = b.pos.y + surfN.y * minR;
+            player.z = b.pos.z + surfN.z * minR;
+            const vn = player.vx * surfN.x + player.vy * surfN.y + player.vz * surfN.z;
+            if (vn < 0) {
+              player.vx -= surfN.x * vn;
+              player.vy -= surfN.y * vn;
+              player.vz -= surfN.z * vn;
+            }
+            if (!cheats.godMode) {
+              player.hp = Math.max(1, player.hp - 12 * subDt);
+              damageFlash = Math.max(damageFlash, 0.45);
+            }
+            trauma = Math.min(0.85, trauma + 0.25 * subDt * 6);
+            setBanner(`${grav.nearestBlackHoleName || 'BLACK HOLE'} EVENT HORIZON — BOOST TO ESCAPE!`, 1.8);
+          } else if (spaceReentryCooldown <= 0 && grav.enteredEarthAtmosphere) {
+            earthEntryChoiceOpen = true;
+            clearInputs();
+            document.exitPointerLock?.();
+            emitHud();
+            break;
+          } else if (spaceReentryCooldown <= 0 && grav.landingCandidate) {
+            enterLandedPlanet(grav.landingCandidate);
+            break;
+          }
+          continue;
+        }
+
+        // SINGULARITY EVENT HORIZON ARENA PHYSICS
+        if (inSpace && combat.singularityArenaActive) {
+          player.x += player.vx * subDt;
+          player.z += player.vz * subDt;
+          const rArena = Math.hypot(player.x, player.z);
+          if (rArena > 102) {
+            player.x *= 102 / rArena;
+            player.z *= 102 / rArena;
+          }
+          player.y += player.vy * subDt;
+          const arenaFloor = 120000;
+          if (player.y <= arenaFloor + 0.04 && player.vy <= 0.1) {
+            player.y = arenaFloor;
+            player.vy = 0;
+            player.grounded = true;
+            if (player.isFlying && !jumpHeld && moveFwd <= 0) {
+              player.isFlying = false;
+            }
+          } else {
+            player.grounded = false;
+          }
+          continue;
+        }
+
+        // LANDED ALIEN PLANET SURFACE PHYSICS (Infinite Ridged Mountains, Craters & Diamond Rain!)
+        if (inSpace && planetaryWorld.isActive()) {
+          player.x += player.vx * subDt;
+          player.z += player.vz * subDt;
+          player.y += player.vy * subDt;
+          const pFloor = planetaryWorld.sampleHeight(player.x, player.z);
+          if (player.y <= pFloor + 0.04 && player.vy <= 0.1) {
+            player.y = pFloor;
+            player.vy = 0;
+            player.grounded = true;
+            if (player.isFlying && !jumpHeld && moveFwd <= 0) {
+              player.isFlying = false;
+            }
+          } else {
+            player.grounded = false;
+          }
+          if (player.y >= 540) {
+            returnToOrbitFromPlanet();
+            break;
+          }
+          continue;
+        }
+
+        // Head-On High-Speed Shift-Flight Swept Building Smash-Through BEFORE Rapier3D step!
+        // Ensures Cel never stalls on multi-box facade/pillar colliders while tearing straight through skyscrapers!
+        if (player.isFlying) {
+          const smash = computeFlightBuildingSmash(preSpeed, sprinting, darkCelActive);
+          if (smash.canSmash) {
+            const dxStep = player.vx * subDt;
+            const dyStep = player.vy * subDt;
+            const dzStep = player.vz * subDt;
+            const minX = Math.min(player.x, player.x + dxStep) - 0.8;
+            const maxX = Math.max(player.x, player.x + dxStep) + 0.8;
+            const minY = Math.min(player.y, player.y + dyStep) + 0.15;
+            const maxY = Math.max(player.y, player.y + dyStep) + 1.9;
+            const minZ = Math.min(player.z, player.z + dzStep) - 0.8;
+            const maxZ = Math.max(player.z, player.z + dzStep) + 0.8;
+            grid.queryAABB(minX, minY, minZ, maxX, maxY, maxZ, flightBoxQuery);
+            const hitBuildings = new Set<string>();
+            for (let fi = 0; fi < flightBoxQuery.length; fi++) {
+              const bx = flightBoxQuery[fi];
+              if (bx.tag !== 'glass' && bx.buildingId) {
+                hitBuildings.add(bx.buildingId);
+              }
+            }
+            if (hitBuildings.size > 0) {
+              for (const bid of hitBuildings) {
+                const dmgRes = handleBuildingDamage(
+                  bid,
+                  Math.max(smash.damage, 320),
+                  player.x,
+                  player.z,
+                  player.y + 1.1,
+                  'SUPERSONIC FLIGHT SHATTERED BUILDING!',
+                );
+                if (!dmgRes.sectionBroken && !dmgRes.collapsed) {
+                  handleBuildingDamage(bid, 9999, player.x, player.z, player.y + 1.1, 'SUPERSONIC FLIGHT SHATTERED BUILDING!');
+                }
+              }
+              if (flightSmashFxCd <= 0) {
+                flightSmashFxCd = 0.14;
+                sound.playBuildingSmash();
+                living.spawnShockwave(player.x, player.y + 1.0, player.z, smash.shockwaveRadius, darkCelActive ? 0xff1e56 : 0xc084fc);
+                destructionFx.spawnDebrisBurst(player.x, player.y + 1.0, player.z, 20, 0x94a3b8, 1.45);
+                trauma = Math.min(0.95, trauma + 0.38);
+              }
+              player.vx *= smash.speedRetain;
+              player.vy *= smash.speedRetain;
+              player.vz *= smash.speedRetain;
             }
           }
         }
 
         // Rust-compiled WebAssembly Rapier3D KinematicCharacterController movement!
+        // airborneMode disables snapToGround & autostep while swinging/airborne so high-speed swings NEVER snag or stutter!
         const prevVy = player.vy;
         const wasGrounded = player.grounded;
+        const airborneMode =
+          player.isSwinging ||
+          player.isFlying ||
+          !player.grounded ||
+          player.launchKickTimer > 0 ||
+          player.dropkickActive;
         const moveRes = rapier.moveCharacter(
           player.x,
           player.y,
@@ -1279,16 +3852,180 @@ export function createGameEngine(
           player.vx * subDt,
           player.vy * subDt,
           player.vz * subDt,
+          airborneMode,
         );
         player.x = moveRes.x;
         player.y = moveRes.y;
         player.z = moveRes.z;
 
+        // Solid Rooftop & Building Crown Anti-Clipping Guard during Flight:
+        // Ensures Cel never clips through building roofs, penthouses, domes, or caps!
+        if (player.isFlying && !sprinting) {
+          const halfR = 0.5;
+          const heroH = 1.82;
+          grid.queryAABB(
+            player.x - halfR,
+            player.y,
+            player.z - halfR,
+            player.x + halfR,
+            player.y + heroH,
+            player.z + halfR,
+            flightBoxQuery,
+          );
+          for (let fi = 0; fi < flightBoxQuery.length; fi++) {
+            const bx = flightBoxQuery[fi];
+            if (bx.tag === 'glass') continue;
+            const penX1 = player.x + halfR - bx.minX;
+            const penX2 = bx.maxX - (player.x - halfR);
+            const penY1 = player.y + heroH - bx.minY;
+            const penY2 = bx.maxY - player.y;
+            const penZ1 = player.z + halfR - bx.minZ;
+            const penZ2 = bx.maxZ - (player.z - halfR);
+            if (penX1 <= 0 || penX2 <= 0 || penY1 <= 0 || penY2 <= 0 || penZ1 <= 0 || penZ2 <= 0) continue;
+            const minPen = Math.min(penX1, penX2, penY1, penY2, penZ1, penZ2);
+            if (minPen === penY2) {
+              player.y = bx.maxY + 0.02;
+              if (player.vy < 0) player.vy = 0;
+              moveRes.grounded = true;
+            } else if (minPen === penY1) {
+              player.y = bx.minY - heroH - 0.02;
+              if (player.vy > 0) player.vy = 0;
+            } else if (minPen === penX1) {
+              player.x = bx.minX - halfR - 0.02;
+              if (player.vx > 0) player.vx = 0;
+            } else if (minPen === penX2) {
+              player.x = bx.maxX + halfR + 0.02;
+              if (player.vx < 0) player.vx = 0;
+            } else if (minPen === penZ1) {
+              player.z = bx.minZ - halfR - 0.02;
+              if (player.vz > 0) player.vz = 0;
+            } else {
+              player.z = bx.maxZ + halfR + 0.02;
+              if (player.vz < 0) player.vz = 0;
+            }
+          }
+        }
+
+        // Active Mid-Air Dropkick enemy/vehicle collision check
+        if (player.dropkickActive) {
+          const hitDrop = triggerMeleeImpactBurst(player.x, player.y + 0.8, player.z, 4.4, 66, 'dropkick');
+          if (hitDrop) {
+            player.dropkickActive = false;
+            player.vx *= 0.35;
+            player.vz *= 0.35;
+          }
+        }
+
+        // Solid Player-to-Vehicle OBB Collision (Cel stands on roofs & NEVER clips inside cars!)
+        let standingOnVehicle = false;
+        for (let vi = 0; vi < living.vehicles.length; vi++) {
+          const v = living.vehicles[vi];
+          if (v.hijacked) continue;
+          const dxV = player.x - v.x;
+          const dzV = player.z - v.z;
+          if (dxV * dxV + dzV * dzV > 36) continue;
+          const vRoof = v.kind === 'bus' ? 2.75 : 1.62;
+          if (player.y > v.y + vRoof + 0.35 || player.y + 1.8 < v.y) continue;
+
+          const cosY = Math.cos(v.yaw);
+          const sinY = Math.sin(v.yaw);
+          const localRight = dxV * cosY - dzV * sinY;
+          const localFwd = dxV * sinY + dzV * cosY;
+          const halfW = (v.kind === 'bus' ? 1.48 : 1.15) + 0.44;
+          const halfL = (v.kind === 'bus' ? 4.35 : 2.48) + 0.44;
+
+          if (Math.abs(localRight) < halfW && Math.abs(localFwd) < halfL) {
+            if (player.y >= v.y + vRoof - 0.55 && player.vy <= 0.5) {
+              player.y = v.y + vRoof;
+              player.vy = 0;
+              standingOnVehicle = true;
+            } else {
+              const penRight = halfW - Math.abs(localRight);
+              const penFwd = halfL - Math.abs(localFwd);
+              let pushR = 0;
+              let pushF = 0;
+              if (penRight < penFwd) {
+                pushR = (localRight >= 0 ? 1 : -1) * penRight;
+              } else {
+                pushF = (localFwd >= 0 ? 1 : -1) * penFwd;
+              }
+              const worldPushX = pushR * cosY + pushF * sinY;
+              const worldPushZ = -pushR * sinY + pushF * cosY;
+              player.x += worldPushX;
+              player.z += worldPushZ;
+              const pLen = Math.hypot(worldPushX, worldPushZ) || 1;
+              const nx = worldPushX / pLen;
+              const nz = worldPushZ / pLen;
+              const vn = player.vx * nx + player.vz * nz;
+              if (vn < 0) {
+                player.vx -= nx * vn;
+                player.vz -= nz * vn;
+              }
+            }
+          }
+        }
+        if (standingOnVehicle) {
+          moveRes.grounded = true;
+        }
+
+        // Targeted Bio-Slam homing leap detonation on arrival or landing!
+        if (bioSlamLeapTimer > 0) {
+          bioSlamLeapTimer = Math.max(0, bioSlamLeapTimer - subDt);
+          const distToSlam = Math.hypot(bioSlamLeapTarget.x - player.x, bioSlamLeapTarget.z - player.z);
+          if (distToSlam < 4.5 || moveRes.grounded || bioSlamLeapTimer <= 0) {
+            bioSlamLeapTimer = 0;
+            detonateBioSlamAt(player.x, player.y, player.z);
+            player.vx *= 0.25;
+            player.vz *= 0.25;
+          }
+        }
+
         if (moveRes.hitWall) {
-          const vn = player.vx * moveRes.wallNormalX + player.vz * moveRes.wallNormalZ;
-          if (vn < 0) {
-            player.vx -= moveRes.wallNormalX * vn;
-            player.vz -= moveRes.wallNormalZ * vn;
+          if (player.launchKickTimer > 0) {
+            triggerMeleeImpactBurst(player.x, player.y + 0.8, player.z, 7.2, player.launchKickDamage, 'launch_kick');
+            if (moveRes.hitBuildingId) {
+              handleBuildingDamage(moveRes.hitBuildingId, 95, player.x, player.z, player.y + 1.5);
+            }
+            player.launchKickTimer = 0;
+            player.launchKickTarget = null;
+            player.launchKickEnemy = null;
+            player.launchKickVehicle = null;
+          }
+
+          // High-Speed Shift-Flight Building Smash-Through!
+          let smashedThrough = false;
+          if (player.isFlying && moveRes.hitBuildingId) {
+            const smash = computeFlightBuildingSmash(preSpeed, sprinting, darkCelActive);
+            if (smash.canSmash) {
+              smashedThrough = true;
+              handleBuildingDamage(
+                moveRes.hitBuildingId,
+                smash.damage,
+                player.x,
+                player.z,
+                player.y + 1.1,
+                'SUPERSONIC FLIGHT SHATTERED BUILDING!',
+              );
+              sound.playBuildingSmash();
+              living.spawnShockwave(player.x, player.y + 1.0, player.z, smash.shockwaveRadius, darkCelActive ? 0xff1e56 : 0xc084fc);
+              destructionFx.spawnDebrisBurst(player.x, player.y + 1.0, player.z, 22, 0x94a3b8, 1.45);
+              trauma = Math.min(0.95, trauma + 0.42);
+              player.vx *= smash.speedRetain;
+              player.vy *= smash.speedRetain;
+              player.vz *= smash.speedRetain;
+              // Push slightly inward along flight velocity so high-speed smash bursts through the broken section
+              const spdNow = Math.hypot(player.vx, player.vz) || 1;
+              player.x += (player.vx / spdNow) * 1.65;
+              player.z += (player.vz / spdNow) * 1.65;
+            }
+          }
+
+          if (!smashedThrough) {
+            const vn = player.vx * moveRes.wallNormalX + player.vz * moveRes.wallNormalZ;
+            if (vn < 0) {
+              player.vx -= moveRes.wallNormalX * vn;
+              player.vz -= moveRes.wallNormalZ * vn;
+            }
           }
           if (sprinting && !player.isFlying && !player.isSwinging) {
             player.isWallRunning = true;
@@ -1300,21 +4037,125 @@ export function createGameEngine(
           player.isWallRunning = false;
         }
 
-        const surf = getRoadSurface(player.x, player.z);
-        if (!surf.onLand && player.y <= OCEAN_SURFACE_Y + 0.45) {
+        const surfFloor = getActiveEarthFloor(player.x, player.z);
+        if (earthMode === 'horizon_city' && !surfFloor.solid && player.y <= OCEAN_SURFACE_Y + 0.45) {
           player.y = OCEAN_SURFACE_Y + 0.45;
           player.vy = Math.max(0, player.vy);
           player.isFlying = true;
           player.grounded = false;
+          player.fallDuration = 0;
+          player.peakFallSpeed = 0;
+        } else if (earthMode === 'procedural_earth' && !surfFloor.solid && player.y <= 0.45) {
+          player.y = 0.45;
+          player.vy = Math.max(0, player.vy);
+          player.isFlying = true;
+          player.grounded = false;
+          player.fallDuration = 0;
+          player.peakFallSpeed = 0;
         } else if (moveRes.grounded && player.vy <= 0.1) {
-          if (!wasGrounded && prevVy < -24) {
-            // Heavy superhero crater shockwave landing!
-            living.spawnShockwave(player.x, player.y, player.z, 9.5, 0xc084fc);
-            destructionFx.spawnExplosion(player.x, player.y + 0.25, player.z, 1.05, 0xc084fc);
-            destructionFx.addTrauma(0.45);
-            sound.playBioSlam();
-            trauma = Math.min(1, trauma + 0.35);
-            living.panicPedestriansNear(player.x, player.z, 26);
+          if (!wasGrounded) {
+            const impactSpd = Math.max(player.peakFallSpeed, -prevVy);
+            const imp = computeFallImpact(player.fallDuration, impactSpd);
+            player.fallDuration = 0;
+            player.peakFallSpeed = 0;
+
+            if (player.meleeSlamPending) {
+              player.meleeSlamPending = false;
+              triggerMeleeImpactBurst(player.x, player.y, player.z, 12.5, 96, 'slam');
+              player.fallDuration = 0;
+              player.peakFallSpeed = 0;
+              player.landTimer = 0.22;
+            } else if (player.dropkickActive) {
+              player.dropkickActive = false;
+              triggerMeleeImpactBurst(player.x, player.y + 0.3, player.z, 6.2, 66, 'dropkick');
+              player.fallDuration = 0;
+              player.peakFallSpeed = 0;
+              player.rollTimer = 0.32;
+            } else if (imp.tier !== 'none') {
+              // Carve permanent 3D street crater scaled by fall height & velocity!
+              if (earthMode === 'horizon_city' && surfFloor.solid && !surfFloor.onBridge) {
+                spawnGroundCrater(player.x, surfFloor.y, player.z, imp.craterRadius, imp.craterDepth);
+              }
+              const ringColor = imp.tier === 'meteor' ? 0xff3b5c : imp.tier === 'heavy' ? 0xf97316 : 0xc084fc;
+              living.spawnShockwave(player.x, player.y + 0.12, player.z, imp.shockwaveRadius, ringColor);
+              destructionFx.spawnExplosion(player.x, player.y + 0.3, player.z, imp.explosionPower, ringColor);
+              destructionFx.spawnDebrisBurst(
+                player.x,
+                player.y + 0.4,
+                player.z,
+                imp.tier === 'meteor' ? 32 : imp.tier === 'heavy' ? 20 : 10,
+                0x64748b,
+                imp.explosionPower,
+              );
+              destructionFx.addTrauma(imp.trauma, imp.tier === 'meteor' ? 0.06 : 0.035);
+              trauma = Math.min(1, trauma + imp.trauma);
+              sound.playBioSlam();
+              if (imp.tier === 'heavy' || imp.tier === 'meteor') {
+                sound.playExplosion();
+              }
+              living.panicPedestriansNear(
+                player.x,
+                player.z,
+                imp.shockwaveRadius * 2.2,
+                imp.tier !== 'light',
+                imp.tier === 'meteor',
+              );
+
+              if (imp.tier === 'heavy' || imp.tier === 'meteor') {
+                for (const e of combat.enemies) {
+                  if (e.dead || e.koTimer > 0) continue;
+                  if (Math.hypot(e.x - player.x, e.z - player.z) < imp.knockbackRadius) {
+                    const res = combat.applyAttackToEnemy(
+                      e,
+                      withCheatDmg(imp.tier === 'meteor' ? 165 : 85),
+                      'bio_slam',
+                      player.x,
+                      player.z,
+                      save.upgrades,
+                    );
+                    if (res.scoreGain > 0) addScore(res.scoreGain, 5);
+                    if (res.killed) markEnemyKilled();
+                  }
+                }
+                for (const v of living.vehicles) {
+                  if (v.hijacked || v.destroyed) continue;
+                  const vdx = v.x - player.x;
+                  const vdz = v.z - player.z;
+                  const vd = Math.hypot(vdx, vdz) || 1;
+                  if (vd < imp.knockbackRadius) {
+                    const boom = living.damageVehicle(
+                      v,
+                      imp.tier === 'meteor' ? 130 : 75,
+                      (vdx / vd) * (imp.tier === 'meteor' ? 28 : 17),
+                      imp.tier === 'meteor' ? 15 : 9,
+                      (vdz / vd) * (imp.tier === 'meteor' ? 28 : 17),
+                    );
+                    if (boom) destructionFx.spawnExplosion(v.x, v.y + 0.8, v.z, 1.5);
+                  }
+                }
+                for (const p of city.destructibles) {
+                  if (p.destroyed) continue;
+                  if (Math.hypot(p.x - player.x, p.z - player.z) < imp.knockbackRadius * 0.9) {
+                    damageDestructibleProp(p, imp.tier === 'meteor' ? 180 : 90);
+                  }
+                }
+                for (const b of city.buildings) {
+                  if (b.collapsed) continue;
+                  if (Math.hypot(b.x - player.x, b.z - player.z) < Math.max(b.w, b.d) * 0.65 + imp.knockbackRadius * 0.65) {
+                    handleBuildingDamage(b.id, imp.buildingDamage, player.x, player.z, player.y + 1);
+                  }
+                }
+                setBanner(
+                  imp.tier === 'meteor' ? 'ORBITAL METEOR CRATER IMPACT!' : 'SEISMIC CRATER LANDING!',
+                  2.2,
+                );
+                addScore(imp.tier === 'meteor' ? 650 : 220, imp.tier === 'meteor' ? 12 : 4);
+              }
+              player.landTimer = imp.tier === 'light' ? 0.22 : 0.4;
+            } else if (impactSpd > 10.5 && Math.hypot(player.vx, player.vz) > 8.5) {
+              // Sketchbook momentum drop-roll on fast agile landings!
+              player.rollTimer = 0.44;
+            }
           }
           player.grounded = true;
           player.vy = 0;
@@ -1325,10 +4166,49 @@ export function createGameEngine(
           player.grounded = false;
         }
 
-        // World outer ocean soft boundary
-        player.x = THREE.MathUtils.clamp(player.x, -760, 760);
-        player.z = THREE.MathUtils.clamp(player.z, -420, 700);
-        player.y = Math.min(340, player.y);
+        // World outer ocean soft boundary (Horizon City has island bounds; Procedural Earth is boundless!)
+        if (earthMode === 'horizon_city') {
+          player.x = THREE.MathUtils.clamp(player.x, -760, 760);
+          player.z = THREE.MathUtils.clamp(player.z, -740, 720);
+        } else if (
+          earthMode === 'procedural_earth' &&
+          !proceduralEdgePromptDismissed &&
+          !proceduralEdgePromptOpen &&
+          Math.hypot(player.x, player.z) > 2200
+        ) {
+          proceduralEdgePromptOpen = true;
+          clearInputs();
+          document.exitPointerLock?.();
+          emitHud();
+          break;
+        }
+        // Seamless Atmosphere -> Space Cosmos breakthrough above Y = 540m (BOTH Normal Cel & Dark Cel!)
+        if (player.y >= 540) {
+          enterSpaceMode();
+          break;
+        }
+      }
+
+      // Fixed-timestep visual interpolation removes 60Hz aliasing jitter during high-speed swinging!
+      const interpAlpha = THREE.MathUtils.clamp(physicsAccum / FIXED_DT, 0, 1);
+      player.renderX = THREE.MathUtils.lerp(player.prevX, player.x, interpAlpha);
+      player.renderY = THREE.MathUtils.lerp(player.prevY, player.y, interpAlpha);
+      player.renderZ = THREE.MathUtils.lerp(player.prevZ, player.z, interpAlpha);
+
+      // Break through multi-floor glass windows effortlessly when sprinting, flying, swinging, or punching!
+      const smashSpeed = Math.hypot(player.vx, player.vy, player.vz);
+      if (smashSpeed > 10.5 || player.meleeTimer > 0) {
+        for (let i = 0; i < city.destructibles.length; i++) {
+          const p = city.destructibles[i];
+          if (p.destroyed || p.kind !== 'glass') continue;
+          if (
+            Math.abs(p.x - player.x) < 2.6 &&
+            Math.abs(p.z - player.z) < 2.6 &&
+            Math.abs(p.y - (player.y + 1.0)) < 2.3
+          ) {
+            damageDestructibleProp(p, 999);
+          }
+        }
       }
 
       // Rooftop Launch Pads
@@ -1341,15 +4221,17 @@ export function createGameEngine(
         }
       }
 
-      // Face movement direction (or lock-on / camera aim when firing Laser Eyes)
+      // Face movement direction (or lock-on / camera aim when firing Laser Eyes or Super Laser)
       const horizSpeed = Math.hypot(player.vx, player.vz);
-      if (player.laserActive) {
+      let yawDelta = 0;
+      if (player.laserActive || player.superLaserCharging || player.superLaserFireTimer > 0) {
         player.yaw = Math.atan2(camFwdX, camFwdZ);
       } else if (horizSpeed > 0.8) {
         const targetYaw = Math.atan2(player.vx, player.vz);
         let diff = targetYaw - player.yaw;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
+        yawDelta = diff;
         player.yaw += diff * Math.min(1, dt * 12);
       }
 
@@ -1362,7 +4244,7 @@ export function createGameEngine(
         }
       }
 
-      // Sonic Boom Mach Cone threshold
+      // Supersonic Slipstream Boom threshold
       const totalSpeed = Math.hypot(player.vx, player.vy, player.vz);
       const isSonic = player.isFlying && totalSpeed > 44;
       if (isSonic && !player.sonicPlayed) {
@@ -1373,9 +4255,23 @@ export function createGameEngine(
         player.sonicPlayed = false;
       }
 
-      // Resolve hierarchical HeroAnimState
-      if (player.meleeTimer > 0) {
-        player.animState = player.meleeCombo === 1 ? 'melee_1' : player.meleeCombo === 2 ? 'melee_2' : 'melee_3';
+      // Resolve hierarchical Sketchbook + Superpower HeroAnimState
+      const speedDelta = horizSpeed - player.prevHorizSpeed;
+      player.prevHorizSpeed = horizSpeed;
+      if (player.superLaserFireTimer > 0) {
+        player.animState = 'super_laser_fire';
+      } else if (player.superLaserCharging) {
+        player.animState = 'super_laser_charge';
+      } else if (isHealing) {
+        player.animState = 'kneel_heal';
+      } else if (tkHold) {
+        player.animState = 'telekinesis';
+      } else if (player.launchKickTimer > 0) {
+        player.animState = 'melee_launch_kick';
+      } else if (player.meleeTimer > 0) {
+        player.animState = player.meleeAnimState;
+      } else if (player.meleeCharging && player.meleeChargeTime > 0.14) {
+        player.animState = 'melee_charge';
       } else if (player.isFlying) {
         player.animState = totalSpeed > 38 ? 'fly_boost' : totalSpeed > 9 ? 'fly_cruise' : 'fly_hover';
       } else if (player.isSwinging) {
@@ -1386,101 +4282,37 @@ export function createGameEngine(
         player.animState = 'glide';
       } else if (!player.grounded) {
         player.animState = player.vy > 1 ? 'jump_rise' : player.vy < -16 ? 'jump_fall_fast' : 'jump_fall';
-      } else if (horizSpeed > 9.5) {
-        player.animState = 'run';
-      } else if (horizSpeed > 0.8) {
-        player.animState = 'walk';
+      } else if (player.rollTimer > 0) {
+        player.animState = 'roll';
+      } else if (player.landTimer > 0) {
+        player.animState = 'land';
+      } else if (player.chargeTime > 0.14) {
+        player.animState = 'jump_crouch';
+      } else if (horizSpeed > 10.5) {
+        player.animState = speedDelta > 0.65 ? 'run_start' : 'run';
+      } else if (horizSpeed > 4.2 && moveLen < 0.08) {
+        player.animState = 'run_stop';
+      } else if (horizSpeed > 1.2) {
+        player.animState = speedDelta > 0.45 ? 'walk_start' : 'walk';
+      } else if (horizSpeed > 0.35 && moveLen < 0.08) {
+        player.animState = 'walk_stop';
+      } else if (Math.abs(yawDelta) > 0.25) {
+        player.animState = yawDelta > 0 ? 'idle_rotate_left' : 'idle_rotate_right';
       } else {
         player.animState = 'idle';
       }
     }
 
     // =========================================================================
-    // C. TWIN LASER EYES (HEAT VISION) — HERO SIGNATURE VILLAIN POWER!
+    // C. UPDATE CEL RIG POSE FIRST (GUARANTEES 0-FRAME LAG FOR EYE LASERS & SUPER LASER!)
     // =========================================================================
-    const laserHeld =
-      keysHeld.has(save.keybinds.laserEyes) ||
-      keysHeld.has('Digit4') ||
-      player.laserToggle;
-
-    if (player.laserOverheated) {
-      player.laserHeat = Math.max(0, player.laserHeat - dt * 26);
-      if (player.laserHeat <= 15) player.laserOverheated = false;
-      player.laserActive = false;
-      player.laserToggle = false;
-    } else if (laserHeld && !player.drivingVehicle && !player.pilotingHeli) {
-      player.laserActive = true;
-      player.laserHeat = Math.min(100, player.laserHeat + dt * (20 - save.upgrades.laserPower * 2.5));
-      if (player.laserHeat >= 100) {
-        player.laserOverheated = true;
-        player.laserActive = false;
-        player.laserToggle = false;
-        setBanner('LASER OPTICS OVERHEATED — COOLING', 1.4);
-      }
-    } else {
-      player.laserActive = false;
-      player.laserHeat = Math.max(0, player.laserHeat - dt * 34);
+    if (player.drivingVehicle || player.pilotingHeli) {
+      player.renderX = player.x;
+      player.renderY = player.y;
+      player.renderZ = player.z;
     }
-
-    if (player.laserActive) {
-      const aimHit = getAimTargetPoint(135);
-      const beamPower = 1 + save.upgrades.laserPower * 0.25;
-      villain.setLaserBeams(true, aimHit.point, beamPower);
-
-      player.laserTickAcc += dt;
-      if (player.laserTickAcc >= 0.08) {
-        player.laserTickAcc = 0;
-        // Scorch sparks & molten concrete chips at laser contact point
-        living.spawnBurst(aimHit.point.x, aimHit.point.y, aimHit.point.z, 5, 0xff2b57, 0.85, 0.8);
-        destructionFx.spawnDebrisBurst(aimHit.point.x, aimHit.point.y, aimHit.point.z, 3, 0xff5a24, 0.75);
-        destructionFx.addTrauma(0.06);
-        trauma = Math.min(0.45, trauma + 0.04);
-
-        if (aimHit.enemy) {
-          const res = combat.applyAttackToEnemy(aimHit.enemy, 24, 'laser_eyes', player.x, player.z, save.upgrades);
-          if (res.scoreGain > 0) addScore(res.scoreGain, 2);
-          if (res.killed) {
-            player.enemiesDefeated++;
-            destructionFx.spawnExplosion(aimHit.enemy.x, aimHit.enemy.y + 1, aimHit.enemy.z, 1.15, 0xff2b57);
-          }
-          if (res.feedback) setBanner(res.feedback, 1.5);
-        } else if (aimHit.vehicle) {
-          const boom = living.damageVehicle(aimHit.vehicle, 32, 0, 2, 0);
-          addScore(boom ? 380 : 35, boom ? 8 : 2);
-          if (boom) {
-            sound.playExplosion();
-            destructionFx.spawnExplosion(aimHit.vehicle.x, aimHit.vehicle.y + 0.8, aimHit.vehicle.z, 1.65);
-            setBanner('VEHICLE DETONATED BY LASER EYES!', 1.8);
-          }
-        } else if (aimHit.prop) {
-          damageDestructibleProp(aimHit.prop, 46 * beamPower);
-        } else if (aimHit.buildingId) {
-          if (city.damageBuilding(aimHit.buildingId, 34 * beamPower, player.x, player.z)) {
-            rapier.removeBuilding(aimHit.buildingId);
-            player.buildingsToppled++;
-            sound.playBuildingCollapse();
-            destructionFx.spawnExplosion(aimHit.point.x, Math.max(5, aimHit.point.y), aimHit.point.z, 2.35);
-            addScore(1800, 18);
-            setBanner('TOWER MELTED & COLLAPSED!', 2.8);
-          }
-        }
-        // Splash laser beam heat onto nearby destructible interior furniture/cores/hydrants
-        for (const p of city.destructibles) {
-          if (p.destroyed || p === aimHit.prop) continue;
-          if (Math.hypot(p.x - aimHit.point.x, p.y - aimHit.point.y, p.z - aimHit.point.z) < 3.2) {
-            damageDestructibleProp(p, 32 * beamPower);
-          }
-        }
-        living.panicPedestriansNear(aimHit.point.x, aimHit.point.z, 24);
-        living.panicPedestriansNear(player.x, player.z, 26);
-      }
-    } else {
-      villain.setLaserBeams(false, Scratch.v1, 1);
-    }
-
-    // Update rig position, chill suit animation, crouch-charge, visible swing hand & Verlet cape
-    villain.root.position.set(player.x, player.y, player.z);
-    const surfNow = getRoadSurface(player.x, player.z);
+    villain.root.position.set(player.renderX, player.renderY, player.renderZ);
+    const surfNow = getActiveEarthFloor(player.x, player.z);
     const totalSpd = Math.hypot(player.vx, player.vy, player.vz);
     villain.updateAnimation({
       dt,
@@ -1492,7 +4324,7 @@ export function createGameEngine(
       vz: player.vz,
       yaw: player.yaw,
       pitch: camPitch,
-      floorY: surfNow.onLand ? surfNow.y : OCEAN_SURFACE_Y,
+      floorY: surfNow.y,
       grounded: player.grounded,
       chargePct: Math.min(1, player.chargeTime / 0.85),
       isGliding: player.isGliding,
@@ -1503,27 +4335,427 @@ export function createGameEngine(
       laserActive: player.laserActive,
       meleeTimer: player.meleeTimer,
       swingSide: player.swingSide,
+      isHealing,
+      telekinesisTarget: tkHold ? tkHold.pos : null,
     });
     villain.setWebAnchor(player.isSwinging, player.webAnchor, player.swingSide);
 
-    // Update City collapse/birds (with explosive chain-reaction fireballs!), Living World & Combat AI
-    city.update(dt, elapsed, (x, y, z, count, color, explosive) => {
-      living.spawnBurst(x, y, z, count, color, 1.3, 1.5);
-      if (explosive) {
-        destructionFx.spawnExplosion(x, y, z, 1.75);
-      } else {
-        destructionFx.spawnDebrisBurst(x, y, z, Math.min(18, count), color, 1.15);
-      }
-    });
-    const notoriety = computeNotorietyStars(player.chaosHeat);
-    living.update(dt, elapsed, player.x, player.y, player.z, totalSpd, notoriety);
+    // =========================================================================
+    // D. SUPER LASER KAMEHAMEHA BEAM (HOLD LEFT/RIGHT ALT UNTIL RELEASED!)
+    //    DRAINS EXACTLY 1.1% OF MAX HP/SEC & ECLIPSES THE SKY WHILE FIRING!
+    //    IN SPACE: SLICES ENTIRE PLANETS CLEANLY IN HALF!
+    // =========================================================================
+    const isAltBound = save.keybinds.superLaser === 'AltLeft' || save.keybinds.superLaser === 'AltRight';
+    const superLaserKeyHeld =
+      keysHeld.has(save.keybinds.superLaser) ||
+      (isAltBound && (keysHeld.has('AltLeft') || keysHeld.has('AltRight'))) ||
+      mobileSuperLaserHeld;
 
-    // Spawn dynamic defense squads based on villain notoriety
-    squadSpawnAcc += dt;
-    if (squadSpawnAcc > 8.5 && notoriety >= 1) {
-      squadSpawnAcc = 0;
-      combat.spawnNotorietySquad(player.x, player.z, notoriety);
+    if (cheats.noCooldowns) {
+      player.cdSuperLaser = 0;
+      player.cdTendrils = 0;
+      player.cdBioSlam = 0;
+      player.cdDevastator = 0;
+      player.cdDodge = 0;
+      player.laserHeat = 0;
+      player.laserOverheated = false;
     }
+
+    const canChannelSuper =
+      !player.drivingVehicle && !player.pilotingHeli && (player.hp > 1.05 || cheats.godMode);
+
+    if (superLaserFiring && !superLaserKeyHeld && player.superLaserFireTimer <= 0) {
+      superLaserFiring = false;
+      villain.setSuperLaser('off', Scratch.v1, 0);
+    }
+
+    if (superLaserFiring && canChannelSuper && (superLaserKeyHeld || player.superLaserFireTimer > 0)) {
+      if (superLaserKeyHeld) {
+        // Keep beam alive continuously for as long as Alt / Super Beam key is held!
+        player.superLaserFireTimer = 0.16;
+      } else {
+        player.superLaserFireTimer = Math.max(0, player.superLaserFireTimer - dt);
+      }
+
+      // Drain 1.1% of max HP per second while firing (stop safely at 1 HP)
+      if (!cheats.godMode) {
+        const hpDrain = computeSuperLaserHealthDrain(player.maxHp, dt);
+        player.hp = Math.max(1, player.hp - hpDrain);
+        if (player.hp <= 1.05) {
+          superLaserFiring = false;
+          player.superLaserFireTimer = 0;
+          villain.setSuperLaser('off', Scratch.v1, 0);
+          setBanner('VITALITY DEPLETED — SUPER BEAM DISENGAGED!', 1.8);
+        }
+      }
+
+      superBeamDarken = Math.min(1, superBeamDarken + dt * 2.8);
+
+      if (superLaserFiring) {
+        if (inSpace && !planetaryWorld.isActive() && !combat.singularityArenaActive) {
+          const camDir = Scratch.v1.set(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
+          const cHit = cosmic.raycastBodies(camera.position, camDir, 85000);
+          const endPt = cHit ? cHit.point : camera.position.clone().addScaledVector(camDir, 42000);
+          villain.setSuperLaser('fire', endPt, 1.0);
+          player.superLaserTickAcc += dt;
+          if (player.superLaserTickAcc >= 0.14) {
+            player.superLaserTickAcc = 0;
+            trauma = Math.min(0.9, trauma + 0.15);
+            if (cHit) {
+              const sRes = cosmic.carvePlanetPolygon(cHit.body, cHit.point, darkCelActive ? 92 : 44, darkCelActive, camDir);
+              if (cHit.body.sliced && !countedSlicedPlanets.has(cHit.body.id)) {
+                countedSlicedPlanets.add(cHit.body.id);
+                advanceVillainProgress('slice_planets', 1, cHit.body.id);
+              }
+              if (cHit.body.shattered && !countedDestroyedPlanets.has(cHit.body.id)) {
+                countedDestroyedPlanets.add(cHit.body.id);
+                advanceVillainProgress('destroy_planets', 1, cHit.body.id);
+              }
+              if (sRes.message) setBanner(sRes.message, 2.8);
+              sound.playExplosion();
+            }
+          }
+        } else {
+          const superAim = getAimTargetPoint(900);
+          villain.setSuperLaser('fire', superAim.point, 1.0);
+          player.superLaserTickAcc += dt;
+          if (player.superLaserTickAcc >= 0.085) {
+            player.superLaserTickAcc = 0;
+            const pwr = (1 + save.upgrades.laserPower * 0.28) * (darkCelActive ? 2.1 : 1);
+            living.spawnBurst(superAim.point.x, superAim.point.y, superAim.point.z, 10, darkCelActive ? 0xff1e56 : 0x38bdf8, 1.4, 1.0);
+            destructionFx.spawnDebrisBurst(superAim.point.x, superAim.point.y, superAim.point.z, 6, 0xc084fc, 1.15);
+            trauma = Math.min(0.85, trauma + 0.09);
+            destructionFx.addTrauma(0.14);
+
+            if (superAim.enemy) {
+              const res = combat.applyAttackToEnemy(superAim.enemy, withCheatDmg(68 * pwr), 'super_laser', player.x, player.z, save.upgrades);
+              if (res.scoreGain > 0) addScore(res.scoreGain, 4);
+              if (res.killed) {
+                markEnemyKilled();
+                destructionFx.spawnExplosion(superAim.enemy.x, superAim.enemy.y + 1, superAim.enemy.z, 1.65, 0x38bdf8);
+              }
+              if (res.feedback) setBanner(res.feedback, 1.6);
+            } else if (superAim.heli) {
+              const downed = living.damageHelicopter(superAim.heli, withCheatDmg(125 * pwr));
+              if (downed) {
+                addScore(950, 12);
+                setBanner('HELICOPTER VAPORIZED BY CELESTIAL BEAM!', 2.0);
+              }
+            } else if (superAim.vehicle) {
+              const boom = living.damageVehicle(superAim.vehicle, 115 * pwr, 0, 8, 0);
+              addScore(boom ? 420 : 60, boom ? 7 : 2);
+              if (boom) {
+                sound.playExplosion();
+                destructionFx.spawnExplosion(superAim.vehicle.x, superAim.vehicle.y + 0.8, superAim.vehicle.z, 1.9, 0x38bdf8);
+              }
+            } else if (superAim.prop) {
+              damageDestructibleProp(superAim.prop, 150 * pwr);
+            } else if (superAim.buildingId) {
+              handleBuildingDamage(
+                superAim.buildingId,
+                650 * pwr,
+                superAim.point.x,
+                superAim.point.z,
+                superAim.point.y,
+                'CELESTIAL HYPER-BEAM OBLITERATED TOWER!',
+              );
+            } else if (!combat.singularityArenaActive) {
+              const surfBeam = getActiveEarthFloor(superAim.point.x, superAim.point.z);
+              if (surfBeam.solid && !surfBeam.onBridge && Math.abs(superAim.point.y - surfBeam.y) < 3.2) {
+                spawnGroundCrater(
+                  superAim.point.x,
+                  surfBeam.y,
+                  superAim.point.z,
+                  darkCelActive ? 4.4 : 2.9,
+                  darkCelActive ? 0.85 : 0.48,
+                );
+              }
+            }
+            // Massive splash AoE around hyper-beam impact!
+            for (const e of combat.enemies) {
+              if (e.dead || e.koTimer > 0 || e === superAim.enemy) continue;
+              if (Math.hypot(e.x - superAim.point.x, e.y - superAim.point.y, e.z - superAim.point.z) < 8.5) {
+                const res = combat.applyAttackToEnemy(e, withCheatDmg(46 * pwr), 'super_laser', player.x, player.z, save.upgrades);
+                if (res.scoreGain > 0) addScore(res.scoreGain, 3);
+                if (res.killed) markEnemyKilled();
+              }
+            }
+            living.panicPedestriansNear(superAim.point.x, superAim.point.z, 34, true);
+          }
+        }
+      }
+      if (!superLaserKeyHeld && player.superLaserFireTimer <= 0) {
+        superLaserFiring = false;
+        villain.setSuperLaser('off', Scratch.v1, 0);
+      }
+    } else if (superLaserKeyHeld && canChannelSuper) {
+      player.superLaserCharging = true;
+      player.superLaserCharge = Math.min(1, player.superLaserCharge + dt / (darkCelActive ? 0.36 : 0.52));
+      superBeamDarken = Math.min(0.65, superBeamDarken + dt * 1.4);
+      const aimNow =
+        inSpace && !planetaryWorld.isActive() && !combat.singularityArenaActive
+          ? camera.position.clone().addScaledVector(Scratch.v1.set(0, 0, -1).applyQuaternion(camera.quaternion).normalize(), 12000)
+          : getAimTargetPoint(900).point;
+      villain.setSuperLaser('charge', aimNow, player.superLaserCharge);
+      if (player.superLaserCharge >= 1.0) {
+        player.superLaserCharging = false;
+        player.superLaserCharge = 0;
+        superLaserFiring = true;
+        player.superLaserFireTimer = 0.25;
+        sound.playDevastator();
+        sound.playSonicBoom();
+        trauma = Math.min(1, trauma + 0.52);
+        setBanner(darkCelActive ? 'DARK CEL PLANET-SPLITTER HYPER-BEAM!' : 'CELESTIAL HYPER-BEAM — HOLD TO SUSTAIN!', 2.2);
+      }
+    } else {
+      player.superLaserCharging = false;
+      player.superLaserCharge = 0;
+      superLaserFiring = false;
+      player.superLaserFireTimer = 0;
+      superBeamDarken = Math.max(0, superBeamDarken - dt * 1.9);
+      villain.setSuperLaser('off', Scratch.v1, 0);
+    }
+
+    // =========================================================================
+    // E. TWIN LASER EYES (HEAT VISION) — IN SPACE CARVES 3D POLYGONS & SLICES PLANETS!
+    // =========================================================================
+    const laserHeld =
+      keysHeld.has(save.keybinds.laserEyes) ||
+      keysHeld.has('Digit4') ||
+      player.laserToggle ||
+      mobileLaserHeld;
+
+    if (player.laserOverheated && !cheats.noCooldowns) {
+      player.laserHeat = Math.max(0, player.laserHeat - dt * 26);
+      if (player.laserHeat <= 15) player.laserOverheated = false;
+      player.laserActive = false;
+      player.laserToggle = false;
+    } else if (
+      laserHeld &&
+      !player.drivingVehicle &&
+      !player.pilotingHeli &&
+      !player.superLaserCharging &&
+      player.superLaserFireTimer <= 0
+    ) {
+      player.laserActive = true;
+      if (!cheats.noCooldowns && !darkCelActive) {
+        player.laserHeat = Math.min(100, player.laserHeat + dt * Math.max(4, 20 - save.upgrades.laserPower * 1.6));
+        if (player.laserHeat >= 100) {
+          player.laserOverheated = true;
+          player.laserActive = false;
+          player.laserToggle = false;
+          setBanner('LASER OPTICS OVERHEATED — COOLING', 1.4);
+        }
+      } else {
+        player.laserHeat = Math.max(0, player.laserHeat - dt * 40);
+      }
+    } else {
+      player.laserActive = false;
+      player.laserHeat = Math.max(0, player.laserHeat - dt * 34);
+    }
+
+    if (player.laserActive) {
+      const beamPower = (1 + save.upgrades.laserPower * 0.25) * (darkCelActive ? 1.85 : 1);
+      if (inSpace && !planetaryWorld.isActive() && !combat.singularityArenaActive) {
+        const camDir = Scratch.v1.set(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
+        const cHit = cosmic.raycastBodies(camera.position, camDir, 85000);
+        const targetPt = cHit ? cHit.point : camera.position.clone().addScaledVector(camDir, 32000);
+        villain.setLaserBeams(true, targetPt, beamPower);
+        player.laserTickAcc += dt;
+        if (player.laserTickAcc >= 0.08) {
+          player.laserTickAcc = 0;
+          if (cHit) {
+            const carve = cosmic.carvePlanetPolygon(cHit.body, cHit.point, darkCelActive ? 68 : 28, darkCelActive, camDir);
+            if (cHit.body.sliced && !countedSlicedPlanets.has(cHit.body.id)) {
+              countedSlicedPlanets.add(cHit.body.id);
+              advanceVillainProgress('slice_planets', 1, cHit.body.id);
+            }
+            if (cHit.body.shattered && !countedDestroyedPlanets.has(cHit.body.id)) {
+              countedDestroyedPlanets.add(cHit.body.id);
+              advanceVillainProgress('destroy_planets', 1, cHit.body.id);
+            }
+            trauma = Math.min(0.6, trauma + 0.06);
+            if (carve.message) {
+              setBanner(carve.message, 2.5);
+              sound.playExplosion();
+            }
+          }
+        }
+      } else {
+        const aimHit = getAimTargetPoint(750);
+        villain.setLaserBeams(true, aimHit.point, beamPower);
+
+        player.laserTickAcc += dt;
+        if (player.laserTickAcc >= 0.08) {
+          player.laserTickAcc = 0;
+          const dmgMult = darkCelActive ? 2.1 : 1;
+          living.spawnBurst(aimHit.point.x, aimHit.point.y, aimHit.point.z, 5, 0xff2b57, 0.85, 0.8);
+          destructionFx.spawnDebrisBurst(aimHit.point.x, aimHit.point.y, aimHit.point.z, 3, 0xff5a24, 0.75);
+          destructionFx.addTrauma(0.06);
+          trauma = Math.min(0.45, trauma + 0.04);
+
+          if (aimHit.enemy) {
+            const res = combat.applyAttackToEnemy(aimHit.enemy, withCheatDmg(24 * dmgMult), 'laser_eyes', player.x, player.z, save.upgrades);
+            if (res.scoreGain > 0) addScore(res.scoreGain, 2);
+            if (res.killed) {
+              markEnemyKilled();
+              destructionFx.spawnExplosion(aimHit.enemy.x, aimHit.enemy.y + 1, aimHit.enemy.z, 1.15, 0xff2b57);
+            }
+            if (res.feedback) setBanner(res.feedback, 1.5);
+          } else if (aimHit.heli) {
+            const downed = living.damageHelicopter(aimHit.heli, 36 * beamPower * dmgMult);
+            addScore(downed ? 900 : 35, downed ? 12 : 2);
+            if (downed) {
+              sound.playExplosion();
+              destructionFx.spawnExplosion(aimHit.heli.x, aimHit.heli.y, aimHit.heli.z, 2.1, 0xff3b5c);
+              setBanner('PATROL HELICOPTER SHOT DOWN!', 2.0);
+            }
+          } else if (aimHit.vehicle) {
+            const boom = living.damageVehicle(aimHit.vehicle, 32 * dmgMult, 0, 2, 0);
+            addScore(boom ? 380 : 35, boom ? 8 : 2);
+            if (boom) {
+              sound.playExplosion();
+              destructionFx.spawnExplosion(aimHit.vehicle.x, aimHit.vehicle.y + 0.8, aimHit.vehicle.z, 1.65);
+              setBanner('VEHICLE DETONATED BY LASER EYES!', 1.8);
+            }
+          } else if (aimHit.prop) {
+            damageDestructibleProp(aimHit.prop, 46 * beamPower);
+          } else if (aimHit.buildingId) {
+            handleBuildingDamage(
+              aimHit.buildingId,
+              34 * beamPower,
+              aimHit.point.x,
+              aimHit.point.z,
+              aimHit.point.y,
+              'TOWER MELTED & COLLAPSED!',
+            );
+          }
+          for (const p of city.destructibles) {
+            if (p.destroyed || p === aimHit.prop) continue;
+            if (Math.hypot(p.x - aimHit.point.x, p.y - aimHit.point.y, p.z - aimHit.point.z) < 3.4) {
+              damageDestructibleProp(p, 32 * beamPower);
+            }
+          }
+          living.panicPedestriansNear(aimHit.point.x, aimHit.point.z, 24);
+          living.panicPedestriansNear(player.x, player.z, 26);
+        }
+      }
+    } else {
+      villain.setLaserBeams(false, Scratch.v1, 1);
+    }
+
+    // In Space Mode: update Cosmic Sandbox or Landed Planetary World cleanly for silky 60 FPS!
+    if (inSpace && !planetaryWorld.isActive() && !combat.singularityArenaActive) {
+      cosmic.update(dt, elapsed, Scratch.v2.set(player.x, player.y, player.z));
+      for (const b of cosmic.bodies) {
+        if (b.sliced && !countedSlicedPlanets.has(b.id)) {
+          countedSlicedPlanets.add(b.id);
+          advanceVillainProgress('slice_planets', 1, b.id);
+        }
+        if (b.shattered && !countedDestroyedPlanets.has(b.id)) {
+          countedDestroyedPlanets.add(b.id);
+          advanceVillainProgress('destroy_planets', 1, b.id);
+        }
+      }
+      return;
+    }
+    if (planetaryWorld.isActive()) {
+      craters.update(dt);
+      planetaryWorld.update(dt, elapsed, player.x, player.y, player.z);
+      return;
+    }
+    if (earthMode === 'procedural_earth' && !combat.singularityArenaActive) {
+      craters.update(dt);
+      proceduralEarth.update(dt, player.x, player.z);
+      return;
+    }
+
+    const notoriety = computeNotorietyStars(player.chaosHeat);
+    if (!combat.singularityArenaActive) {
+      // Update City collapse/birds, Living World & Combat AI
+      city.update(
+        dt,
+        elapsed,
+        (x, y, z, count, color, explosive) => {
+          living.spawnBurst(x, y, z, count, color, 1.3, 1.5);
+          if (explosive) {
+            destructionFx.spawnExplosion(x, y, z, 1.75);
+          } else {
+            destructionFx.spawnDebrisBurst(x, y, z, Math.min(18, count), color, 1.15);
+          }
+        },
+        player.x,
+        player.z,
+      );
+      living.update(
+        dt,
+        elapsed,
+        player.x,
+        player.y,
+        player.z,
+        totalSpd,
+        notoriety,
+        (sx, sz) => {
+          combat.spawnSnitchResponse(sx, sz, notoriety);
+          setBanner('WITNESS CALLED POLICE! TACTICAL SQUAD INBOUND!', 2.4);
+        },
+        (ex, ey, ez, colorHex) => {
+          sound.playExplosion();
+          destructionFx.spawnExplosion(ex, ey + 0.9, ez, 2.05, 0xff5a24);
+          destructionFx.spawnCarExplosionParts(ex, ey + 0.8, ez, colorHex);
+          living.spawnShockwave(ex, Math.max(0.2, ey), ez, 16, 0xff5a24);
+          const surfEx = getRoadSurface(ex, ez);
+          if (surfEx.onLand && !surfEx.onBridge) {
+            spawnGroundCrater(ex, surfEx.y, ez, 3.8, 0.82);
+          }
+          trauma = Math.min(0.95, trauma + 0.48);
+        },
+      );
+      miniTasks.update(
+        dt,
+        elapsed,
+        player.x,
+        player.y,
+        player.z,
+        (idx, total) => {
+          sound.playJump(false);
+          addScore(180, 1);
+          setBanner(`CHECKPOINT ${idx}/${total}`, 1.2);
+        },
+        (ev) => {
+          addScore(ev.score, 0);
+          const serviceRes = applyActOfService(player.chaosHeat);
+          player.chaosHeat = serviceRes.nextHeat;
+          persistSaveData(save);
+          sound.playBioSlam();
+          setBanner(
+            `SIDE QUEST COMPLETE: ${ev.task.title.toUpperCase()} (${ev.elapsedSec.toFixed(1)}s · +${ev.score})`,
+            3.4,
+          );
+        },
+        (failedTask) => {
+          setBanner(`TIME EXPIRED: ${failedTask.title.toUpperCase()}`, 2.2);
+        },
+      );
+
+      // Spawn dynamic defense squads & police interceptors based on villain notoriety
+      squadSpawnAcc += dt;
+      if (squadSpawnAcc > 9.5 && notoriety >= 1) {
+        squadSpawnAcc = 0;
+        combat.spawnNotorietySquad(player.x, player.z, notoriety);
+      }
+      if (earthMode === 'horizon_city' && notoriety >= 1) {
+        copInterceptorCd -= dt;
+        if (copInterceptorCd <= 0) {
+          copInterceptorCd = Math.max(4.5, 11.5 - notoriety * 1.4);
+          living.spawnPoliceInterceptor(player.x, player.z, (sx, sz) => {
+            combat.spawnSnitchResponse(sx, sz, notoriety);
+            setBanner('POLICE INTERCEPTOR SQUAD DEPLOYED!', 2.0);
+          });
+        }
+      }
+    }
+    craters.update(dt);
 
     combat.update({
       dt,
@@ -1532,8 +4764,10 @@ export function createGameEngine(
       playerY: player.y,
       playerZ: player.z,
       playerParryActive: player.parryTimer > 0,
-      playerInvuln: player.invulnTimer > 0,
+      playerInvuln: player.invulnTimer > 0 || cheats.godMode,
+      notoriety,
       onPlayerHit: (dmg, parried, attacker) => {
+        player.outOfCombatTimer = 0;
         if (parried) {
           parryFlash = 1.0;
           hitstopTimer = 0.065;
@@ -1545,27 +4779,75 @@ export function createGameEngine(
           }
           return;
         }
-        player.hp = Math.max(0, player.hp - dmg);
+
+        // Prototype 2 Temporary Vehicle Armor: Vehicle absorbs all damage until it explodes!
+        if (player.drivingVehicle) {
+          const v = player.drivingVehicle;
+          trauma = Math.min(0.85, trauma + 0.25);
+          sound.playHurt();
+          const boom = living.damageVehicle(v, dmg * 1.15, 0, 0, 0);
+          if (boom) {
+            destructionFx.spawnExplosion(v.x, v.y + 0.9, v.z, 2.1, 0xff3b5c);
+            sound.playExplosion();
+            exitVehicleIfAny();
+            player.invulnTimer = 1.45;
+            setBanner('VEHICLE ARMOR DESTROYED — EJECTED!', 2.2);
+          } else {
+            setBanner(`VEHICLE ARMOR ABSORBED HIT (${Math.round(v.hp)}/${v.maxHp})`, 1.1);
+          }
+          return;
+        }
+        if (player.pilotingHeli) {
+          const h = player.pilotingHeli;
+          trauma = Math.min(0.85, trauma + 0.25);
+          sound.playHurt();
+          const downed = living.damageHelicopter(h, dmg * 1.25);
+          if (downed) {
+            destructionFx.spawnExplosion(h.x, h.y, h.z, 2.4, 0xff3b5c);
+            sound.playExplosion();
+            exitVehicleIfAny();
+            player.invulnTimer = 1.5;
+            setBanner('HELICOPTER DESTROYED — EJECTED INTO FLIGHT!', 2.2);
+          } else {
+            setBanner(`HELI ARMOR ABSORBED HIT (${Math.round(h.hp)}/${h.maxHp})`, 1.1);
+          }
+          return;
+        }
+
+        let finalDmg = dmg;
+        if (isHealing) {
+          finalDmg = dmg * 2.0;
+          isHealing = false;
+          parryHoldSec = 0;
+          setBanner('AMBUSHED WHILE HEALING — 2X DAMAGE!', 2.2);
+        }
+        player.hp = Math.max(0, player.hp - finalDmg);
         damageFlash = 1.0;
         trauma = Math.min(1, trauma + 0.45);
         sound.playHurt();
         if (player.hp <= 0) {
-          phase = 'gameover';
-          document.exitPointerLock?.();
-          syncBodyDataset();
-          emitHud();
+          enterDyingPhase();
         }
       },
       onMissionComplete: (mission) => {
-        addScore(mission.rewardScore, 20);
+        addScore(mission.rewardScore, 14);
+        if (mission.bossKind === 'boss_singularity') {
+          startSingularityEndingCutscene();
+          return;
+        }
         if (!save.completedMissions.includes(mission.id)) {
           save.completedMissions.push(mission.id);
           persistSaveData(save);
         }
-        setBanner(`CONQUEST COMPLETE: ${mission.title} (+${mission.rewardScore})`, 3.5);
+        // Defeating SHADOW CEL triggers the live 3D Absorption Cutscene -> DARK CEL transformation!
+        if (mission.bossKind === 'boss_shadow_cel') {
+          startAbsorptionCutscene(mission.spawnX, Math.max(0.5, player.y), mission.spawnZ);
+          return;
+        }
+        setBanner(`CONQUEST COMPLETE: ${mission.title}`, 3.5);
         const next = combat.missions.find((m) => !m.completed);
         if (next) {
-          combat.startMission(next.id);
+          combat.startMission(next.id, false);
         } else {
           phase = 'victory';
           document.exitPointerLock?.();
@@ -1609,60 +4891,125 @@ export function createGameEngine(
       return;
     }
 
+    if (phase === 'cutscene') {
+      const prog = THREE.MathUtils.clamp(cutsceneTimer / Math.max(0.01, cutsceneDuration), 0, 1);
+      if (cutsceneVariant === 'singularity_ending') {
+        const orbitAngle = player.yaw + 0.35 + prog * Math.PI * 2.1;
+        const dist = 5.4 + prog * 18.0;
+        const camH = 1.8 + Math.sin(prog * Math.PI) * 5.2 + prog * 3.6;
+        const tx = player.renderX + Math.sin(orbitAngle) * dist;
+        const ty = player.renderY + camH;
+        const tz = player.renderZ + Math.cos(orbitAngle) * dist;
+        camPos.lerp(Scratch.v2.set(tx, ty, tz), Math.min(1, dt * 4.5));
+        camera.position.copy(camPos);
+        camera.lookAt(player.renderX, player.renderY + 1.4, player.renderZ);
+        return;
+      }
+      // Live 3D Orbital Camera around Cel absorbing Shadow Cel into Dark Cel!
+      const orbitAngle = player.yaw + 0.55 + prog * Math.PI * 1.45;
+      const dist = prog < 0.62 ? 6.8 - prog * 2.2 : 4.2 + (prog - 0.62) * 2.8;
+      const camH = prog < 0.62 ? 2.4 + prog * 1.5 : 1.7 + (prog - 0.62) * 2.6;
+      const tx = player.renderX + Math.sin(orbitAngle) * dist;
+      const ty = player.renderY + camH;
+      const tz = player.renderZ + Math.cos(orbitAngle) * dist;
+      camPos.lerp(Scratch.v2.set(tx, ty, tz), Math.min(1, dt * 6));
+      camera.position.copy(camPos);
+      camera.lookAt(player.renderX, player.renderY + 1.32, player.renderZ);
+      return;
+    }
+
+    if (phase === 'dying') {
+      // Dramatic GTA-style slow-mo pull-back & dutch tilt over fallen Cel!
+      const prog = THREE.MathUtils.clamp(1 - player.deathTimer / 2.15, 0, 1);
+      const pullDist = 5.5 + prog * 6.5;
+      const pullAngle = camYaw + prog * 0.45;
+      const tx = player.renderX + Math.sin(pullAngle) * pullDist;
+      const ty = player.renderY + 2.6 + prog * 3.8;
+      const tz = player.renderZ + Math.cos(pullAngle) * pullDist;
+      camPos.lerp(Scratch.v2.set(tx, ty, tz), Math.min(1, dt * 4.5));
+      camera.position.copy(camPos);
+      camera.lookAt(player.renderX, player.renderY + 0.55, player.renderZ);
+      camera.rotation.z += prog * 0.14;
+      return;
+    }
+
     if (player.photoMode) {
       rctx.photoControls.target.set(player.x, player.y + 1.2, player.z);
       rctx.photoControls.update();
       return;
     }
 
-    // Soft lock-on camera assist
-    if (combat.lockedTarget && !combat.lockedTarget.dead && combat.lockedTarget.koTimer <= 0) {
-      const dx = combat.lockedTarget.x - player.x;
-      const dz = combat.lockedTarget.z - player.z;
+    // Soft lock-on camera assist (supports enemies AND patrol helicopters!)
+    const lockPos =
+      combat.lockedTarget && !combat.lockedTarget.dead && combat.lockedTarget.koTimer <= 0
+        ? combat.lockedTarget
+        : player.lockedHeli && !player.lockedHeli.destroyed && !player.lockedHeli.hijacked
+          ? player.lockedHeli
+          : null;
+    if (lockPos) {
+      const dx = lockPos.x - player.x;
+      const dz = lockPos.z - player.z;
       const targetYaw = Math.atan2(-dx, -dz);
       let diff = targetYaw - camYaw;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
-      camYaw += diff * Math.min(1, dt * 6);
+      // Gentle lock-on assist only when target is reasonably in front so player can easily look away to untarget!
+      if (Math.abs(diff) < 0.85) {
+        camYaw += diff * Math.min(1, dt * 3.2);
+      }
     }
 
     const totalSpd = Math.hypot(player.vx, player.vy, player.vz);
-    const desiredFov = THREE.MathUtils.clamp(64 + (totalSpd - 14) * 0.35, 64, 84);
+    const baseFov = save.graphics.fov;
+    const desiredFov = THREE.MathUtils.clamp(baseFov + Math.max(0, totalSpd - 14) * 0.3, baseFov, Math.min(115, baseFov + 18));
     if (Math.abs(camera.fov - desiredFov) > 0.1) {
       camera.fov += (desiredFov - camera.fov) * Math.min(1, dt * 6);
       camera.updateProjectionMatrix();
     }
 
     if (player.isFirstPerson && !player.drivingVehicle && !player.pilotingHeli) {
-      camera.position.set(player.x, player.y + 1.66, player.z);
+      camera.position.set(player.renderX, player.renderY + 1.66, player.renderZ);
       Scratch.e1.set(-camPitch, camYaw, 0, 'YXZ');
       camera.quaternion.setFromEuler(Scratch.e1);
     } else {
-      const dist = player.pilotingHeli ? 14 : player.drivingVehicle ? 9.2 : player.isFlying ? 6.6 : 5.2;
-      const shoulderOffset = player.isFlying || player.drivingVehicle || player.pilotingHeli ? 0 : 0.58;
-      const anchorX = player.x + Math.cos(camYaw) * shoulderOffset;
-      const anchorY = player.y + (player.pilotingHeli ? 2.6 : 1.65);
-      const anchorZ = player.z - Math.sin(camYaw) * shoulderOffset;
+      const dist = player.pilotingHeli
+        ? 14
+        : player.drivingVehicle
+          ? 9.2
+          : player.isFlying
+            ? 6.6
+            : player.isSwinging
+              ? 6.4
+              : 5.2;
+      const shoulderOffset =
+        player.isFlying || player.isSwinging || player.drivingVehicle || player.pilotingHeli ? 0 : 0.58;
+      const anchorX = player.renderX + Math.cos(camYaw) * shoulderOffset;
+      const anchorY = player.renderY + (player.pilotingHeli ? 2.6 : 1.65);
+      const anchorZ = player.renderZ - Math.sin(camYaw) * shoulderOffset;
 
       const cosP = Math.cos(camPitch);
       let desX = anchorX + Math.sin(camYaw) * cosP * dist;
       let desY = anchorY + Math.sin(camPitch) * dist + 0.5;
       let desZ = anchorZ + Math.cos(camYaw) * cosP * dist;
 
-      // Wall pull-in raycast so camera never clips inside skyscrapers
-      const hit = grid.raycastSegment(anchorX, anchorY, anchorZ, desX, desY, desZ, 0.2, 0.2, 0.2);
-      if (hit) {
-        const pull = Math.max(0.18, hit.t - 0.08);
-        desX = anchorX + (desX - anchorX) * pull;
-        desY = anchorY + (desY - anchorY) * pull;
-        desZ = anchorZ + (desZ - anchorZ) * pull;
+      // Wall pull-in raycast & floor clamp on Earth / Landed Planets (skip in deep cosmic space!)
+      if (!inSpace || planetaryWorld.isActive()) {
+        if (!planetaryWorld.isActive()) {
+          const hit = grid.raycastSegment(anchorX, anchorY, anchorZ, desX, desY, desZ, 0.2, 0.2, 0.2);
+          if (hit) {
+            const pull = Math.max(0.18, hit.t - 0.08);
+            desX = anchorX + (desX - anchorX) * pull;
+            desY = anchorY + (desY - anchorY) * pull;
+            desZ = anchorZ + (desZ - anchorZ) * pull;
+          }
+        }
+
+        const floorCam = getActiveEarthFloor(desX, desZ).y + 0.65;
+        if (desY < floorCam) desY = floorCam;
       }
 
-      const surfCam = getRoadSurface(desX, desZ);
-      const floorCam = (surfCam.onLand ? surfCam.y : OCEAN_SURFACE_Y) + 0.65;
-      if (desY < floorCam) desY = floorCam;
-
-      const damp = 1 - Math.exp(-13 * dt);
+      const dampRate = player.isSwinging || player.launchKickTimer > 0 ? 22 : 13;
+      const damp = 1 - Math.exp(-dampRate * dt);
       camPos.lerp(Scratch.v2.set(desX, desY, desZ), damp);
       camLook.lerp(Scratch.v3.set(anchorX - Math.sin(camYaw) * 8, anchorY - Math.sin(camPitch) * 6, anchorZ - Math.cos(camYaw) * 8), damp);
 
@@ -1716,7 +5063,7 @@ export function createGameEngine(
     ctx.translate(cx, cy);
     ctx.rotate(camYaw);
 
-    // Draw 4 connected island landmasses
+    // Draw all 5 connected island landmasses (Midtown, Vice, Oakwood, Harbor, & Old Town North)
     const drawIsland = (minX: number, maxX: number, minZ: number, maxZ: number, fill: string) => {
       const x = (minX - player.x) * scale;
       const y = (minZ - player.z) * scale;
@@ -1727,12 +5074,15 @@ export function createGameEngine(
     drawIsland(350, 670, -225, 225, '#251c36');
     drawIsland(-670, -350, -225, 225, '#192924');
     drawIsland(-230, 230, 350, 620, '#222430');
+    drawIsland(-240, 240, -670, -350, '#2c221b');
 
-    // Connected Bridges
+    // Connected Bridges (East, West, South & North Old Town Bridge)
     ctx.fillStyle = '#4c5472';
     ctx.fillRect((220 - player.x) * scale, (-14 - player.z) * scale, 160 * scale, 28 * scale);
     ctx.fillRect((-380 - player.x) * scale, (-14 - player.z) * scale, 160 * scale, 28 * scale);
     ctx.fillRect((-15 - player.x) * scale, (220 - player.z) * scale, 30 * scale, 160 * scale);
+    ctx.fillStyle = '#8b6a3e';
+    ctx.fillRect((-14 - player.x) * scale, (-380 - player.z) * scale, 28 * scale, 160 * scale);
 
     // Major Avenues
     ctx.strokeStyle = 'rgba(148, 163, 184, 0.26)';
@@ -1749,6 +5099,18 @@ export function createGameEngine(
       ctx.lineTo((248 - player.x) * scale, (az - player.z) * scale);
       ctx.stroke();
     }
+    // Old Town Zhongzheng Road & Cross Streets
+    ctx.strokeStyle = 'rgba(245, 158, 11, 0.28)';
+    ctx.beginPath();
+    ctx.moveTo((0 - player.x) * scale, (-670 - player.z) * scale);
+    ctx.lineTo((0 - player.x) * scale, (-350 - player.z) * scale);
+    ctx.stroke();
+    for (const oz of [-485, -595]) {
+      ctx.beginPath();
+      ctx.moveTo((-180 - player.x) * scale, (oz - player.z) * scale);
+      ctx.lineTo((180 - player.x) * scale, (oz - player.z) * scale);
+      ctx.stroke();
+    }
 
     // Building footprints
     ctx.fillStyle = 'rgba(203, 213, 225, 0.14)';
@@ -1758,12 +5120,12 @@ export function createGameEngine(
       ctx.fillRect(bx, by, b.w * scale, b.d * scale);
     }
 
-    // Blips (enemies, boss, police, objective)
+    // Blips (enemies, boss, police, objective, side quest checkpoints)
     for (const blip of blips) {
       let dx = (blip.x - player.x) * scale;
       let dy = (blip.z - player.z) * scale;
       const dist = Math.hypot(dx, dy);
-      if (blip.kind === 'objective' || blip.kind === 'boss') {
+      if (blip.kind === 'objective' || blip.kind === 'boss' || blip.kind === 'checkpoint') {
         if (dist > r - 7) {
           dx = (dx / dist) * (r - 7);
           dy = (dy / dist) * (r - 7);
@@ -1776,6 +5138,9 @@ export function createGameEngine(
       if (blip.kind === 'boss') {
         ctx.fillStyle = '#ff2b57';
         ctx.arc(dx, dy, 5.2, 0, Math.PI * 2);
+      } else if (blip.kind === 'checkpoint') {
+        ctx.fillStyle = '#22d3ee';
+        ctx.arc(dx, dy, 4.6, 0, Math.PI * 2);
       } else if (blip.kind === 'objective') {
         ctx.fillStyle = '#f59e0b';
         ctx.arc(dx, dy, 4.4, 0, Math.PI * 2);
@@ -1874,25 +5239,72 @@ export function createGameEngine(
         lockOn.hpPct = Math.max(0, Math.round((lt.hp / lt.maxHp) * 100));
         lockOn.telegraph = lt.telegraph;
       }
+    } else if (player.lockedHeli && !player.lockedHeli.destroyed && !player.lockedHeli.hijacked) {
+      const lh = player.lockedHeli;
+      Scratch.v5.set(lh.x, lh.y, lh.z).project(camera);
+      if (Scratch.v5.z >= -1 && Scratch.v5.z <= 1) {
+        lockOn.active = true;
+        lockOn.x = THREE.MathUtils.clamp((Scratch.v5.x + 1) * 0.5, 0.05, 0.95);
+        lockOn.y = THREE.MathUtils.clamp((-Scratch.v5.y + 1) * 0.5, 0.08, 0.9);
+        lockOn.label = 'PATROL HELICOPTER';
+        lockOn.hpPct = Math.max(0, Math.round((lh.hp / Math.max(1, lh.maxHp)) * 100));
+        lockOn.telegraph = 'none';
+      }
+    }
+
+    const activeMiniTask = miniTasks.getActiveHud();
+    if (activeMiniTask) {
+      blips.push({ x: activeMiniTask.targetX, z: activeMiniTask.targetZ, kind: 'checkpoint' });
     }
 
     drawMinimap(blips);
 
-    // Context prompt (nearby car/heli hijack or exit)
+    // Dynamic rebound interaction key label for ALL context prompts!
+    const actKey = formatKeybindLabel(save.keybinds.hijack);
+    const notorietyNow = computeNotorietyStars(player.chaosHeat);
+    let serviceAvailable = false;
     let promptText = '';
     if (player.drivingVehicle || player.pilotingHeli) {
-      promptText = '[G] EXIT VEHICLE';
+      promptText = player.pilotingHeli
+        ? `LMB ROCKETS · RMB BIG MISSILE · [${actKey}] EXIT`
+        : `[${actKey}] EXIT VEHICLE`;
     } else {
-      for (const h of living.helicopters) {
-        if (!h.destroyed && Math.hypot(h.x - player.x, h.y - player.y, h.z - player.z) < 12) {
-          promptText = '[G] HIJACK HELICOPTER';
-          break;
+      if (activeM && !activeM.completed && !combat.missionEngaged) {
+        if (Math.hypot(activeM.spawnX - player.x, activeM.spawnZ - player.z) < 20) {
+          promptText = `[${actKey}] START MISSION: ${activeM.title}`;
+        }
+      }
+      if (!promptText) {
+        for (const h of living.helicopters) {
+          if (!h.destroyed && Math.hypot(h.x - player.x, h.y - player.y, h.z - player.z) < 12) {
+            promptText = `[${actKey}] HIJACK HELICOPTER`;
+            break;
+          }
         }
       }
       if (!promptText) {
         for (const v of living.vehicles) {
           if (!v.destroyed && Math.hypot(v.x - player.x, v.y - player.y, v.z - player.z) < 7.5) {
-            promptText = `[G] HIJACK ${v.kind.toUpperCase()}`;
+            promptText = `[${actKey}] HIJACK ${v.kind.toUpperCase()}`;
+            break;
+          }
+        }
+      }
+      if (!promptText) {
+        const nearTask = miniTasks.getNearestStartBeacon(player.x, player.z, 11);
+        if (nearTask) {
+          promptText = `[${actKey}] START SIDE QUEST: ${nearTask.title.toUpperCase()}`;
+        }
+      }
+      if (!promptText && notorietyNow >= 1) {
+        for (const p of living.pedestrians) {
+          if (
+            !p.consumed &&
+            (p.aiState === 'panic_flee' || p.aiState === 'snitch_call' || p.aiState === 'watch') &&
+            Math.hypot(p.x - player.x, p.z - player.z) < 16
+          ) {
+            serviceAvailable = true;
+            promptText = `[${actKey}] ACT OF SERVICE — CALM CITIZENS (-1 STAR)`;
             break;
           }
         }
@@ -1900,8 +5312,75 @@ export function createGameEngine(
     }
 
     const totalSpd = Math.hypot(player.vx, player.vy, player.vz);
-    const district = getDistrictAt(player.x, player.z);
-    const interior = city.getInteriorAt(player.x, player.y, player.z);
+    const district: DistrictId = inSpace
+      ? 'DEEP SPACE'
+      : player.y > 260
+        ? 'STRATOSPHERE'
+        : getDistrictAt(player.x, player.z);
+    const interior = inSpace ? null : city.getInteriorAt(player.x, player.y, player.z);
+    const vehicleHp = player.pilotingHeli
+      ? Math.max(0, Math.round(player.pilotingHeli.hp))
+      : player.drivingVehicle
+        ? Math.max(0, Math.round(player.drivingVehicle.hp))
+        : 0;
+    const vehicleMaxHp = player.pilotingHeli
+      ? player.pilotingHeli.maxHp
+      : player.drivingVehicle
+        ? player.drivingVehicle.maxHp
+        : 0;
+
+    const cutProg = phase === 'cutscene' ? THREE.MathUtils.clamp(cutsceneTimer / Math.max(0.01, cutsceneDuration), 0, 1) : 0;
+    const cutsceneInfo: CutsceneState =
+      cutsceneVariant === 'singularity_ending'
+        ? {
+            active: phase === 'cutscene',
+            variant: 'singularity_ending',
+            title:
+              cutProg < 0.28
+                ? 'EVENT HORIZON FRACTURE'
+                : cutProg < 0.58
+                  ? 'COSMIC CONTAINMENT SURGE'
+                  : cutProg < 0.85
+                    ? 'SINGULARITY SEALED'
+                    : 'SOVEREIGN OF SPACE & TIME',
+            subtitle:
+              cutProg < 0.28
+                ? 'Singularity collapses into pure gravitational light as Cel holds fast...'
+                : cutProg < 0.58
+                  ? 'The accretion halo rings around Cel — rewriting universal physics!'
+                  : cutProg < 0.85
+                    ? 'Horizon storms quiet across Andromeda and the Solar System alike.'
+                    : 'CEL EMERGES UNBOWED — +100,000 CP & ETERNAL COSMIC DOMINION.',
+            progress: cutProg,
+          }
+        : {
+            active: phase === 'cutscene',
+            variant: 'absorption',
+            title: cutProg < 0.62 ? 'SHADOW ABSORPTION' : 'DARK CEL AWAKENED',
+            subtitle:
+              cutProg < 0.34
+                ? 'Shadow Cel fractures — her obsidian core surges into Cel...'
+                : cutProg < 0.62
+                  ? 'Two mirror gods fuse into a single cosmic singularity!'
+                  : 'DARK CEL RISES — SOAR ABOVE THE CLOUDS TO RULE THE COSMOS.',
+            progress: cutProg,
+          };
+
+    const cosmicSpaceView = inSpace && !planetaryWorld.isActive() && !combat.singularityArenaActive;
+    const spaceLabels = cosmicSpaceView
+      ? cosmic.getProjectedLabels(
+          camera,
+          renderer.domElement.clientWidth || window.innerWidth,
+          renderer.domElement.clientHeight || window.innerHeight,
+          Scratch.v2.set(player.x, player.y, player.z),
+        )
+      : [];
+    const spaceWaypoints: SpaceWaypoint[] = inSpace
+      ? cosmic.getWaypoints(Scratch.v2.set(player.x, player.y, player.z))
+      : [];
+
+    const activeVillainDef = currentVillainDef();
+
     syncBodyDataset();
 
     onHudUpdate({
@@ -1915,9 +5394,11 @@ export function createGameEngine(
       chaosPoints: save.chaosPoints,
       combo: player.combo,
       comboTimer: player.comboTimer,
-      notoriety: computeNotorietyStars(player.chaosHeat),
+      notoriety: notorietyNow,
       speedMph: Math.round(totalSpd * 2.237),
-      altitudeM: Math.max(0, Math.round(player.y)),
+      altitudeM: cosmicSpaceView
+        ? Math.max(0, Math.round((Math.hypot(player.x, player.y + 560, player.z) - 420) * 12))
+        : Math.max(0, Math.round(player.y)),
       district,
       interiorName: interior?.name ?? null,
       animState: player.animState,
@@ -1927,11 +5408,27 @@ export function createGameEngine(
       isWallRunning: player.isWallRunning,
       isFirstPerson: player.isFirstPerson,
       isDriving: Boolean(player.drivingVehicle || player.pilotingHeli),
+      isPilotingHeli: Boolean(player.pilotingHeli),
       vehicleLabel: player.pilotingHeli ? 'ASSAULT HELI' : player.drivingVehicle ? player.drivingVehicle.kind.toUpperCase() : '',
+      vehicleHp,
+      vehicleMaxHp,
+      heliBigMissileCd: player.heliBigMissileCd,
+      heliBigMissileMaxCd: 3.5,
+      superLaserCharge: player.superLaserCharge,
+      superLaserActive: player.superLaserFireTimer > 0,
+      deathProgress: phase === 'dying' ? THREE.MathUtils.clamp(1 - player.deathTimer / 2.15, 0, 1) : 0,
+      missionEngaged: combat.missionEngaged,
+      serviceAvailable,
       isSonicBoom: player.isFlying && totalSpd > 44,
       atmosphere: atmosphere.preset,
       weather: weather.current,
       weatherAuto: weather.autoCycle,
+      quality: save.quality,
+      graphics: { ...save.graphics },
+      mobileControlsMode: save.mobileControlsMode,
+      mobileHudLayout: sanitizeMobileHudLayout(save.mobileHudLayout),
+      difficulty: save.difficulty,
+      keybinds: { ...save.keybinds },
       physicsEngine: rapier.isWasmReady ? 'rapier3d-wasm' : 'fallback',
       panickedNpcCount: living.panickedCount,
       muted: sound.muted,
@@ -1941,6 +5438,8 @@ export function createGameEngine(
         laserHeat: Math.round(player.laserHeat),
         laserOverheated: player.laserOverheated,
         laserActive: player.laserActive,
+        superLaserCd: player.cdSuperLaser,
+        superLaserMaxCd: 9.0,
         tendrils: player.cdTendrils,
         tendrilsMax: 4.5,
         bioSlam: player.cdBioSlam,
@@ -1950,24 +5449,29 @@ export function createGameEngine(
         dodge: player.cdDodge,
         dodgeMax: 1.15,
       },
-      boss: (() => {
-        const bInfo = combat.getActiveBossHud();
-        if (!bInfo) return null;
-        const bossEnt = combat.enemies.find((e) => e.isBoss && !e.dead && e.koTimer <= 0);
-        if (!bossEnt) return null;
-        const distToBoss = Math.hypot(bossEnt.x - player.x, bossEnt.z - player.z);
-        return distToBoss < 110 || bossEnt.hp < bossEnt.maxHp ? bInfo : null;
-      })(),
+      boss:
+        (inSpace && !combat.singularityArenaActive) || earthMode === 'procedural_earth'
+          ? null
+          : (() => {
+              const bInfo = combat.getActiveBossHud();
+              if (!bInfo) return null;
+              const bossEnt = combat.enemies.find((e) => e.isBoss && !e.dead && e.koTimer <= 0);
+              if (!bossEnt) return null;
+              const distToBoss = Math.hypot(bossEnt.x - player.x, bossEnt.z - player.z);
+              return combat.singularityArenaActive || distToBoss < 120 || bossEnt.hp < bossEnt.maxHp ? bInfo : null;
+            })(),
       lockOn,
-      objective,
+      objective: inSpace || earthMode === 'procedural_earth' ? { active: false, x: 0.5, y: 0.5, distance: 0, label: '' } : objective,
       activeMissionId: activeM?.id ?? null,
+      activeMissionChapter: activeM?.chapter ?? 1,
       activeMissionTitle: activeM?.title ?? 'FREE ROAM CONQUEST',
-      activeMissionHint: activeM?.briefing ?? 'Unleash chaos across all 4 connected districts.',
+      activeMissionHint: activeM?.briefing ?? 'Unleash chaos across all 5 connected districts.',
       missionsCompleted: combat.missions.filter((m) => m.completed).length,
       totalMissions: combat.missions.length,
+      upgradeCap: save.upgradeCap ?? BASE_UPGRADE_CAP,
       buildingsToppled: player.buildingsToppled,
       enemiesDefeated: player.enemiesDefeated,
-      promptText,
+      promptText: cosmicSpaceView ? '' : promptText,
       bannerText,
       damageFlash,
       parryFlash,
@@ -1975,11 +5479,52 @@ export function createGameEngine(
       playerZ: player.z,
       playerYaw: player.yaw,
       minimapBlips: blips,
+      miniTask: activeMiniTask,
+      cheatUnlocked: Boolean(save.cheatUnlocked),
+      cheats: { ...cheats },
+      darkCelUnlocked: Boolean(save.darkCelUnlocked),
+      darkCelActive,
+      inSpace,
+      spacePowerMode,
+      spaceChoking: cosmicSpaceView && !darkCelActive && !cheats.godMode,
+      spaceReentryCooldown,
+      spaceSpeedLabel: cosmicSpaceView
+        ? totalSpd > 1400
+          ? `${(totalSpd / 280).toFixed(1)}c HYPER-WARP`
+          : `${Math.round(totalSpd * 34)} KM/S`
+        : '',
+      nearestPlanetName: landedPlanetId ? landedPlanetName : nearestPlanetName ?? '',
+      nearestPlanetIntegrity,
+      nearestPlanetSliced,
+      planetsDestroyed: cosmic.bodies.filter((b) => b.shattered || b.sliced).length,
+      flightAccelTier,
+      isHealing,
+      telekinesisActive: Boolean(tkHold),
+      telekinesisLabel: tkHold?.label ?? '',
+      spaceLabels,
+      spaceWaypoints,
+      earthMode,
+      landedPlanetId,
+      landedPlanetName,
+      earthEntryChoiceOpen,
+      proceduralEdgePromptOpen,
+      singularityArenaActive: combat.singularityArenaActive,
+      villainArc: {
+        active: darkCelActive || Boolean(save.darkCelUnlocked),
+        chapter: villainArcChapter,
+        totalChapters: SHADOW_CEL_MISSIONS.length,
+        title: activeVillainDef.title,
+        objective: activeVillainDef.objective,
+        progress: villainArcProgress,
+        target: activeVillainDef.targetCount,
+        completedCount: villainCompletedSet.size,
+      },
+      cutscene: cutsceneInfo,
     });
   };
 
   // =========================================================================
-  // MAIN RENDER LOOP (Clamped dt + Sim-level Hitstop + Dynamic Weather + Software-GL afterDraw)
+  // MAIN RENDER LOOP (Clamped dt + Sim-level Hitstop + Dynamic Weather + GTA Slow-Mo Dying)
   // =========================================================================
   let lastTime = performance.now();
 
@@ -1992,27 +5537,139 @@ export function createGameEngine(
     elapsed += dt;
 
     // Step Dynamic 3D Weather System (Clear -> Fog -> Rain -> Thunderstorm)
+    const cosmicSpaceView = inSpace && !planetaryWorld.isActive() && !combat.singularityArenaActive;
+    const isPlanetRain = planetaryWorld.isActive();
     stepWeatherState(weather, dt);
-    if (weather.thunderTriggered && phase === 'playing') {
+    if (weather.thunderTriggered && phase === 'playing' && !cosmicSpaceView && !isPlanetRain && !combat.singularityArenaActive) {
       sound.playThunder();
       trauma = Math.min(0.4, trauma + 0.16);
     }
-    const umbrellaRain = weather.rainIntensity > 0.25;
+    const umbrellaRain = !cosmicSpaceView && !isPlanetRain && !combat.singularityArenaActive && weather.rainIntensity > 0.25;
     if (umbrellaRain !== prevUmbrellaRain) {
       prevUmbrellaRain = umbrellaRain;
       living.setRainUmbrellas(umbrellaRain);
     }
 
-    destructionFx.update(dt);
+    destructionFx.update(phase === 'dying' ? dt * 0.25 : dt);
 
-    if (phase === 'playing' && !player.photoMode) {
+    if (phase === 'playing' && !player.photoMode && !earthEntryChoiceOpen && !proceduralEdgePromptOpen) {
       if (hitstopTimer > 0) {
         hitstopTimer = Math.max(0, hitstopTimer - dt);
       } else if (destructionFx.hitstopTimer <= 0) {
         stepSimulation(dt);
       }
+    } else if (phase === 'cutscene') {
+      cutsceneTimer += dt;
+      const prog = THREE.MathUtils.clamp(cutsceneTimer / Math.max(0.01, cutsceneDuration), 0, 1);
+      if (cutsceneVariant === 'singularity_ending') {
+        player.renderY = player.y + Math.sin(prog * Math.PI) * 5.2;
+        villain.root.position.set(player.renderX, player.renderY, player.renderZ);
+        villain.setAbsorptionFx(0);
+        villain.setSingularityTransform(prog);
+        if (prog >= 0.35 && !cutsceneTransformed) {
+          cutsceneTransformed = true;
+          sound.playSonicBoom();
+          sound.playExplosion();
+          living.spawnShockwave(player.renderX, player.renderY + 1.0, player.renderZ, 48, 0x38bdf8);
+          trauma = 0.85;
+        }
+        villain.updateAnimation({
+          dt,
+          elapsed,
+          animState: prog > 0.35 && prog < 0.78 ? 'panic_cower' : 'fly_hover',
+          speed: 0,
+          vx: 0,
+          vy: 0,
+          vz: 0,
+          yaw: player.yaw + prog * 1.4,
+          pitch: 0,
+          floorY: player.y,
+          grounded: false,
+          chargePct: prog,
+          isGliding: false,
+          isSonicBoom: false,
+          isFirstPerson: false,
+          isDriving: false,
+          parryActive: false,
+          laserActive: false,
+          meleeTimer: 0,
+        });
+      } else {
+        // Float Cel gently upward as Shadow Cel's dark energy surges into her chest!
+        player.renderY = player.y + Math.sin(prog * Math.PI) * 2.2;
+        villain.root.position.set(player.renderX, player.renderY, player.renderZ);
+        villain.setSingularityTransform(0);
+        villain.setAbsorptionFx(prog, cutsceneSourcePos);
+        if (prog >= 0.62 && !cutsceneTransformed) {
+          cutsceneTransformed = true;
+          darkCelActive = true;
+          villain.setDarkCelMode(true);
+          living.spawnShockwave(player.renderX, player.renderY + 1.0, player.renderZ, 34, 0xff1e56);
+          destructionFx.spawnExplosion(player.renderX, player.renderY + 1.2, player.renderZ, 2.2, 0xff1e56);
+          sound.playSonicBoom();
+          sound.playExplosion();
+          trauma = 0.85;
+        }
+        villain.updateAnimation({
+          dt,
+          elapsed,
+          animState: prog < 0.62 ? 'super_laser_charge' : 'fly_hover',
+          speed: 0,
+          vx: 0,
+          vy: 0,
+          vz: 0,
+          yaw: player.yaw,
+          pitch: 0,
+          floorY: player.y,
+          grounded: false,
+          chargePct: prog < 0.62 ? prog : 0,
+          isGliding: false,
+          isSonicBoom: false,
+          isFirstPerson: false,
+          isDriving: false,
+          parryActive: false,
+          laserActive: false,
+          meleeTimer: 0,
+        });
+      }
+      if (cutsceneTimer >= cutsceneDuration) {
+        finishAbsorptionCutscene();
+      }
+    } else if (phase === 'dying') {
+      dyingElapsedSec += dt;
+      player.deathTimer = Math.max(0, player.deathTimer - dt);
+      const slowDt = dt * 0.22;
+      const surfD = getActiveEarthFloor(player.x, player.z);
+      villain.root.position.set(player.renderX, player.renderY, player.renderZ);
+      villain.updateAnimation({
+        dt: slowDt,
+        elapsed,
+        animState: 'fallen',
+        speed: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        yaw: player.yaw,
+        pitch: 0,
+        floorY: surfD.y,
+        grounded: true,
+        chargePct: 0,
+        isGliding: false,
+        isSonicBoom: false,
+        isFirstPerson: false,
+        isDriving: false,
+        parryActive: false,
+        laserActive: false,
+        meleeTimer: 0,
+      });
+      if (player.deathTimer <= 0) {
+        sound.stopDeathTheme();
+        phase = 'gameover';
+        syncBodyDataset();
+        emitHud();
+      }
     } else if (phase === 'title') {
-      city.update(dt, elapsed, () => {});
+      city.update(dt, elapsed, () => {}, player.x, player.z);
       living.update(dt, elapsed, SPAWN_X, 2, SPAWN_Z, 0, 0);
     }
 
@@ -2026,15 +5683,19 @@ export function createGameEngine(
       weather,
       city.wetMaterials,
       camYaw,
+      cosmicSpaceView || combat.singularityArenaActive,
+      superBeamDarken,
+      earthMode === 'procedural_earth' && !cosmicSpaceView && !planetaryWorld.isActive() && !combat.singularityArenaActive,
     );
     sound.updateContinuous(
       Math.hypot(player.vx, player.vy, player.vz),
-      weather.rainIntensity,
+      cosmicSpaceView || isPlanetRain || combat.singularityArenaActive ? 0 : weather.rainIntensity,
       player.laserActive && phase === 'playing',
       phase !== 'playing',
       Math.min(1, player.chargeTime / 0.85),
     );
 
+    rctx.setBlackHoleLensing(cosmicSpaceView ? cosmic.getBlackHoleScreenLensing(camera) : []);
     rctx.renderFrame();
 
     hudEmitAcc += dt;
@@ -2045,6 +5706,31 @@ export function createGameEngine(
 
     rctx.afterDraw(tick);
   };
+
+  // Async restore from IndexedDB if PC/Mobile localStorage was cleared or evicted across restarts
+  void hydratePersistentSave((restored) => {
+    if (disposed || userClearedAllData) return;
+    Object.assign(save, restored);
+    darkCelActive = Boolean(save.darkCelUnlocked && save.darkCelActive);
+    villain.setDarkCelMode(darkCelActive);
+    villainArcChapter = Math.max(1, Math.min(SHADOW_CEL_MISSIONS.length, save.villainArcChapter ?? 1));
+    villainArcProgress = Math.max(0, save.villainArcProgress ?? 0);
+    villainCompletedSet.clear();
+    for (const id of save.villainCompletedMissions ?? []) {
+      villainCompletedSet.add(id);
+    }
+    combat.setDifficulty(save.difficulty);
+    for (const m of combat.missions) {
+      m.completed = save.completedMissions.includes(m.id);
+    }
+    atmosphere.setPreset(save.atmosphere, city.wetMaterials, city.emissiveMaterials);
+    applyCustomGraphics(save.graphics);
+    player.maxHp = 100 + save.upgrades.armorPlating * 25 + (darkCelActive ? 150 : 0);
+    player.hp = Math.min(player.maxHp, player.hp);
+    syncPlayerPowerScale();
+    syncBodyDataset();
+    emitHud();
+  });
 
   // Initial synchronous frame render & start loop (so Title Screen NEVER boots black!)
   updateCamera(0.016);
@@ -2094,15 +5780,75 @@ export function createGameEngine(
     },
     restartRun: () => {
       sound.unlock();
+      sound.stopDeathTheme();
       clearInputs();
+      combat.restartActiveMission();
       resetPlayer();
       phase = 'playing';
       syncBodyDataset();
       emitHud();
     },
+    respawnCheckpoint: () => {
+      sound.unlock();
+      sound.stopDeathTheme();
+      clearInputs();
+      exitVehicleIfAny();
+      if (inSpace) returnToCityMode();
+      const actM = combat.activeMission;
+      const wasEngaged = combat.missionEngaged;
+      // Guaranteed full mission + 100% boss health reset on death (especially Insane difficulty!)
+      syncPlayerPowerScale();
+      combat.restartActiveMission(save.difficulty === 'insane' && wasEngaged);
+      const tx = actM ? actM.spawnX : SPAWN_X;
+      const tz = actM ? actM.spawnZ + 44 : SPAWN_Z;
+      const s = getRoadSurface(tx, tz);
+      player.x = tx;
+      player.y = (s.onLand ? s.y : 0) + 0.15;
+      player.z = tz;
+      player.prevX = player.x;
+      player.prevY = player.y;
+      player.prevZ = player.z;
+      player.renderX = player.x;
+      player.renderY = player.y;
+      player.renderZ = player.z;
+      player.vx = 0;
+      player.vy = 0;
+      player.vz = 0;
+      player.yaw = Math.PI;
+      player.grounded = true;
+      player.isFlying = false;
+      player.isSwinging = false;
+      flightHoldSec = 0;
+      player.maxHp = 100 + save.upgrades.armorPlating * 25 + (darkCelActive ? 150 : 0);
+      player.hp = player.maxHp;
+      player.surge = player.maxSurge;
+      player.chaosHeat = 0;
+      player.invulnTimer = 1.6;
+      player.deathTimer = 0;
+      player.animState = 'idle';
+      camYaw = 0;
+      camPitch = 0.2;
+      villain.root.position.set(player.x, player.y, player.z);
+      camPos.set(player.x, player.y + 3.2, player.z + 5.8);
+      camLook.set(player.x, player.y + 1.8, player.z - 8);
+      camera.position.copy(camPos);
+      camera.lookAt(camLook);
+      phase = 'playing';
+      syncBodyDataset();
+      setBanner(
+        wasEngaged && actM
+          ? `MISSION & BOSS HEALTH 100% RESET: ${actM.title}`
+          : 'CHECKPOINT RESTORED — READY FOR ACTION',
+        3.0,
+      );
+      emitHud();
+    },
     returnToTitle: () => {
+      sound.stopDeathTheme();
       clearInputs();
       document.exitPointerLock?.();
+      if (inSpace) returnToCityMode();
+      combat.restartActiveMission(false);
       resetPlayer();
       phase = 'title';
       syncBodyDataset();
@@ -2143,6 +5889,57 @@ export function createGameEngine(
       const next = order[(order.indexOf(weather.current) + 1) % order.length];
       api.setWeather(next);
     },
+    setQuality: (quality) => {
+      save.quality = quality;
+      if (quality !== 'custom') {
+        save.graphics = getGraphicsPresetDefaults(quality);
+      }
+      persistSaveData(save);
+      applyCustomGraphics(save.graphics);
+      setBanner(`GRAPHICS QUALITY: ${quality.toUpperCase()}`, 1.8);
+      emitHud();
+    },
+    setGraphicsSettings: (partial) => {
+      save.graphics = sanitizeGraphicsSettings(partial, save.graphics);
+      save.quality = 'custom';
+      persistSaveData(save);
+      applyCustomGraphics(save.graphics);
+      emitHud();
+    },
+    setMobileControlsMode: (mode) => {
+      save.mobileControlsMode = mode;
+      persistSaveData(save);
+      setBanner(`MOBILE CONTROLS: ${mode.toUpperCase()}`, 1.6);
+      emitHud();
+    },
+    setMobileHudLayout: (layout) => {
+      save.mobileHudLayout = sanitizeMobileHudLayout(layout);
+      persistSaveData(save);
+      emitHud();
+    },
+    resetMobileHudLayout: () => {
+      save.mobileHudLayout = computeDefaultMobileHudLayout();
+      persistSaveData(save);
+      setBanner('MOBILE CONTROLS RESET TO DEFAULT LAYOUT', 1.8);
+      emitHud();
+    },
+    setDifficulty: (mode) => {
+      save.difficulty = mode;
+      combat.setDifficulty(mode);
+      persistSaveData(save);
+      setBanner(
+        mode === 'insane' ? 'INSANE DIFFICULTY ENGAGED (2.2x ENEMY POWER · 1.75x SCORE)' : 'NORMAL DIFFICULTY',
+        2.4,
+      );
+      emitHud();
+    },
+    clearProps: () => {
+      living.clearProps();
+      combat.clearCorpses();
+      craters.clearAll();
+      setBanner('CLEARED WRECKED CARS, BODIES & CRATERS', 2.0);
+      emitHud();
+    },
     toggleMute: () => {
       sound.unlock();
       sound.setMuted(!sound.muted);
@@ -2162,34 +5959,231 @@ export function createGameEngine(
       }
       emitHud();
     },
-    selectMission: (missionId) => {
-      const m = combat.startMission(missionId);
+    selectMission: (missionId, teleport = false) => {
+      const m = combat.startMission(missionId, teleport);
       if (m) {
-        setBanner(`TARGET LOCKED: ${m.title} (${m.district})`, 2.6);
+        if (teleport) {
+          exitVehicleIfAny();
+          const tx = m.spawnX;
+          const tz = m.spawnZ + 48;
+          const s = getRoadSurface(tx, tz);
+          player.x = tx;
+          player.y = (s.onLand ? s.y : 0) + 0.15;
+          player.z = tz;
+          player.prevX = player.x;
+          player.prevY = player.y;
+          player.prevZ = player.z;
+          player.renderX = player.x;
+          player.renderY = player.y;
+          player.renderZ = player.z;
+          player.vx = 0;
+          player.vy = 0;
+          player.vz = 0;
+          player.yaw = Math.PI;
+          camYaw = 0;
+          camPitch = 0.24;
+          player.isFlying = false;
+          villain.root.position.set(player.x, player.y, player.z);
+          camPos.set(player.x, player.y + 3.2, player.z + 5.8);
+          camLook.set(player.x, player.y + 1.8, player.z - 8);
+          camera.position.copy(camPos);
+          camera.lookAt(camLook);
+        }
+        const actKey = formatKeybindLabel(save.keybinds.hijack);
+        setBanner(
+          teleport
+            ? `CONQUEST ENGAGED: ${m.bossName} (${m.district})`
+            : `WAYPOINT SET: ${m.title} — PRESS [${actKey}] AT BEACON TO START`,
+          2.8,
+        );
         emitHud();
       }
     },
+    selectVillainMission: (chapter) => {
+      const clamped = Math.max(1, Math.min(SHADOW_CEL_MISSIONS.length, Math.round(chapter)));
+      villainArcChapter = clamped;
+      villainArcProgress = 0;
+      if (!save.darkCelUnlocked) {
+        save.darkCelUnlocked = true;
+      }
+      if (!darkCelActive) {
+        darkCelActive = true;
+        save.darkCelActive = true;
+        villain.setDarkCelMode(true);
+      }
+      save.villainArcChapter = villainArcChapter;
+      save.villainArcProgress = villainArcProgress;
+      persistSaveData(save);
+      const def = currentVillainDef();
+      if (def.kind === 'singularity_boss') {
+        api.warpToSingularityBoss();
+        return;
+      }
+      if (
+        (def.kind === 'slice_planets' || def.kind === 'destroy_planets' || def.kind === 'land_planets') &&
+        !inSpace
+      ) {
+        if (phase === 'title' || phase === 'paused' || phase === 'gameover') phase = 'playing';
+        enterSpaceMode();
+      }
+      setBanner(`VILLAIN ARC: ${def.title}`, 2.6);
+      emitHud();
+    },
+    warpToSingularityBoss: () => {
+      if (phase === 'title' || phase === 'paused' || phase === 'gameover') phase = 'playing';
+      darkCelActive = true;
+      save.darkCelUnlocked = true;
+      save.darkCelActive = true;
+      villain.setDarkCelMode(true);
+      villainArcChapter = 45;
+      villainArcProgress = 0;
+      save.villainArcChapter = 45;
+      save.villainArcProgress = 0;
+      persistSaveData(save);
+      syncPlayerPowerScale();
+      enterSingularityBossFight();
+    },
+    startMiniTask: (taskId, teleport = true) => {
+      const def = miniTasks.startTask(taskId);
+      if (!def) return;
+      if (teleport) {
+        exitVehicleIfAny();
+        const s = getRoadSurface(def.startX, def.startZ);
+        player.x = def.startX;
+        player.y = (s.onLand ? s.y : 0) + 0.15;
+        player.z = def.startZ;
+        player.prevX = player.x;
+        player.prevY = player.y;
+        player.prevZ = player.z;
+        player.renderX = player.x;
+        player.renderY = player.y;
+        player.renderZ = player.z;
+        player.vx = 0;
+        player.vy = 0;
+        player.vz = 0;
+        player.yaw = Math.PI;
+        camYaw = 0;
+        camPitch = 0.24;
+        player.isFlying = false;
+        villain.root.position.set(player.x, player.y, player.z);
+        camPos.set(player.x, player.y + 3.2, player.z + 5.8);
+        camLook.set(player.x, player.y + 1.8, player.z - 8);
+        camera.position.copy(camPos);
+        camera.lookAt(camLook);
+      }
+      setBanner(`SIDE QUEST: ${def.title.toUpperCase()}`, 2.4);
+      emitHud();
+    },
+    cancelMiniTask: () => {
+      miniTasks.cancelTask();
+      setBanner('SIDE QUEST CANCELLED', 1.5);
+      emitHud();
+    },
+    teleportToDistrict: (district) => {
+      exitVehicleIfAny();
+      const spots: Record<Exclude<DistrictId, 'OCEAN' | 'STRATOSPHERE' | 'DEEP SPACE'>, [number, number]> = {
+        'APEX CORE': [0, 84],
+        'LANTERN WARD': [44, -504],
+        'SOLARIS STRIP': [460, 0],
+        'VERDANT HILLS': [-440, 0],
+        'IRONPORT DOCKS': [0, 440],
+      };
+      const [tx, tz] = spots[district];
+      const s = getRoadSurface(tx, tz);
+      player.x = tx;
+      player.y = (s.onLand ? s.y : 0) + 0.15;
+      player.z = tz;
+      player.prevX = player.x;
+      player.prevY = player.y;
+      player.prevZ = player.z;
+      player.renderX = player.x;
+      player.renderY = player.y;
+      player.renderZ = player.z;
+      player.vx = 0;
+      player.vy = 0;
+      player.vz = 0;
+      player.yaw = Math.PI;
+      camYaw = 0;
+      camPitch = 0.24;
+      player.isFlying = false;
+      villain.root.position.set(player.x, player.y, player.z);
+      camPos.set(player.x, player.y + 3.2, player.z + 5.8);
+      camLook.set(player.x, player.y + 1.8, player.z - 8);
+      camera.position.copy(camPos);
+      camera.lookAt(camLook);
+      setBanner(`FAST TRAVEL: ${district}`, 2.0);
+      emitHud();
+    },
     purchaseUpgrade: (key) => {
+      const cap = save.upgradeCap ?? BASE_UPGRADE_CAP;
       const lvl = save.upgrades[key];
-      if (lvl >= 3) return false;
+      if (lvl >= cap) return false;
       const cost = getUpgradeCost(lvl);
       if (save.chaosPoints < cost) return false;
       save.chaosPoints -= cost;
       save.upgrades[key] = lvl + 1;
-      player.maxHp = 100 + save.upgrades.armorPlating * 25;
+      player.maxHp = 100 + save.upgrades.armorPlating * 25 + (darkCelActive ? 150 : 0);
       player.hp = Math.min(player.maxHp, player.hp + 25);
+      syncPlayerPowerScale();
       persistSaveData(save);
       emitHud();
       return true;
     },
+    buyLimitBreak: () => {
+      if (save.chaosPoints < LIMIT_BREAK_COST) return false;
+      save.chaosPoints -= LIMIT_BREAK_COST;
+      save.upgradeCap = (save.upgradeCap ?? BASE_UPGRADE_CAP) + UPGRADE_CAP_STEP;
+      persistSaveData(save);
+      sound.playBioSlam();
+      setBanner(`LIMIT BREAK! MAX UPGRADE CAP RAISED TO TIER ${save.upgradeCap}!`, 3.0);
+      emitHud();
+      return true;
+    },
+    jumpToMissionChapter: (chapter) => {
+      const clamped = Math.max(1, Math.min(combat.missions.length, Math.round(chapter)));
+      const target = combat.missions.find((m) => m.chapter === clamped) ?? combat.missions[clamped - 1];
+      if (!target) return;
+      if (inSpace) returnToCityMode();
+      if (phase === 'title' || phase === 'paused' || phase === 'gameover') phase = 'playing';
+      exitVehicleIfAny();
+      syncPlayerPowerScale();
+      target.completed = false;
+      combat.startMission(target.id, true);
+      const surf = getRoadSurface(target.spawnX, target.spawnZ + 32);
+      player.x = target.spawnX;
+      player.y = (surf.onLand ? surf.y : 0) + 0.5;
+      player.z = target.spawnZ + 32;
+      player.prevX = player.x;
+      player.prevY = player.y;
+      player.prevZ = player.z;
+      player.renderX = player.x;
+      player.renderY = player.y;
+      player.renderZ = player.z;
+      player.vx = 0;
+      player.vy = 0;
+      player.vz = 0;
+      player.isFlying = false;
+      player.yaw = Math.PI;
+      camYaw = 0;
+      camPitch = 0.2;
+      setBanner(`WARPED TO CH.${target.chapter}: ${target.title}`, 2.8);
+      syncBodyDataset();
+      emitHud();
+    },
     setKeybind: (action, code) => {
       save.keybinds[action] = code;
       persistSaveData(save);
+      emitHud();
+    },
+    resetSingleKeybind: (action) => {
+      save.keybinds[action] = DEFAULT_KEYBINDS[action];
+      persistSaveData(save);
+      emitHud();
     },
     resetKeybinds: () => {
-      const fresh = loadSaveData();
-      Object.assign(save.keybinds, fresh.keybinds);
+      Object.assign(save.keybinds, DEFAULT_KEYBINDS);
       persistSaveData(save);
+      emitHud();
     },
     triggerPower: (slot) => {
       sound.unlock();
@@ -2197,6 +6191,14 @@ export function createGameEngine(
       if (slot === 'laser') {
         player.laserToggle = !player.laserToggle;
         if (player.laserToggle) setBanner('TWIN LASER EYES ENGAGED', 1.2);
+      } else if (slot === 'superLaser') {
+        if (!player.drivingVehicle && !player.pilotingHeli && (player.hp > 1.05 || cheats.godMode)) {
+          superLaserFiring = true;
+          player.superLaserFireTimer = 1.85;
+          sound.playDevastator();
+          sound.playSonicBoom();
+          setBanner('CELESTIAL KAMEHAMEHA HYPER-BEAM!', 2.0);
+        }
       } else if (slot === 'tendrils') {
         triggerTendrilBlackhole();
       } else if (slot === 'bioSlam') {
@@ -2218,17 +6220,336 @@ export function createGameEngine(
         triggerShadowWarpDodge();
       } else if (slot === 'hijack') {
         triggerHijackOrConsume();
+      } else if (slot === 'telekinesis') {
+        triggerTelekinesis();
+      } else if (slot === 'lockOn') {
+        cycleTargetLockOn();
       }
       emitHud();
+    },
+    triggerTelekinesis: () => {
+      sound.unlock();
+      triggerTelekinesis();
+      emitHud();
+    },
+    toggleSpacePowerMode: () => {
+      sound.unlock();
+      toggleSpacePowerMode();
+    },
+    skipDeathSequence: () => {
+      skipDeathSequence();
+    },
+    setHealHold: (active) => {
+      sound.unlock();
+      mobileHealHeld = active;
     },
     setMobileInput: (mx, my) => {
       mobileMoveX = mx;
       mobileMoveY = my;
     },
+    addMobileLook: (dx, dy) => {
+      if (phase !== 'playing' || player.photoMode) return;
+      camYaw -= dx * 0.0052;
+      camPitch = THREE.MathUtils.clamp(camPitch + dy * 0.0044, -1.15, 1.42);
+    },
+    setMobileAction: (action, active) => {
+      if (phase !== 'playing') return;
+      sound.unlock();
+      if (action === 'jump') {
+        if (active) {
+          keysHeld.add(save.keybinds.jump);
+        } else {
+          keysHeld.delete(save.keybinds.jump);
+          releaseChargedJump();
+        }
+      } else if (action === 'melee') {
+        if (active) {
+          if (tkHold) {
+            releaseTelekinesisThrow();
+          } else if (player.pilotingHeli) {
+            fireHeliMissile(false);
+          } else if (!player.drivingVehicle) {
+            player.meleeCharging = true;
+            player.meleeChargeTime = 0;
+          }
+        } else if (player.meleeCharging) {
+          const held = player.meleeChargeTime;
+          player.meleeCharging = false;
+          player.meleeChargeTime = 0;
+          performMelee(held);
+        }
+      } else if (action === 'swing') {
+        if (active) {
+          if (player.pilotingHeli) {
+            fireHeliMissile(true);
+          } else if (player.grounded && !player.isFlying) {
+            player.parryTimer = 0.42;
+            sound.playParryClang();
+          } else if (!player.drivingVehicle) {
+            const { anchor, side } = findBestSwingAnchor();
+            player.webAnchor.copy(anchor);
+            player.swingSide = side;
+            const dist = Math.hypot(anchor.x - player.x, anchor.y - player.y, anchor.z - player.z);
+            player.webLength = Math.max(12, Math.min(48, dist * 0.94));
+            player.isSwinging = true;
+            player.isFlying = false;
+            player.isGliding = false;
+            sound.playWebZip();
+          }
+        } else if (player.isSwinging) {
+          player.isSwinging = false;
+          player.vy = Math.max(player.vy + 10, 14.5);
+          player.vx *= 1.15;
+          player.vz *= 1.15;
+        }
+      } else if (action === 'laser') {
+        mobileLaserHeld = active;
+      } else if (action === 'superLaser') {
+        mobileSuperLaserHeld = active;
+      } else if (action === 'heal') {
+        mobileHealHeld = active;
+      } else if (action === 'sneak') {
+        mobileSneakHeld = active;
+      } else if (action === 'sprint') {
+        mobileSprintHeld = active;
+      }
+    },
+    toggleCheat: (key) => {
+      cheats[key] = !cheats[key];
+      if (key === 'noCooldowns' && cheats.noCooldowns) {
+        player.cdSuperLaser = 0;
+        player.cdTendrils = 0;
+        player.cdBioSlam = 0;
+        player.cdDevastator = 0;
+        player.cdDodge = 0;
+        player.laserHeat = 0;
+        player.laserOverheated = false;
+      }
+      setBanner(`CHEAT ${key.toUpperCase()}: ${cheats[key] ? 'ON' : 'OFF'}`, 1.6);
+      emitHud();
+    },
+    setDarkCelActive: (active) => {
+      darkCelActive = active;
+      if (active) save.darkCelUnlocked = true;
+      save.darkCelActive = active;
+      persistSaveData(save);
+      villain.setDarkCelMode(active);
+      player.maxHp = 100 + save.upgrades.armorPlating * 25 + (active ? 150 : 0);
+      player.hp = player.maxHp;
+      syncPlayerPowerScale();
+      sound.playSonicBoom();
+      setBanner(active ? 'DARK CEL COSMIC FORM ACTIVATED!' : 'CEL CLASSIC FORM RESTORED', 2.2);
+      syncBodyDataset();
+      emitHud();
+    },
+    replayAbsorptionCutscene: () => {
+      if (phase === 'title') phase = 'playing';
+      startAbsorptionCutscene(player.x, player.y, player.z - 6.5);
+    },
+    skipCutscene: () => {
+      finishAbsorptionCutscene();
+    },
+    warpToShadowCel: () => {
+      if (inSpace) returnToCityMode();
+      if (phase === 'title' || phase === 'paused' || phase === 'gameover') phase = 'playing';
+      syncPlayerPowerScale();
+      const shadowM = combat.missions.find((m) => m.bossKind === 'boss_shadow_cel');
+      if (shadowM) {
+        shadowM.completed = false;
+        combat.startMission(shadowM.id, true);
+        player.x = shadowM.spawnX;
+        player.y = 1.5;
+        player.z = shadowM.spawnZ + 32;
+        player.prevX = player.x;
+        player.prevY = player.y;
+        player.prevZ = player.z;
+        player.vx = 0;
+        player.vy = 0;
+        player.vz = 0;
+        setBanner('FINAL DUEL: SHADOW CEL (2X STATS) — DEFEAT HER TO BECOME DARK CEL!', 3.2);
+      }
+      syncBodyDataset();
+      emitHud();
+    },
+    enterSpace: () => {
+      if (phase === 'title' || phase === 'paused' || phase === 'gameover') phase = 'playing';
+      enterSpaceMode();
+    },
+    returnToCity: () => {
+      returnToCityMode();
+    },
+    teleportSpaceWaypoint: (id) => {
+      if (phase === 'title' || phase === 'paused' || phase === 'gameover') phase = 'playing';
+      if (!inSpace) {
+        enterSpaceMode();
+      } else if (planetaryWorld.isActive()) {
+        returnToOrbitFromPlanet();
+      }
+      const wpPos = cosmic.getWaypointPosition(id);
+      if (wpPos) {
+        player.x = wpPos.x;
+        player.y = wpPos.y;
+        player.z = wpPos.z;
+        player.prevX = wpPos.x;
+        player.prevY = wpPos.y;
+        player.prevZ = wpPos.z;
+        player.renderX = wpPos.x;
+        player.renderY = wpPos.y;
+        player.renderZ = wpPos.z;
+        player.vx = 0;
+        player.vy = 0;
+        player.vz = 0;
+        player.isFlying = true;
+        spaceReentryCooldown = 0.25;
+        const body = cosmic.getBodyById(id);
+        if (body) {
+          const dx = body.pos.x - player.x;
+          const dy = body.pos.y - player.y;
+          const dz = body.pos.z - player.z;
+          const horiz = Math.hypot(dx, dz) || 1;
+          camYaw = Math.atan2(-dx, -dz);
+          camPitch = THREE.MathUtils.clamp(-Math.atan2(dy, horiz), -0.8, 0.8);
+        }
+        sound.playSonicBoom();
+        villain.triggerWarpFlash(player.x, player.y, player.z);
+        setBanner(`HYPER-JUMPED TO ${(body?.name ?? id).toUpperCase()}!`, 2.4);
+      }
+      snapTransitionView();
+    },
+    warpToTargetStar: () => {
+      if (!inSpace || planetaryWorld.isActive()) return;
+      const camDir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
+      const target = cosmic.findTargetedStar(camera.position, camDir);
+      if (target) {
+        const msg = cosmic.activateStarSystem(target.id);
+        api.teleportSpaceWaypoint(target.id);
+        if (msg) setBanner(msg, 3.0);
+      } else {
+        setBanner('AIM DIRECTLY AT A BRIGHT DISTANT STAR TO WARP THERE!', 1.8);
+      }
+    },
+    chooseEarthEntryMode: (mode) => {
+      applyEarthMode(mode, true);
+    },
+    keepGoingProceduralEarth: () => {
+      proceduralEdgePromptOpen = false;
+      proceduralEdgePromptDismissed = true;
+      setBanner('EXPLORING THE INFINITE PROCEDURAL WORLD', 2.0);
+      emitHud();
+    },
+    returnToCityFromPrompt: () => {
+      proceduralEdgePromptOpen = false;
+      applyEarthMode('horizon_city', true);
+    },
+    returnToSpaceFromPrompt: () => {
+      proceduralEdgePromptOpen = false;
+      enterSpaceMode();
+    },
+    returnToOrbitFromPlanet: () => {
+      returnToOrbitFromPlanet();
+    },
+    setUiBlocked: (blocked) => {
+      uiBlocked = blocked;
+      if (blocked) {
+        clearInputs();
+        document.exitPointerLock?.();
+      }
+    },
+    setWantedLevel: (stars) => {
+      const thresholds = [0, 260, 760, 1560, 2860, 4660];
+      const clamped = Math.max(0, Math.min(5, Math.round(stars)));
+      player.chaosHeat = thresholds[clamped];
+      setBanner(`WANTED HEAT SET TO ${clamped} STARS`, 1.6);
+      emitHud();
+    },
+    healFull: () => {
+      player.hp = player.maxHp;
+      setBanner('VITALITY RESTORED 100%', 1.4);
+      emitHud();
+    },
+    maxUpgrades: () => {
+      let cap = save.upgradeCap ?? BASE_UPGRADE_CAP;
+      const u = save.upgrades;
+      const alreadyAtCap =
+        u.laserPower >= cap &&
+        u.flightThrust >= cap &&
+        u.armorPlating >= cap &&
+        u.bioDevastation >= cap;
+      if (alreadyAtCap) {
+        cap += UPGRADE_CAP_STEP;
+        save.upgradeCap = cap;
+      }
+      save.upgrades = {
+        laserPower: cap,
+        flightThrust: cap,
+        armorPlating: cap,
+        bioDevastation: cap,
+      };
+      save.chaosPoints += 250000;
+      persistSaveData(save);
+      player.maxHp = 100 + save.upgrades.armorPlating * 25 + (darkCelActive ? 150 : 0);
+      player.hp = player.maxHp;
+      syncPlayerPowerScale();
+      setBanner(
+        alreadyAtCap
+          ? `LIMIT BREAK UNLOCKED! UPGRADES RAISED TO TIER ${cap} + 250K CP!`
+          : `ALL UPGRADES MAXED TO TIER ${cap} + 250K CEL POINTS!`,
+        2.4,
+      );
+      emitHud();
+    },
+    restorePlanets: () => {
+      cosmic.restoreAllPlanets();
+      setBanner("CEL'S UNIVERSE PLANETS RESTORED!", 2.0);
+      emitHud();
+    },
     getSaveData: () => save,
     getMissions: () => combat.missions,
+    getMiniTasks: () => miniTasks.getSummaries(),
     setMinimapCanvas: (c) => {
       minimapCanvas = c;
+      if (c) emitHud();
+    },
+    clearAllSaveData: () => {
+      userClearedAllData = true;
+      sound.stopDeathTheme();
+      clearInputs();
+      exitVehicleIfAny();
+      const fresh = createDefaultSave();
+      Object.assign(save, fresh);
+      darkCelActive = false;
+      cheats.godMode = false;
+      cheats.noCooldowns = false;
+      cheats.oneHitKill = false;
+      cheats.superSpeed = false;
+      cheatBuffer = '';
+      villainArcChapter = 1;
+      villainArcProgress = 0;
+      villainCompletedSet.clear();
+      countedSlicedPlanets.clear();
+      countedDestroyedPlanets.clear();
+      villain.setDarkCelMode(false);
+      villain.setAbsorptionFx(0);
+      villain.setSingularityTransform(0);
+      combat.clearSingularityArena();
+      for (const m of combat.missions) {
+        m.completed = false;
+      }
+      combat.setDifficulty(save.difficulty);
+      combat.restartActiveMission(false);
+      atmosphere.setPreset(save.atmosphere, city.wetMaterials, city.emissiveMaterials);
+      applyCustomGraphics(save.graphics);
+      if (inSpace || planetaryWorld.isActive() || earthMode !== 'horizon_city') {
+        applyEarthMode('horizon_city', false);
+      }
+      resetPlayer();
+      syncPlayerPowerScale();
+      phase = 'title';
+      document.exitPointerLock?.();
+      void clearAllPersistentSave();
+      setBanner('ALL SAVED PROGRESS, KEYBINDS & SETTINGS CLEARED', 2.8);
+      syncBodyDataset();
+      emitHud();
     },
     dispose: () => {
       disposed = true;
@@ -2239,12 +6560,32 @@ export function createGameEngine(
       window.removeEventListener('mouseup', onMouseUp);
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('contextmenu', onContextMenu);
+      window.removeEventListener('auxclick', onAuxClick);
       window.removeEventListener('blur', onBlur);
+      window.removeEventListener('focusout', onFocusOut);
+      window.removeEventListener('beforeunload', onBeforeUnload);
       document.removeEventListener('visibilitychange', onVisibility);
       document.removeEventListener('pointerlockchange', onPointerLockChange);
       renderer.domElement.removeEventListener('click', onCanvasClick);
+      for (const m of heliMissiles) scene.remove(m.mesh);
+      heliMissiles.length = 0;
+      if (tkHold?.chunkMesh) scene.remove(tkHold.chunkMesh);
+      tkHold = null;
+      for (const c of tkThrownChunks) scene.remove(c.mesh);
+      tkThrownChunks.length = 0;
+      tkChunkGeo.dispose();
+      tkChunkMat.dispose();
+      rocketGeo.dispose();
+      bigMissileGeo.dispose();
+      rocketMat.dispose();
+      bigMissileMat.dispose();
       rapier.dispose();
+      miniTasks.dispose();
+      craters.dispose();
       combat.dispose();
+      planetaryWorld.dispose();
+      proceduralEarth.dispose();
+      cosmic.dispose();
       living.dispose();
       villain.dispose();
       destructionFx.dispose();

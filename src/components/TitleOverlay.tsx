@@ -1,19 +1,34 @@
 import React from 'react';
-import { AtmospherePreset } from '../game/types';
+import {
+  AtmospherePreset,
+  DifficultyMode,
+  KeyBindings,
+  QualityPreset,
+} from '../game/types';
+import { formatKeybindLabel } from '../game/worldMath';
+import { PWAInstallButton } from './PWAInstallBanner';
 
 interface TitleOverlayProps {
   atmosphere: AtmospherePreset;
-  bestScore: number;
+  quality: QualityPreset;
+  difficulty: DifficultyMode;
+  keybinds: KeyBindings;
   onStart: () => void;
   onSetAtmosphere: (preset: AtmospherePreset) => void;
+  onSetQuality: (quality: QualityPreset) => void;
+  onSetDifficulty: (difficulty: DifficultyMode) => void;
   onOpenControls: () => void;
 }
 
 export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   atmosphere,
-  bestScore,
+  quality,
+  difficulty,
+  keybinds,
   onStart,
   onSetAtmosphere,
+  onSetQuality,
+  onSetDifficulty,
   onOpenControls,
 }) => {
   const presets: Array<{ id: AtmospherePreset; label: string }> = [
@@ -22,39 +37,48 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
     { id: 'day', label: 'Daylight' },
   ];
 
+  const qualityPresets: Array<{ id: Exclude<QualityPreset, 'custom'>; label: string }> = [
+    { id: 'low', label: 'LOW' },
+    { id: 'medium', label: 'MED' },
+    { id: 'high', label: 'HIGH' },
+    { id: 'ultra', label: 'ULTRA' },
+    { id: 'max', label: 'MAX' },
+  ];
+
+  const moveKeys = `${formatKeybindLabel(keybinds.forward)}${formatKeybindLabel(keybinds.left)}${formatKeybindLabel(keybinds.backward)}${formatKeybindLabel(keybinds.right)}`;
+  const jumpKey = formatKeybindLabel(keybinds.jump);
+  const laserKey = formatKeybindLabel(keybinds.laserEyes);
+  const superLaserKey = formatKeybindLabel(keybinds.superLaser);
+  const flightKey = formatKeybindLabel(keybinds.flight);
+  const interactKey = formatKeybindLabel(keybinds.hijack);
+
   return (
-    <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-8 md:p-12">
+    <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-6 md:p-10">
       {/* Subtle left-side dark scrim for guaranteed typography contrast without blocking right-side hero showcase */}
       <div
-        className="fixed inset-y-0 left-0 w-full md:w-[52%] pointer-events-none"
+        className="fixed inset-y-0 left-0 w-full md:w-[54%] pointer-events-none"
         style={{
           background:
-            'linear-gradient(90deg, rgba(7,6,13,0.92) 0%, rgba(7,6,13,0.68) 62%, rgba(7,6,13,0) 100%)',
+            'linear-gradient(90deg, rgba(7,6,13,0.92) 0%, rgba(7,6,13,0.70) 64%, rgba(7,6,13,0) 100%)',
         }}
       />
 
       {/* Top empty spacer to keep vertical balance */}
       <div className="relative z-10 flex items-center justify-between">
-        {bestScore > 0 ? (
-          <div className="font-mono-hud text-xs tracking-[0.2em] text-[#c4b5fd] uppercase hud-stroke">
-            BEST REIGN · {bestScore.toLocaleString()}
-          </div>
-        ) : (
-          <div />
-        )}
+        <div />
       </div>
 
       {/* Main Left-Third Asymmetric Title Emblem & Primary CTA */}
       <div className="relative z-10 max-w-lg my-auto pointer-events-auto">
         {/* Custom Inline SVG Villain Crest & Display Title Lockup */}
         <svg
-          viewBox="0 0 460 154"
-          className="w-full max-w-[440px] h-auto mb-6 overflow-visible"
+          viewBox="0 0 460 150"
+          className="w-full max-w-[430px] h-auto mb-5 overflow-visible"
           role="img"
           aria-label="The Celestial Cel"
         >
           {/* Angular Celestial-Amethyst Crown Crest */}
-          <g transform="translate(4, 8)">
+          <g transform="translate(4, 6)">
             <path
               d="M0 32 L16 6 L28 24 L42 0 L56 24 L68 6 L84 32 L74 44 L42 54 L10 44 Z"
               fill="#171026"
@@ -79,7 +103,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
           {/* Hero Wordmark */}
           <text
             x="2"
-            y="108"
+            y="106"
             fill="#ffffff"
             fontFamily="'Barlow Condensed', sans-serif"
             fontWeight="800"
@@ -94,22 +118,22 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
           </text>
 
           {/* Accent Underscore + Subtitle */}
-          <rect x="4" y="122" width="118" height="5" fill="#ff2b57" />
+          <rect x="4" y="120" width="118" height="5" fill="#ff2b57" />
           <text
             x="134"
-            y="130"
+            y="128"
             fill="#d8b4fe"
             fontFamily="'Barlow Condensed', sans-serif"
             fontWeight="700"
             fontSize="21"
             letterSpacing="3.8"
           >
-            4 DISTRICTS · ENTERABLE &amp; DESTRUCTIBLE
+            5 DISTRICTS · 55 CONQUESTS · DESTRUCTIBLE
           </text>
         </svg>
 
-        {/* Primary Action Row (<= 3 clean actions) */}
-        <div className="flex flex-wrap items-center gap-3 mb-6">
+        {/* Primary Action Row */}
+        <div className="flex flex-wrap items-center gap-3 mb-5">
           <button
             type="button"
             data-start="true"
@@ -118,9 +142,9 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
               e.currentTarget.blur();
               onStart();
             }}
-            className="cut-corner bg-[#ff244c] hover:bg-[#ff3d61] active:scale-[0.98] text-white font-display font-extrabold italic text-2xl tracking-[0.14em] px-9 py-3.5 transition-colors cursor-pointer shadow-[0_0_28px_rgba(255,36,76,0.45)]"
+            className="cut-corner bg-[#ff244c] hover:bg-[#ff3d61] active:scale-[0.98] text-white font-display font-extrabold italic text-2xl tracking-[0.14em] px-9 py-3 transition-colors cursor-pointer shadow-[0_0_28px_rgba(255,36,76,0.45)]"
           >
-            ENTER CITY
+            ENTER HORIZON CITY
           </button>
 
           <button
@@ -130,41 +154,120 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
               e.currentTarget.blur();
               onOpenControls();
             }}
-            className="cut-corner-sm villain-panel hover:border-[#c084fc]/60 text-[#ece6f6] font-display font-bold text-lg tracking-[0.14em] px-5 py-3.5 transition-colors cursor-pointer"
+            className="cut-corner-sm villain-panel hover:border-[#c084fc]/60 text-[#ece6f6] font-display font-bold text-lg tracking-[0.14em] px-5 py-3 transition-colors cursor-pointer"
           >
-            CONTROLS
+            SETTINGS & CONTROLS
           </button>
         </div>
 
-        {/* Clean Atmosphere Toggle Row */}
-        <div className="flex items-center gap-2">
-          <span className="font-mono-hud text-[11px] tracking-[0.2em] text-[#a79bb8] uppercase mr-2">
-            SKYLINE
-          </span>
-          {presets.map((p) => (
+        <div className="mb-4">
+          <PWAInstallButton />
+        </div>
+
+        {/* Main Menu Quick Config Stack: Skyline + Quality + Difficulty */}
+        <div className="flex flex-col gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-mono-hud text-[10px] tracking-[0.2em] text-[#a79bb8] uppercase w-[74px]">
+              SKYLINE
+            </span>
+            {presets.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                data-ui-interactive="true"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onSetAtmosphere(p.id);
+                }}
+                className={`cut-corner-sm px-3 py-1 text-[11px] font-mono-hud uppercase tracking-wider cursor-pointer transition-colors ${
+                  atmosphere === p.id
+                    ? 'bg-[#a855f7] text-white font-bold'
+                    : 'villain-panel text-[#c7bed8] hover:text-white'
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-mono-hud text-[10px] tracking-[0.2em] text-[#a79bb8] uppercase w-[74px]">
+              QUALITY
+            </span>
+            {qualityPresets.map((q) => (
+              <button
+                key={q.id}
+                type="button"
+                data-ui-interactive="true"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onSetQuality(q.id);
+                }}
+                className={`cut-corner-sm px-3 py-1 text-[11px] font-mono-hud uppercase tracking-wider cursor-pointer transition-colors ${
+                  quality === q.id
+                    ? 'bg-[#38bdf8] text-[#07060d] font-bold'
+                    : 'villain-panel text-[#c7bed8] hover:text-white'
+                }`}
+              >
+                {q.label}
+              </button>
+            ))}
+            {quality === 'custom' && (
+              <button
+                type="button"
+                data-ui-interactive="true"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onOpenControls();
+                }}
+                className="cut-corner-sm px-3 py-1 text-[11px] font-mono-hud uppercase tracking-wider cursor-pointer bg-[#f59e0b] text-[#07060d] font-bold"
+              >
+                CUSTOM
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-mono-hud text-[10px] tracking-[0.2em] text-[#a79bb8] uppercase w-[74px]">
+              MODE
+            </span>
             <button
-              key={p.id}
               type="button"
               data-ui-interactive="true"
               onClick={(e) => {
                 e.currentTarget.blur();
-                onSetAtmosphere(p.id);
+                onSetDifficulty('normal');
               }}
-              className={`cut-corner-sm px-3.5 py-1.5 text-xs font-mono-hud uppercase tracking-wider cursor-pointer transition-colors ${
-                atmosphere === p.id
+              className={`cut-corner-sm px-3 py-1 text-[11px] font-mono-hud uppercase tracking-wider cursor-pointer transition-colors ${
+                difficulty === 'normal'
                   ? 'bg-[#a855f7] text-white font-bold'
                   : 'villain-panel text-[#c7bed8] hover:text-white'
               }`}
             >
-              {p.label}
+              NORMAL
             </button>
-          ))}
+            <button
+              type="button"
+              data-ui-interactive="true"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onSetDifficulty('insane');
+              }}
+              className={`cut-corner-sm px-3 py-1 text-[11px] font-mono-hud uppercase tracking-wider cursor-pointer transition-colors ${
+                difficulty === 'insane'
+                  ? 'bg-[#ff244c] text-white font-bold shadow-[0_0_14px_rgba(255,36,76,0.45)]'
+                  : 'villain-panel text-[#fda4af] hover:text-white'
+              }`}
+            >
+              INSANE · 1.75X
+            </button>
+          </div>
         </div>
       </div>
 
-      {/* Single flat borderless inline control hint line along bottom safe margin */}
-      <div className="relative z-10 font-mono-hud text-[11px] tracking-[0.14em] text-[#cfc5e3]/90 uppercase hud-stroke">
-        WASD Move · Hold Space Super-Jump · Hold E Laser Eyes · R / 2xSpace Flight · RMB Swing · T Weather · 1-3 Powers · G Hijack
+      {/* Single flat borderless inline control hint line reflecting LIVE rebound keys */}
+      <div className="relative z-10 font-mono-hud text-[11px] tracking-[0.12em] text-[#cfc5e3]/90 uppercase hud-stroke">
+        {moveKeys} Move · Hold {jumpKey} Super-Jump · Hold {laserKey} Laser · Hold {superLaserKey} Hyper-Beam · {flightKey} Flight · RMB Swing · {interactKey} Interact/Hijack
       </div>
     </div>
   );

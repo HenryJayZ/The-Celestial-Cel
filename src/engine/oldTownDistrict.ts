@@ -4,13 +4,15 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { SpatialHashGrid } from '../game/spatialGrid';
 import { createSeededRng, ISLAND_BOUNDS } from '../game/worldMath';
 import { CityTextures } from './textures';
-import type { DestructibleBuilding, DestructibleProp } from './cityBuilder';
+import { patchMaterialWithCraterClip } from './craterSystem';
+import type { BuildingSection, DestructibleBuilding, DestructibleProp, EnterableZone } from './cityBuilder';
 
 export interface OldTownDistrictContext {
   root: THREE.Group;
   grid: SpatialHashGrid;
   textures: CityTextures;
   buildings: DestructibleBuilding[];
+  enterableZones: EnterableZone[];
   destructibles: DestructibleProp[];
   wetMaterials: THREE.MeshStandardMaterial[];
   emissiveMaterials: THREE.MeshStandardMaterial[];
@@ -83,12 +85,34 @@ function createCanvasTexture(
 }
 
 function makeOldTownTextures() {
-  // 1. Ceramic mosaic tile wall (Taiwanese shophouse exterior)
-  const tileTex = createCanvasTexture(
+  // Unique per-floor textures for Old Town shophouses (4 distinct story materials!)
+  // Floor 0: Terrazzo & washed-stone ground storefront masonry
+  const floor0Tex = createCanvasTexture(
     256,
     256,
     (ctx, w, h) => {
-      ctx.fillStyle = '#c8bfb0';
+      ctx.fillStyle = '#9b9388';
+      ctx.fillRect(0, 0, w, h);
+      for (let i = 0; i < 600; i++) {
+        const x = (i * 53) % w;
+        const y = (i * 97) % h;
+        const v = 110 + ((i * 19) % 75);
+        ctx.fillStyle = `rgb(${v},${v - 5},${v - 12})`;
+        ctx.fillRect(x, y, 4, 4);
+      }
+      ctx.fillStyle = 'rgba(30,26,22,0.22)';
+      ctx.fillRect(0, h - 24, w, 24);
+    },
+    2,
+    1,
+  );
+
+  // Floor 1: Classic Taiwanese white/cream mosaic tiles (二丁掛)
+  const floor1Tex = createCanvasTexture(
+    256,
+    256,
+    (ctx, w, h) => {
+      ctx.fillStyle = '#bfb4a2';
       ctx.fillRect(0, 0, w, h);
       const cols = 8;
       const rows = 16;
@@ -102,20 +126,53 @@ function makeOldTownTextures() {
           ctx.fillRect(c * cw + 1, r * rh + 1, cw - 2, rh - 2);
         }
       }
-      // Subtle weathering streaks from rooflines
-      const grad = ctx.createLinearGradient(0, 0, 0, h);
-      grad.addColorStop(0, 'rgba(35,30,24,0.22)');
-      grad.addColorStop(0.25, 'rgba(35,30,24,0.0)');
-      grad.addColorStop(0.85, 'rgba(20,18,16,0.04)');
-      grad.addColorStop(1, 'rgba(20,18,16,0.28)');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, w, h);
     },
     2,
-    2,
+    1,
   );
 
-  // 2. Corrugated roll-up door texture (鐵捲門)
+  // Floor 2: Warm red-terracotta brick & weathered stucco
+  const floor2Tex = createCanvasTexture(
+    256,
+    256,
+    (ctx, w, h) => {
+      ctx.fillStyle = '#6f4b3e';
+      ctx.fillRect(0, 0, w, h);
+      const bw = 32;
+      const bh = 16;
+      for (let r = 0; r < h / bh; r++) {
+        const off = (r % 2) * 16;
+        for (let c = -1; c <= w / bw; c++) {
+          const t = ((r * 11 + c * 7) & 7) * 5;
+          ctx.fillStyle = `rgb(${156 + t},${88 + Math.floor(t * 0.6)},${66 + Math.floor(t * 0.4)})`;
+          ctx.fillRect(c * bw + off + 1, r * bh + 1, bw - 2, bh - 2);
+        }
+      }
+    },
+    2,
+    1,
+  );
+
+  // Floor 3+: Sage-green retro square ceramic tiles
+  const floor3Tex = createCanvasTexture(
+    256,
+    256,
+    (ctx, w, h) => {
+      ctx.fillStyle = '#73857b';
+      ctx.fillRect(0, 0, w, h);
+      for (let r = 0; r < 12; r++) {
+        for (let c = 0; c < 12; c++) {
+          const d = ((r * 17 + c * 9) % 9) - 4;
+          ctx.fillStyle = `rgb(${144 + d * 2},${166 + d * 2},${152 + d * 2})`;
+          ctx.fillRect(c * (w / 12) + 1, r * (h / 12) + 1, w / 12 - 2, h / 12 - 2);
+        }
+      }
+    },
+    2,
+    1,
+  );
+
+  // Corrugated roll-up door texture (鐵捲門)
   const shutterTex = createCanvasTexture(256, 256, (ctx, w, h) => {
     ctx.fillStyle = '#737d8a';
     ctx.fillRect(0, 0, w, h);
@@ -125,14 +182,13 @@ function makeOldTownTextures() {
       ctx.fillStyle = '#47505a';
       ctx.fillRect(0, y + 5, w, 3);
     }
-    // Lower kick plate + handle
     ctx.fillStyle = '#434b54';
     ctx.fillRect(0, h - 22, w, 22);
     ctx.fillStyle = '#cbd5e1';
     ctx.fillRect(w * 0.42, h - 15, w * 0.16, 6);
   });
 
-  // 3. Terracotta temple roof tiles
+  // Terracotta temple roof tiles
   const roofTileTex = createCanvasTexture(
     256,
     256,
@@ -156,7 +212,7 @@ function makeOldTownTextures() {
     2,
   );
 
-  // 4. Temple plaza red brick courtyard
+  // Temple plaza red brick courtyard
   const plazaBrickTex = createCanvasTexture(
     256,
     256,
@@ -178,7 +234,7 @@ function makeOldTownTextures() {
     12,
   );
 
-  // 5. Procedural Sign Textures (one per shop sign so each fascia/blade sign is razor-sharp)
+  // Procedural Sign Textures
   const signTextures = SHOP_SIGNS.map((spec) =>
     createCanvasTexture(512, 160, (ctx, w, h) => {
       ctx.fillStyle = spec.bg;
@@ -211,7 +267,7 @@ function makeOldTownTextures() {
   });
 
   return {
-    tileTex,
+    floorTextures: [floor0Tex, floor1Tex, floor2Tex, floor3Tex],
     shutterTex,
     roofTileTex,
     plazaBrickTex,
@@ -220,10 +276,6 @@ function makeOldTownTextures() {
   };
 }
 
-/**
- * Lightweight geometry batcher modeled after grandma-gta's Kit:
- * accumulates Box/Cylinder primitives per material and merges them into single draw calls.
- */
 class OldTownKit {
   private buckets = new Map<THREE.Material, THREE.BufferGeometry[]>();
 
@@ -302,7 +354,6 @@ function buildRubblePile(w: number, d: number, mat: THREE.Material): THREE.Group
   return g;
 }
 
-// Optional Vite-bundled local GLB discovery in src/assets/oldtown (zero 404s when empty)
 const localOldTownGlbs = import.meta.glob('../assets/oldtown/*.glb', {
   query: '?url',
   import: 'default',
@@ -319,7 +370,7 @@ export function buildOldTownDistrict(ctx: OldTownDistrictContext): OldTownDistri
 
   const otTex = makeOldTownTextures();
   ownedTextures.push(
-    otTex.tileTex,
+    ...otTex.floorTextures,
     otTex.shutterTex,
     otTex.roofTileTex,
     otTex.plazaBrickTex,
@@ -332,17 +383,31 @@ export function buildOldTownDistrict(ctx: OldTownDistrictContext): OldTownDistri
     return m;
   };
 
-  // Materials
-  const wallPaletteColors = [0xd8cebe, 0xcab8a3, 0xd4c3b4, 0xbec9c2, 0xc9b39d];
-  const wallMats = wallPaletteColors.map((color) =>
+  // Unique per-floor materials (every story of a shophouse gets its own texture!)
+  const floorWallMats = otTex.floorTextures.map((tex) =>
     trackMat(
       new THREE.MeshStandardMaterial({
-        map: otTex.tileTex,
-        color,
-        roughness: 0.76,
-        metalness: 0.05,
+        map: tex,
+        roughness: 0.78,
+        metalness: 0.06,
       }),
     ),
+  );
+  const interiorRoomMats = [
+    trackMat(new THREE.MeshStandardMaterial({ color: 0xe6dccb, roughness: 0.85 })),
+    trackMat(new THREE.MeshStandardMaterial({ color: 0xd6e0dc, roughness: 0.82 })),
+    trackMat(new THREE.MeshStandardMaterial({ color: 0xdec8b8, roughness: 0.84 })),
+    trackMat(new THREE.MeshStandardMaterial({ color: 0xccd4de, roughness: 0.82 })),
+  ];
+  const breakableGlassMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xa5d8ff,
+      roughness: 0.1,
+      metalness: 0.35,
+      transparent: true,
+      opacity: 0.36,
+      side: THREE.DoubleSide,
+    }),
   );
   const arcadeConcreteMat = trackMat(
     new THREE.MeshStandardMaterial({ color: 0x8d8982, roughness: 0.85, metalness: 0.05 }),
@@ -353,16 +418,15 @@ export function buildOldTownDistrict(ctx: OldTownDistrictContext): OldTownDistri
   const ironGrilleMat = trackMat(
     new THREE.MeshStandardMaterial({ color: 0x262e38, roughness: 0.45, metalness: 0.72 }),
   );
-  const windowGlowMat = trackMat(
+  const roomLightMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xfef3c7,
+      color: 0xfff3c4,
       emissive: 0xf59e0b,
-      emissiveIntensity: 0.65,
+      emissiveIntensity: 0.9,
       roughness: 0.2,
-      metalness: 0.2,
     }),
   );
-  ctx.emissiveMaterials.push(windowGlowMat);
+  ctx.emissiveMaterials.push(roomLightMat);
 
   const tinRoofMat = trackMat(
     new THREE.MeshStandardMaterial({ color: 0x2f5a4a, roughness: 0.58, metalness: 0.42 }),
@@ -391,7 +455,9 @@ export function buildOldTownDistrict(ctx: OldTownDistrictContext): OldTownDistri
     new THREE.MeshStandardMaterial({ map: otTex.roofTileTex, roughness: 0.55, metalness: 0.14 }),
   );
   const plazaBrickMat = trackMat(
-    new THREE.MeshStandardMaterial({ map: otTex.plazaBrickTex, roughness: 0.78, metalness: 0.04 }),
+    patchMaterialWithCraterClip(
+      new THREE.MeshStandardMaterial({ map: otTex.plazaBrickTex, roughness: 0.78, metalness: 0.04 }),
+    ),
   );
   ctx.wetMaterials.push(plazaBrickMat);
 
@@ -470,12 +536,11 @@ export function buildOldTownDistrict(ctx: OldTownDistrictContext): OldTownDistri
   // 1. SCULPTED NORTH ISLAND BASE & OUTER PADDY / GARDEN FIELDS
   // =========================================================================
   const bounds = ISLAND_BOUNDS.oldtown;
-  const iw = bounds.maxX - bounds.minX; // 480
-  const id = bounds.maxZ - bounds.minZ; // 320
-  const icx = (bounds.minX + bounds.maxX) * 0.5; // 0
-  const icz = (bounds.minZ + bounds.maxZ) * 0.5; // -510
+  const iw = bounds.maxX - bounds.minX;
+  const id = bounds.maxZ - bounds.minZ;
+  const icx = (bounds.minX + bounds.maxX) * 0.5;
+  const icz = (bounds.minZ + bounds.maxZ) * 0.5;
 
-  // Chamfered coastal hull matching Midtown/Harbor style
   const hw = iw * 0.5;
   const hd = id * 0.5;
   const ch = 28;
@@ -497,15 +562,13 @@ export function buildOldTownDistrict(ctx: OldTownDistrictContext): OldTownDistri
   hullMesh.receiveShadow = true;
   group.add(hullMesh);
 
-  // Main paved urban ground surface
-  const topGeo = new THREE.PlaneGeometry(iw - 8, id - 8);
+  const topGeo = new THREE.PlaneGeometry(iw - 8, id - 8, 28, 28);
   topGeo.rotateX(-Math.PI / 2);
   const topMesh = new THREE.Mesh(topGeo, ctx.sidewalkMat);
   topMesh.position.set(icx, 0.0, icz);
   topMesh.receiveShadow = true;
   group.add(topMesh);
 
-  // Green terraced rice paddies & garden fields bordering West, East, and North edges
   const fieldKit = new OldTownKit();
   const addFieldBand = (cx: number, cz: number, w: number, d: number, cols: number, rows: number) => {
     const baseGrass = new THREE.Mesh(new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2), ctx.parkGrassMat);
@@ -530,7 +593,6 @@ export function buildOldTownDistrict(ctx: OldTownDistrictContext): OldTownDistri
   addFieldBand(0, -640, 356, 48, 8, 2);
   fieldKit.flushInto(group, false, true);
 
-  // Coastal cliff boulders on Old Town corners
   const boulderGeo = new THREE.DodecahedronGeometry(1, 1);
   const otBoulders: Array<[number, number, number, number, number]> = [
     [-230, -362, 14, 6.5, 11],
@@ -552,10 +614,10 @@ export function buildOldTownDistrict(ctx: OldTownDistrictContext): OldTownDistri
   group.add(boulderInst);
 
   // =========================================================================
-  // 2. OLD TOWN ROAD NETWORK (CONNECTS FLUSH TO NORTH OLD TOWN BRIDGE)
+  // 2. OLD TOWN ROAD NETWORK + RAISED SIDEWALKS WITH CURBS
   // =========================================================================
   const addRoad = (cx: number, cz: number, w: number, l: number, alongX: boolean) => {
-    const geo = new THREE.PlaneGeometry(w, l);
+    const geo = new THREE.PlaneGeometry(w, l, 4, Math.max(12, Math.round(l / 12)));
     geo.rotateX(-Math.PI / 2);
     if (alongX) geo.rotateY(Math.PI / 2);
     const uvAttr = geo.attributes.uv;
@@ -564,24 +626,82 @@ export function buildOldTownDistrict(ctx: OldTownDistrictContext): OldTownDistri
       uvAttr.setY(i, uvAttr.getY(i) * reps);
     }
     const mesh = new THREE.Mesh(geo, ctx.roadMat);
-    mesh.position.set(cx, 0.03, cz);
+    // Slight deterministic height stagger prevents coplanar depth-fighting between NS and EW asphalt
+    mesh.position.set(cx, alongX ? 0.032 : 0.025, cz);
     mesh.receiveShadow = true;
     group.add(mesh);
+
+    // Flank Lantern Ward streets with raised stone sidewalks
+    const swW = 2.6;
+    const offset = w * 0.5 + swW * 0.5;
+    for (const side of [-1, 1]) {
+      const swGeo = new THREE.BoxGeometry(alongX ? l - 22 : swW, 0.2, alongX ? swW : l - 22);
+      const sw = new THREE.Mesh(swGeo, ctx.sidewalkMat);
+      sw.position.set(alongX ? cx : cx + side * offset, 0.1, alongX ? cz + side * offset : cz);
+      sw.receiveShadow = true;
+      group.add(sw);
+    }
   };
 
-  // North-South Central Avenue (starts from bridge touchdown at z=-380 to north street z=-612)
   addRoad(0, -496, 20, 232, false);
-  // North-South Market Street (West) & Temple Avenue (East)
   addRoad(-96, -496, 16, 224, false);
   addRoad(96, -496, 16, 224, false);
-  // East-West Zhongzheng Main Shopping Avenue (中正路)
   addRoad(0, -485, 18, 356, true);
-  // East-West South Waterfront Street (港濱街) & North Heritage Street (民生路)
   addRoad(0, -396, 16, 356, true);
   addRoad(0, -595, 16, 356, true);
 
+  // Clean real-life asphalt intersection pads over every + and T junction (no yellow medians crossing the box!)
+  const otJuncTex = createCanvasTexture(256, 256, (c, w, h) => {
+    c.fillStyle = '#252830';
+    c.fillRect(0, 0, w, h);
+    for (let i = 0; i < 420; i++) {
+      const gx = (i * 67) % w;
+      const gy = (i * 113) % h;
+      const shade = 30 + ((i * 23) % 24);
+      c.fillStyle = `rgb(${shade},${shade + 2},${shade + 6})`;
+      c.fillRect(gx, gy, 4, 4);
+    }
+    // Crisp white perimeter stop lines
+    c.fillStyle = 'rgba(236, 240, 248, 0.85)';
+    c.fillRect(14, 4, w - 28, 6);
+    c.fillRect(14, h - 10, w - 28, 6);
+    c.fillRect(4, 14, 6, h - 28);
+    c.fillRect(w - 10, 14, 6, h - 28);
+    // Subtle dark manhole cover near center
+    c.fillStyle = '#181b22';
+    c.beginPath();
+    c.arc(w * 0.56, h * 0.44, 8, 0, Math.PI * 2);
+    c.fill();
+  });
+  const otJuncMat = new THREE.MeshStandardMaterial({
+    map: otJuncTex,
+    roughness: 0.78,
+    metalness: 0.08,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  const otJuncGeo = new THREE.PlaneGeometry(1, 1);
+  otJuncGeo.rotateX(-Math.PI / 2);
+  const otJunctions: Array<[number, number, number, number]> = [
+    [0, -485, 20.6, 18.6], [-96, -485, 16.6, 18.6], [96, -485, 16.6, 18.6],
+    [0, -396, 20.6, 16.6], [-96, -396, 16.6, 16.6], [96, -396, 16.6, 16.6],
+    [0, -595, 20.6, 16.6], [-96, -595, 16.6, 16.6], [96, -595, 16.6, 16.6],
+  ];
+  const otJuncInst = new THREE.InstancedMesh(otJuncGeo, otJuncMat, otJunctions.length);
+  otJuncInst.receiveShadow = true;
+  otJunctions.forEach(([jx, jz, jw, jd], i) => {
+    dummy.position.set(jx, 0.042, jz);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(jw, 1, jd);
+    dummy.updateMatrix();
+    otJuncInst.setMatrixAt(i, dummy.matrix);
+  });
+  group.add(otJuncInst);
+
   // =========================================================================
-  // 3. ARCADE SHOPHOUSES (騎樓透天厝) — MERGED PER DESTRUCTIBLE BLOCK
+  // 3. REAL MULTI-FLOOR ARCADE SHOPHOUSES (UNIQUE PER-FLOOR TEXTURES,
+  //    BREAKABLE ENTERABLE WINDOWS, & SECTION-BY-SECTION PARTIAL COLLAPSE!)
   // =========================================================================
   let signIdx = 0;
   let blockNum = 0;
@@ -593,13 +713,14 @@ export function buildOldTownDistrict(ctx: OldTownDistrictContext): OldTownDistri
     d: number,
     frontDir: '+z' | '-z',
     units: number,
+    interactiveWindows: boolean,
   ) => {
     const idStr = `oldtown_shophouse_${++blockNum}`;
     const bGroup = new THREE.Group();
     bGroup.position.set(cx, 0, cz);
     group.add(bGroup);
 
-    const kit = new OldTownKit();
+    const sections: BuildingSection[] = [];
     const unitW = w / units;
     const arcadeDepth = 3.2;
     const faceSign = frontDir === '+z' ? 1 : -1;
@@ -607,117 +728,246 @@ export function buildOldTownDistrict(ctx: OldTownDistrictContext): OldTownDistri
 
     for (let u = 0; u < units; u++) {
       const ux = -w * 0.5 + (u + 0.5) * unitW;
-      const floors = 3 + (Math.floor(rng() * 3) % 3); // 3..5 stories
-      const floorH = 3.35;
-      const groundH = 4.0;
+      const floors = 3 + ((blockNum + u) % 2); // 3..4 distinct stories
+      const floorH = 3.6;
+      const groundH = 4.2;
       const totalH = groundH + (floors - 1) * floorH;
       if (totalH > maxH) maxH = totalH;
 
-      const wallMat = wallMats[(blockNum + u) % wallMats.length];
+      // Build each story of each unit as an independent destructible structural section!
+      for (let f = 0; f < floors; f++) {
+        const y0 = f === 0 ? 0 : groundH + (f - 1) * floorH;
+        const sh = f === 0 ? groundH : floorH;
+        const secId = `${idStr}_u${u}_f${f}`;
+        const secGroup = new THREE.Group();
+        secGroup.position.set(ux, y0, 0);
+        bGroup.add(secGroup);
 
-      // Ground-floor recessed shop core (leaves open covered arcade walkway along the street front!)
-      const coreD = d - arcadeDepth;
-      const coreZ = -faceSign * (arcadeDepth * 0.5);
-      kit.addBox(wallMat, unitW - 0.12, groundH, coreD, ux, groundH * 0.5, coreZ);
+        const kit = new OldTownKit();
+        const wallMat = floorWallMats[(f + blockNum + u) % floorWallMats.length];
+        const roomMat = interiorRoomMats[(f + u) % interiorRoomMats.length];
 
-      // Corrugated roll-up shutter door facing the arcade
-      const shutterZ = coreZ + faceSign * (coreD * 0.5 + 0.04);
-      kit.addBox(shutterMat, unitW * 0.68, groundH * 0.74, 0.14, ux, groundH * 0.37, shutterZ);
+        if (f === 0) {
+          // Ground floor: open covered arcade walkway + recessed shop + roll-up shutter
+          const coreD = d - arcadeDepth;
+          const coreZ = -faceSign * (arcadeDepth * 0.5);
+          kit.addBox(wallMat, unitW - 0.14, sh, coreD, 0, sh * 0.5, coreZ);
+          const shutterZ = coreZ + faceSign * (coreD * 0.5 + 0.05);
+          kit.addBox(shutterMat, unitW * 0.68, sh * 0.74, 0.14, 0, sh * 0.37, shutterZ);
 
-      // Arcade floor apron & outer columns supporting upper cantilevered stories
-      const arcadeZ = faceSign * (d * 0.5 - arcadeDepth * 0.5);
-      kit.addBox(arcadeConcreteMat, unitW, 0.22, arcadeDepth, ux, 0.11, arcadeZ);
-      const colZ = faceSign * (d * 0.5 - 0.38);
-      kit.addBox(arcadeConcreteMat, 0.55, groundH, 0.55, ux - unitW * 0.45, groundH * 0.5, colZ);
-      if (u === units - 1) {
-        kit.addBox(arcadeConcreteMat, 0.55, groundH, 0.55, ux + unitW * 0.45, groundH * 0.5, colZ);
-      }
-      // Arcade lintel beam above walkway
-      kit.addBox(arcadeConcreteMat, unitW, 0.55, 0.65, ux, groundH - 0.28, colZ);
+          const arcadeZ = faceSign * (d * 0.5 - arcadeDepth * 0.5);
+          kit.addBox(arcadeConcreteMat, unitW, 0.22, arcadeDepth, 0, 0.11, arcadeZ);
+          const colZ = faceSign * (d * 0.5 - 0.38);
+          kit.addBox(arcadeConcreteMat, 0.55, sh, 0.55, -unitW * 0.45, sh * 0.5, colZ);
+          kit.addBox(arcadeConcreteMat, 0.55, sh, 0.55, unitW * 0.45, sh * 0.5, colZ);
+          kit.addBox(arcadeConcreteMat, unitW, 0.55, 0.65, 0, sh - 0.28, colZ);
 
-      // Upper stories overhanging the covered walkway
-      const upperH = totalH - groundH;
-      kit.addBox(wallMat, unitW - 0.1, upperH, d, ux, groundH + upperH * 0.5, 0);
+          // Glowing fascia shop sign
+          const sMat = signMats[signIdx++ % signMats.length];
+          const signMesh = new THREE.Mesh(new THREE.BoxGeometry(unitW * 0.86, 1.35, 0.24), sMat);
+          signMesh.position.set(0, sh - 0.15, faceSign * (d * 0.5 + 0.22));
+          secGroup.add(signMesh);
 
-      // Floor bands, recessed windows, and iron window grilles (鐵窗)
-      for (let f = 1; f < floors; f++) {
-        const fy = groundH + (f - 1) * floorH;
-        const frontZ = faceSign * (d * 0.5 + 0.06);
-        // Ledge slab
-        kit.addBox(arcadeConcreteMat, unitW - 0.06, 0.24, 0.45, ux, fy + 0.12, frontZ);
-        // Lit interior window pane
-        const winW = unitW * 0.58;
-        kit.addBox(windowGlowMat, winW, 1.55, 0.08, ux, fy + 1.65, frontZ);
-        // Protruding iron window grille frame
-        kit.addBox(ironGrilleMat, winW + 0.2, 0.1, 0.42, ux, fy + 0.88, frontZ + faceSign * 0.18);
-        kit.addBox(ironGrilleMat, winW + 0.2, 0.1, 0.42, ux, fy + 2.42, frontZ + faceSign * 0.18);
-        for (let b = -2; b <= 2; b++) {
-          kit.addBox(
-            ironGrilleMat,
-            0.06,
-            1.6,
-            0.06,
-            ux + (b / 2.2) * (winW * 0.45),
-            fy + 1.65,
-            frontZ + faceSign * 0.34,
-          );
+          const colId = `${secId}_col`;
+          ctx.grid.insert({
+            id: colId,
+            minX: cx + ux - unitW * 0.48,
+            maxX: cx + ux + unitW * 0.48,
+            minY: 0,
+            maxY: sh,
+            minZ: cz + coreZ - coreD * 0.5,
+            maxZ: cz + coreZ + coreD * 0.5,
+            tag: 'building',
+            buildingId: idStr,
+            destructible: true,
+          });
+
+          kit.flushInto(secGroup, !ctx.isSoftwareGl, true);
+
+          sections.push({
+            id: secId,
+            colliderId: colId,
+            group: secGroup,
+            x: cx + ux,
+            y: y0 + sh * 0.5,
+            z: cz + coreZ,
+            w: unitW,
+            h: sh,
+            d: coreD,
+            hp: 110,
+            maxHp: 110,
+            broken: false,
+            fallProgress: 0,
+            fallAxisX: 0,
+            fallAxisZ: faceSign,
+            floorIndex: f,
+            columnKey: `u${u}`,
+          });
+        } else {
+          // Upper story: REAL 3D HOLLOW ROOM with floor slab, back/side walls, ceiling light, furniture,
+          // and a BREAKABLE TRANSPARENT GLASS WINDOW you can smash and enter!
+          const wallT = 0.65;
+          const frontZ = faceSign * (d * 0.5);
+          const backZ = -faceSign * (d * 0.5);
+
+          // Real walkable interior floor slab + ceiling slab
+          kit.addBox(arcadeConcreteMat, unitW - 0.08, 0.34, d, 0, 0.17, 0);
+          kit.addBox(arcadeConcreteMat, unitW - 0.08, 0.28, d, 0, sh - 0.14, 0);
+          // Back wall & side partition walls
+          kit.addBox(wallMat, unitW - 0.08, sh, wallT, 0, sh * 0.5, backZ + faceSign * (wallT * 0.5));
+          kit.addBox(roomMat, wallT, sh - 0.3, d - wallT, -unitW * 0.5 + wallT * 0.5, sh * 0.5, 0);
+          kit.addBox(roomMat, wallT, sh - 0.3, d - wallT, unitW * 0.5 - wallT * 0.5, sh * 0.5, 0);
+          // Front wall piers + sill + header framing the large breakable window opening!
+          const winW = unitW * 0.66;
+          const pierW = Math.max(0.6, (unitW - winW) * 0.5);
+          kit.addBox(wallMat, pierW, sh, wallT, -(unitW * 0.5 - pierW * 0.5), sh * 0.5, frontZ - faceSign * (wallT * 0.5));
+          kit.addBox(wallMat, pierW, sh, wallT, unitW * 0.5 - pierW * 0.5, sh * 0.5, frontZ - faceSign * (wallT * 0.5));
+          kit.addBox(wallMat, winW, 0.85, wallT, 0, 0.42, frontZ - faceSign * (wallT * 0.5));
+          kit.addBox(wallMat, winW, 0.55, wallT, 0, sh - 0.28, frontZ - faceSign * (wallT * 0.5));
+          // Exterior balcony ledge & interior warm ceiling lamp + table
+          kit.addBox(arcadeConcreteMat, unitW, 0.22, 0.55, 0, 0.12, frontZ + faceSign * 0.26);
+          kit.addBox(roomLightMat, unitW * 0.42, 0.12, 1.4, 0, sh - 0.34, 0);
+          kit.addBox(woodMat, Math.min(3.2, unitW * 0.35), 0.85, 1.4, 0, 0.72, -faceSign * 1.6);
+
+          // Rooftop parapet, tin shed & silver water tank on top story
+          if (f === floors - 1) {
+            kit.addBox(arcadeConcreteMat, unitW, 0.8, 0.32, 0, sh + 0.4, frontZ - faceSign * 0.16);
+            kit.addBox(arcadeConcreteMat, unitW, 0.8, 0.32, 0, sh + 0.4, backZ + faceSign * 0.16);
+            if (u % 2 === 0) {
+              kit.addBox(tinRoofMat, unitW * 0.74, 2.2, d * 0.58, 0, sh + 1.1, -faceSign * 1.2);
+            }
+            const tankX = u % 2 === 0 ? unitW * 0.22 : -unitW * 0.22;
+            kit.addCylinder(waterTankMat, 0.72, 0.72, 1.75, 9, tankX, sh + 1.35, -faceSign * (d * 0.24));
+          }
+
+          // Vertical protruding blade sign on 2nd story
+          if (f === 1 && (u + blockNum) % 2 === 0) {
+            const bladeMat = signMats[(signIdx + 3) % signMats.length];
+            const blade = new THREE.Mesh(new THREE.BoxGeometry(0.24, 3.4, 1.2), bladeMat);
+            blade.position.set(unitW * 0.42, sh * 0.5, frontZ + faceSign * 0.82);
+            secGroup.add(blade);
+          }
+
+          kit.flushInto(secGroup, !ctx.isSoftwareGl, true);
+
+          // Breakable transparent 3D glass window pane (smash to enter the real interior room!)
+          const winH = sh - 1.4;
+          const winY = 0.85 + winH * 0.5;
+          const winZ = frontZ - faceSign * 0.22;
+          const glassMesh = new THREE.Mesh(new THREE.BoxGeometry(winW - 0.08, winH, 0.12), breakableGlassMat);
+          glassMesh.position.set(0, winY, winZ);
+          secGroup.add(glassMesh);
+
+          const colId = `${secId}_col`;
+          if (interactiveWindows && f <= 2) {
+            // Walkable floor collider + removable breakable glass window collider!
+            ctx.grid.insert({
+              id: `${secId}_slab`,
+              minX: cx + ux - unitW * 0.48,
+              maxX: cx + ux + unitW * 0.48,
+              minY: y0,
+              maxY: y0 + 0.36,
+              minZ: cz - d * 0.48,
+              maxZ: cz + d * 0.48,
+              tag: 'floor',
+              buildingId: idStr,
+              destructible: true,
+            });
+            // Back & side structural collider so room is genuinely enterable through the broken front window!
+            ctx.grid.insert({
+              id: colId,
+              minX: cx + ux - unitW * 0.48,
+              maxX: cx + ux + unitW * 0.48,
+              minY: y0 + 0.36,
+              maxY: y0 + sh,
+              minZ: faceSign > 0 ? cz - d * 0.48 : cz + d * 0.25,
+              maxZ: faceSign > 0 ? cz - d * 0.25 : cz + d * 0.48,
+              tag: 'wall',
+              buildingId: idStr,
+              destructible: true,
+            });
+            const winColId = `${secId}_win`;
+            ctx.grid.insert({
+              id: winColId,
+              minX: cx + ux - winW * 0.5,
+              maxX: cx + ux + winW * 0.5,
+              minY: y0 + 0.8,
+              maxY: y0 + sh - 0.4,
+              minZ: cz + winZ - 0.35,
+              maxZ: cz + winZ + 0.35,
+              tag: 'glass',
+              buildingId: idStr,
+              destructible: true,
+            });
+            ctx.destructibles.push({
+              id: winColId,
+              buildingId: idStr,
+              colliderId: winColId,
+              mesh: glassMesh,
+              x: cx + ux,
+              y: y0 + winY,
+              z: cz + winZ,
+              hp: 20,
+              destroyed: false,
+              kind: 'glass',
+            });
+            ctx.enterableZones.push({
+              id: idStr,
+              name: `LANTERN WARD SHOPHOUSE FL.${f + 1}`,
+              minX: cx + ux - unitW * 0.44,
+              maxX: cx + ux + unitW * 0.44,
+              minY: y0,
+              maxY: y0 + sh,
+              minZ: cz - d * 0.44,
+              maxZ: cz + d * 0.44,
+            });
+          } else {
+            ctx.grid.insert({
+              id: colId,
+              minX: cx + ux - unitW * 0.48,
+              maxX: cx + ux + unitW * 0.48,
+              minY: y0,
+              maxY: y0 + sh,
+              minZ: cz - d * 0.48,
+              maxZ: cz + d * 0.48,
+              tag: 'building',
+              buildingId: idStr,
+              destructible: true,
+            });
+          }
+
+          sections.push({
+            id: secId,
+            colliderId: colId,
+            extraColliderIds: interactiveWindows && f <= 2 ? [`${secId}_slab`, `${secId}_win`] : undefined,
+            group: secGroup,
+            x: cx + ux,
+            y: y0 + sh * 0.5,
+            z: cz,
+            w: unitW,
+            h: sh,
+            d,
+            hp: 95,
+            maxHp: 95,
+            broken: false,
+            fallProgress: 0,
+            fallAxisX: 0,
+            fallAxisZ: faceSign,
+            floorIndex: f,
+            columnKey: `u${u}`,
+          });
         }
-        // A/C condenser box tucked beside window
-        kit.addBox(arcadeConcreteMat, 0.72, 0.52, 0.42, ux + unitW * 0.36, fy + 1.15, frontZ + faceSign * 0.18);
-      }
-
-      // Parapet wall + rooftop corrugated tin shed (鐵皮加蓋) + stainless steel water tank (水塔)
-      kit.addBox(arcadeConcreteMat, unitW, 0.85, 0.32, ux, totalH + 0.42, faceSign * (d * 0.5 - 0.16));
-      kit.addBox(arcadeConcreteMat, unitW, 0.85, 0.32, ux, totalH + 0.42, -faceSign * (d * 0.5 - 0.16));
-
-      if (u % 2 === 0) {
-        kit.addBox(tinRoofMat, unitW * 0.76, 2.3, d * 0.62, ux, totalH + 1.15, -faceSign * 1.2);
-        kit.addBox(tinRoofMat, unitW * 0.84, 0.16, d * 0.72, ux, totalH + 2.36, -faceSign * 1.2, 0, faceSign * 0.08);
-      }
-      // Iconic cylindrical silver water tank on legs
-      const tankX = ux + (u % 2 === 0 ? unitW * 0.22 : -unitW * 0.22);
-      const tankZ = -faceSign * (d * 0.26);
-      kit.addCylinder(waterTankMat, 0.75, 0.75, 1.85, 10, tankX, totalH + 1.45, tankZ);
-      kit.addBox(ironGrilleMat, 0.9, 0.6, 0.9, tankX, totalH + 0.3, tankZ);
-
-      // Horizontal glowing/painted fascia shop sign above ground arcade
-      const sMat = signMats[signIdx++ % signMats.length];
-      const signMesh = new THREE.Mesh(new THREE.BoxGeometry(unitW * 0.86, 1.38, 0.24), sMat);
-      signMesh.position.set(ux, groundH + 0.22, faceSign * (d * 0.5 + 0.22));
-      bGroup.add(signMesh);
-
-      // Vertical protruding blade sign on alternate units
-      if ((u + blockNum) % 2 === 0) {
-        const bladeMat = signMats[(signIdx + 3) % signMats.length];
-        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.24, 3.6, 1.25), bladeMat);
-        blade.position.set(ux + unitW * 0.4, groundH + 2.8, faceSign * (d * 0.5 + 0.85));
-        bGroup.add(blade);
       }
     }
-
-    kit.flushInto(bGroup, !ctx.isSoftwareGl, true);
 
     const rubbleGroup = buildRubblePile(w, d, ctx.rubbleMat);
     rubbleGroup.position.set(cx, 0, cz);
     group.add(rubbleGroup);
 
     const bHeight = maxH + 2.5;
-    ctx.grid.insert({
-      id: idStr,
-      minX: cx - w * 0.5,
-      maxX: cx + w * 0.5,
-      minY: 0,
-      maxY: bHeight,
-      minZ: cz - d * 0.5,
-      maxZ: cz + d * 0.5,
-      kind: 'building',
-      buildingId: idStr,
-      destructible: true,
-    });
-
     ctx.buildings.push({
       id: idStr,
-      name: `Old Town Shophouse Block ${blockNum}`,
+      name: `Lantern Ward Shophouse Block ${blockNum}`,
       group: bGroup,
       rubbleGroup,
       x: cx,
@@ -725,41 +975,44 @@ export function buildOldTownDistrict(ctx: OldTownDistrictContext): OldTownDistri
       w,
       d,
       h: bHeight,
-      hp: 460,
-      maxHp: 460,
+      hp: sections.length * 95,
+      maxHp: sections.length * 95,
       collapsed: false,
       collapseProgress: 0,
       fallAxisX: 0,
       fallAxisZ: 1,
-      district: 'OLD TOWN',
-      enterable: false,
+      district: 'LANTERN WARD',
+      enterable: interactiveWindows,
+      sections,
     });
 
-    ctx.buildingFootprints.push({ x: cx, z: cz, w, d, district: 'OLD TOWN' });
+    ctx.buildingFootprints.push({ x: cx, z: cz, w, d, district: 'LANTERN WARD' });
   };
 
-  // Shophouse rows framing Zhongzheng Road (z = -485), Harbor Waterfront (z = -396), and Minsheng Road (z = -595)
-  // Row A: North of Waterfront Street (z = -424, faces South toward Waterfront)
-  addShophouseBlock(-138, -424, 52, 18, '+z', 4);
-  addShophouseBlock(-48, -424, 58, 18, '+z', 4);
-  addShophouseBlock(48, -424, 58, 18, '+z', 4);
-  addShophouseBlock(138, -424, 52, 18, '+z', 4);
+  // Shophouse rows along Lantern Promenade (interactive breakable windows!), Waterfront, and Outskirts
+  addShophouseBlock(-138, -424, 52, 18, '+z', 4, false);
+  addShophouseBlock(-48, -424, 58, 18, '+z', 4, true);
+  addShophouseBlock(48, -424, 58, 18, '+z', 4, true);
+  addShophouseBlock(138, -424, 52, 18, '+z', 4, false);
 
-  // Row B: South side of Zhongzheng Main Street (z = -460, faces North onto Zhongzheng)
-  addShophouseBlock(-138, -460, 52, 18, '-z', 4);
-  addShophouseBlock(-48, -460, 58, 18, '-z', 4);
-  addShophouseBlock(48, -460, 58, 18, '-z', 4);
-  addShophouseBlock(138, -460, 52, 18, '-z', 4);
+  addShophouseBlock(-138, -460, 52, 18, '-z', 4, true);
+  addShophouseBlock(-48, -460, 58, 18, '-z', 4, true);
+  addShophouseBlock(48, -460, 58, 18, '-z', 4, true);
+  addShophouseBlock(138, -460, 52, 18, '-z', 4, true);
 
-  // Row C: North side of Zhongzheng Main Street (z = -512, faces South onto Zhongzheng; x=48 reserved for Temple Plaza!)
-  addShophouseBlock(-138, -512, 52, 18, '+z', 4);
-  addShophouseBlock(-48, -512, 58, 18, '+z', 4);
-  addShophouseBlock(138, -512, 52, 18, '+z', 4);
+  addShophouseBlock(-138, -512, 52, 18, '+z', 4, true);
+  addShophouseBlock(-48, -512, 58, 18, '+z', 4, true);
+  addShophouseBlock(138, -512, 52, 18, '+z', 4, false);
 
-  // Row D: South side of North Heritage Street (z = -566, faces North onto Minsheng; x=48 reserved for Temple!)
-  addShophouseBlock(-138, -566, 52, 18, '-z', 4);
-  addShophouseBlock(-48, -566, 58, 18, '-z', 4);
-  addShophouseBlock(138, -566, 52, 18, '-z', 4);
+  addShophouseBlock(-138, -566, 52, 18, '-z', 4, false);
+  addShophouseBlock(-48, -566, 58, 18, '-z', 4, false);
+  addShophouseBlock(138, -566, 52, 18, '-z', 4, false);
+
+  // Additional Lantern Ward North Outskirts Row
+  addShophouseBlock(-138, -622, 48, 18, '+z', 3, false);
+  addShophouseBlock(-48, -622, 50, 18, '+z', 3, false);
+  addShophouseBlock(52, -622, 50, 18, '+z', 3, false);
+  addShophouseBlock(142, -622, 48, 18, '+z', 3, false);
 
   // =========================================================================
   // 4. CENTRAL MAZU TEMPLE & PLAZA SQUARE (天后宮廟口廣場) + BANYAN TREE
@@ -771,7 +1024,6 @@ export function buildOldTownDistrict(ctx: OldTownDistrictContext): OldTownDistri
   plazaMesh.receiveShadow = true;
   group.add(plazaMesh);
 
-  // Temple Destructible Landmark Group
   const templeId = 'oldtown_mazu_temple';
   const templeX = 50;
   const templeZ = -558;
@@ -790,25 +1042,18 @@ export function buildOldTownDistrict(ctx: OldTownDistrictContext): OldTownDistri
   templeAnchor.add(templeProcedural);
 
   const tKit = new OldTownKit();
-  // Raised carved stone terrace & grand front steps
   tKit.addBox(templeStoneMat, templeW, 1.6, templeD, 0, 0.8, 0);
   tKit.addBox(templeStoneMat, 12, 0.55, 3.6, 0, 0.28, templeD * 0.5 + 1.6);
   tKit.addBox(templeStoneMat, 10, 0.55, 2.2, 0, 0.82, templeD * 0.5 + 0.9);
-
-  // Main sanctuary hall
   tKit.addBox(templeRedMat, templeW - 5, 7.2, templeD - 6, 0, 1.6 + 3.6, -1.2);
-  // Gold central sanctuary doors
   tKit.addBox(templeGoldMat, 6.4, 4.8, 0.35, 0, 1.6 + 2.4, templeD * 0.5 - 4.1);
-  // Crimson colonnade pillars along front porch
   for (let i = -3; i <= 3; i++) {
     tKit.addCylinder(templeRedMat, 0.42, 0.46, 6.8, 10, i * 3.8, 1.6 + 3.4, templeD * 0.5 - 1.4);
     tKit.addBox(templeStoneMat, 1.15, 0.5, 1.15, i * 3.8, 1.85, templeD * 0.5 - 1.4);
   }
-  // Double-tiered flared swallowtail roof (燕尾脊)
   tKit.addBox(templeRoofMat, templeW + 3.6, 1.3, templeD + 3.2, 0, 9.2, -0.5);
   tKit.addBox(templeRoofMat, templeW - 2.0, 2.2, templeD - 3.5, 0, 10.9, -0.8);
   tKit.addBox(templeRoofMat, templeW - 7.5, 2.4, templeD - 9.0, 0, 13.0, -1.0);
-  // Upturned golden roof ridges & corner eaves
   tKit.addBox(templeGoldMat, templeW - 6.5, 0.65, 0.75, 0, 14.4, -1.0);
   tKit.addBox(templeGoldMat, 3.2, 0.65, 0.7, -(templeW - 6) * 0.5 - 1.0, 14.9, -1.0, 0, 0, -0.42);
   tKit.addBox(templeGoldMat, 3.2, 0.65, 0.7, (templeW - 6) * 0.5 + 1.0, 14.9, -1.0, 0, 0, 0.42);
@@ -816,12 +1061,10 @@ export function buildOldTownDistrict(ctx: OldTownDistrictContext): OldTownDistri
   tKit.addBox(templeGoldMat, 2.8, 0.55, 0.6, (templeW + 2) * 0.5, 10.2, templeD * 0.5 + 0.9, 0, 0, 0.35);
   tKit.flushInto(templeProcedural, !ctx.isSoftwareGl, true);
 
-  // Hanging gold plaque (天后宮) over main porch
   const plaque = new THREE.Mesh(new THREE.BoxGeometry(5.6, 1.75, 0.25), templePlaqueMat);
   plaque.position.set(0, 7.6, templeD * 0.5 - 0.9);
   templeProcedural.add(plaque);
 
-  // Courtyard bronze incense burner (天公爐) in front of temple steps
   const burnerGroup = new THREE.Group();
   burnerGroup.position.set(templeX, 0, templeZ + 18.5);
   const burnerBase = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.7, 1.1, 10), templeStoneMat);
@@ -843,7 +1086,7 @@ export function buildOldTownDistrict(ctx: OldTownDistrictContext): OldTownDistri
     maxY: 2.8,
     minZ: templeZ + 18.5 - 1.8,
     maxZ: templeZ + 18.5 + 1.8,
-    kind: 'prop',
+    tag: 'prop',
     destructible: false,
   });
 
@@ -859,14 +1102,14 @@ export function buildOldTownDistrict(ctx: OldTownDistrictContext): OldTownDistri
     maxY: templeH,
     minZ: templeZ - templeD * 0.5,
     maxZ: templeZ + templeD * 0.5,
-    kind: 'building',
+    tag: 'building',
     buildingId: templeId,
     destructible: true,
   });
 
   ctx.buildings.push({
     id: templeId,
-    name: 'Old Town Mazu Temple (天后宮)',
+    name: 'Crimson Lotus Sanctuary',
     group: templeGroup,
     rubbleGroup: templeRubble,
     x: templeX,
@@ -880,12 +1123,11 @@ export function buildOldTownDistrict(ctx: OldTownDistrictContext): OldTownDistri
     collapseProgress: 0,
     fallAxisX: 0,
     fallAxisZ: 1,
-    district: 'OLD TOWN',
+    district: 'LANTERN WARD',
     enterable: false,
   });
-  ctx.buildingFootprints.push({ x: templeX, z: templeZ, w: templeW, d: templeD, district: 'OLD TOWN' });
+  ctx.buildingFootprints.push({ x: templeX, z: templeZ, w: templeW, d: templeD, district: 'LANTERN WARD' });
 
-  // Festive red lantern strings crisscrossing the Temple Plaza
   const lanternGeo = new THREE.SphereGeometry(0.42, 8, 8);
   const lanternPositions: Array<[number, number, number]> = [];
   for (let row = 0; row < 3; row++) {
@@ -906,7 +1148,6 @@ export function buildOldTownDistrict(ctx: OldTownDistrictContext): OldTownDistri
   });
   group.add(lanternInst);
 
-  // Plaza Grand Banyan Tree (廟口大榕樹) with optional GLB swap slot
   const banyanAnchor = new THREE.Group();
   banyanAnchor.position.set(24, 0, -522);
   group.add(banyanAnchor);
@@ -937,12 +1178,12 @@ export function buildOldTownDistrict(ctx: OldTownDistrictContext): OldTownDistri
     maxY: 6.5,
     minZ: -522 - 1.6,
     maxZ: -522 + 1.6,
-    kind: 'prop',
+    tag: 'prop',
     destructible: false,
   });
 
   // =========================================================================
-  // 5. NIGHT-MARKET STALLS & FOOD CARTS (DESTRUCTIBLE + OPTIONAL GLB SWAP)
+  // 5. NIGHT-MARKET STALLS & FOOD CARTS
   // =========================================================================
   const foodcartAnchors: Array<{ anchor: THREE.Group; procedural: THREE.Object3D }> = [];
   const stallSpots: Array<[number, number, number]> = [
@@ -968,18 +1209,13 @@ export function buildOldTownDistrict(ctx: OldTownDistrictContext): OldTownDistri
     const proc = new THREE.Group();
     anchor.add(proc);
     const sKit = new OldTownKit();
-    // Wooden counter cart
     sKit.addBox(woodMat, 3.2, 1.05, 1.6, 0, 0.55, 0);
-    // Corner canopy poles
     sKit.addBox(ironGrilleMat, 0.08, 2.7, 0.08, -1.5, 1.35, -0.75);
     sKit.addBox(ironGrilleMat, 0.08, 2.7, 0.08, 1.5, 1.35, -0.75);
     sKit.addBox(ironGrilleMat, 0.08, 2.4, 0.08, -1.5, 1.2, 0.75);
     sKit.addBox(ironGrilleMat, 0.08, 2.4, 0.08, 1.5, 1.2, 0.75);
-    // Slanted colorful market tarp
     sKit.addBox(tarpMats[idx % tarpMats.length], 3.7, 0.08, 2.2, 0, 2.65, 0, 0, 0.16);
-    // Warm overhead market bulb
     sKit.addBox(streetLampGlowMat, 0.25, 0.25, 0.25, 0, 2.42, 0.25);
-    // Stainless steel soup pot / food tray
     sKit.addCylinder(waterTankMat, 0.32, 0.28, 0.35, 8, -0.7, 1.24, 0);
     sKit.addBox(templeGoldMat, 0.85, 0.22, 0.6, 0.55, 1.18, 0);
     sKit.flushInto(proc, false, true);
@@ -1002,19 +1238,16 @@ export function buildOldTownDistrict(ctx: OldTownDistrictContext): OldTownDistri
   // 6. STREET LAMPS, UTILITY POLES & SAGGING CATENARY POWER LINES
   // =========================================================================
   const polePositions: Array<[number, number, number]> = [];
-  // Along Zhongzheng Street (z = -485, curbs at -475 and -495)
   for (let x = -168; x <= 168; x += 42) {
     if (Math.abs(x) < 16 || Math.abs(x + 96) < 12 || Math.abs(x - 96) < 12) continue;
     polePositions.push([x, -475.5, 0]);
     polePositions.push([x, -494.5, Math.PI]);
   }
-  // Along North-South Central Avenue (x = ±10.8)
   for (let z = -584; z <= -408; z += 44) {
     if (Math.abs(z + 485) < 14) continue;
     polePositions.push([-10.8, z, Math.PI / 2]);
     polePositions.push([10.8, z, -Math.PI / 2]);
   }
-  // Along Market Street & Temple Avenue
   for (let z = -580; z <= -412; z += 56) {
     if (Math.abs(z + 485) < 16) continue;
     polePositions.push([-87.2, z, -Math.PI / 2]);
@@ -1049,7 +1282,6 @@ export function buildOldTownDistrict(ctx: OldTownDistrictContext): OldTownDistri
   });
   group.add(poleInst, armInst, headInst);
 
-  // Sagging catenary power wires linking adjacent utility poles along Zhongzheng & Waterfront
   const wireVerts: number[] = [];
   const addCatenarySpan = (x1: number, z1: number, x2: number, z2: number, y: number, sag: number) => {
     const segs = 6;
@@ -1152,16 +1384,13 @@ export function buildOldTownDistrict(ctx: OldTownDistrictContext): OldTownDistri
           const size = new THREE.Vector3();
           box.getSize(size);
           if (size.y > 0.01) {
-            const scale = targetHeight / size.y;
-            model.scale.setScalar(scale);
+            model.scale.setScalar(targetHeight / size.y);
           }
           proc.visible = false;
           targetAnchor.add(model);
         },
         undefined,
-        () => {
-          // Keep procedural fallback silently on error
-        },
+        () => {},
       );
     };
 
@@ -1183,14 +1412,11 @@ export function buildOldTownDistrict(ctx: OldTownDistrictContext): OldTownDistri
           }
         },
         undefined,
-        () => {
-          // Keep procedural stalls silently on error
-        },
+        () => {},
       );
     }
   };
 
-  // Auto-discover any local .glb files placed in src/assets/oldtown/ at build/dev time
   for (const [path, resolveUrl] of Object.entries(localOldTownGlbs)) {
     const lower = path.toLowerCase();
     if (lower.endsWith('/temple.glb')) {
@@ -1202,7 +1428,6 @@ export function buildOldTownDistrict(ctx: OldTownDistrictContext): OldTownDistri
     }
   }
 
-  // Also honor an explicit runtime manifest on window (e.g., if user places GLBs in public/assets/oldtown/)
   const winManifest = (globalThis as { __OLDTOWN_GLBS__?: Partial<Record<'temple' | 'banyan' | 'foodcart', string>> })
     .__OLDTOWN_GLBS__;
   if (winManifest) {

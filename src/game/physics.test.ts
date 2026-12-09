@@ -2,22 +2,47 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { SpatialHashGrid } from './spatialGrid.ts';
 import {
+  BASE_UPGRADE_CAP,
   BRIDGES,
+  LIMIT_BREAK_COST,
+  MISSIONS,
+  SECRET_CHEAT_CODE,
+  SHADOW_CEL_MISSIONS,
+  UPGRADE_CAP_STEP,
+  advanceCheatCodeBuffer,
+  applyActOfService,
   computeAttackDamage,
+  computeBlackHoleGravitationalPull,
+  computeFlightBuildingSmash,
   computeNotorietyStars,
+  computePlanetCutResistance,
+  computeProgressiveFlightSpeed,
+  computeSaveProgressScore,
+  computeSpaceRenderDistance,
+  computeSuperLaserHealthDrain,
   createDefaultSave,
   evalBridgeProfile,
+  evalProceduralEarthBiome,
+  formatKeybindLabel,
+  getDifficultyMultipliers,
   getDistrictAt,
+  getGraphicsPresetDefaults,
   getRoadSurface,
   getTerrainHeight,
   getUpgradeCost,
+  isBetterSaveCandidate,
+  sanitizeGraphicsSettings,
+  sanitizeMobileHudLayout,
 } from './worldMath.ts';
 import {
   computeChargedJump,
+  computeFallImpact,
   createWeatherState,
+  resolveMeleeMove,
   stepPedestrianAi,
   stepWeatherState,
 } from './mechanics.ts';
+import { computeCumulativeCraterDig } from '../engine/craterSystem.ts';
 import { RapierPhysicsWorld } from '../engine/rapierPhysics.ts';
 
 test('SpatialHashGrid prevents high-speed swept wall tunneling', () => {
@@ -64,7 +89,10 @@ test('SpatialHashGrid removes collapsed building colliders cleanly', () => {
   assert.equal(sweep.hit, false);
 });
 
-test('All 3 connected bridges are flush at endpoints and smooth across ramps and decks', () => {
+test('All 4 connected bridges (including North Old Town bridge) are flush at endpoints and smooth across ramps and decks', () => {
+  assert.equal(BRIDGES.length, 4, 'Expected 4 island bridges including north_oldtown_bridge');
+  assert.ok(BRIDGES.some((b) => b.id === 'north_oldtown_bridge'));
+
   for (const b of BRIDGES) {
     const startProf = evalBridgeProfile(b, b.startCoord);
     const deckStartProf = evalBridgeProfile(b, b.deckStart);
@@ -88,7 +116,7 @@ test('All 3 connected bridges are flush at endpoints and smooth across ramps and
   }
 });
 
-test('getRoadSurface reports correct pitch on bridge ramps and district classifiers work across all 4 cities', () => {
+test('getRoadSurface reports correct pitch on bridge ramps and district classifiers work across all 5 islands', () => {
   // East Vice Causeway ramp mid-point (x = 245, z = 0)
   const eastRamp = getRoadSurface(245, 0);
   assert.equal(eastRamp.onBridge, true);
@@ -101,22 +129,36 @@ test('getRoadSurface reports correct pitch on bridge ramps and district classifi
   assert.ok(southRamp.y > 8 && southRamp.y < 14);
   assert.ok(southRamp.pitchX < -0.2, `Expected negative pitchX climbing +Z, got ${southRamp.pitchX}`);
 
-  // Districts
-  assert.equal(getDistrictAt(0, 84), 'MIDTOWN');
-  assert.equal(getDistrictAt(490, 0), 'VICE STRIP');
-  assert.equal(getDistrictAt(-485, 0), 'OAKWOOD SUBURBS');
-  assert.equal(getDistrictAt(0, 485), 'HARBOR DOCKS');
+  // North Old Town Bridge deck mid-point (x = 0, z = -300)
+  const northDeck = getRoadSurface(0, -300);
+  assert.equal(northDeck.onBridge, true);
+  assert.ok(Math.abs(northDeck.y - 16) < 0.05);
+
+  // All 5 Fictional Districts + Ocean
+  assert.equal(getDistrictAt(0, 84), 'APEX CORE');
+  assert.equal(getDistrictAt(490, 0), 'SOLARIS STRIP');
+  assert.equal(getDistrictAt(-485, 0), 'VERDANT HILLS');
+  assert.equal(getDistrictAt(0, 485), 'IRONPORT DOCKS');
+  assert.equal(getDistrictAt(0, -500), 'LANTERN WARD');
   assert.equal(getDistrictAt(300, 300), 'OCEAN');
 
-  // Organic terrain hills in Oakwood & Midtown Parklands while arterial avenues remain flush at y=0
+  // Organic terrain hills in Verdant Hills & Apex Core Parklands while arterial avenues remain flush at y=0
   assert.equal(getTerrainHeight(0, 84), 0, 'Grand Avenue spawn road must remain flush at y=0');
-  assert.equal(getTerrainHeight(-490, 0), 0, 'Oakwood main road must remain flush at y=0');
-  const oakwoodHill = getTerrainHeight(-490, -120);
-  assert.ok(oakwoodHill > 0.5, `Oakwood hills should rise organically off-road, got ${oakwoodHill}`);
+  assert.equal(getTerrainHeight(-490, 0), 0, 'Verdant Hills main road must remain flush at y=0');
+  const verdantHill = getTerrainHeight(-490, -120);
+  assert.ok(verdantHill > 0.5, `Verdant Hills should rise organically off-road, got ${verdantHill}`);
 });
 
-test('Boss combat counterplay rewards Laser Eyes, flanking, parries, and pylon destruction', () => {
+test('All 55 Story Conquests and Apex Beast Boss power-specific immunities resolve accurately', () => {
   const baseUpgrades = createDefaultSave().upgrades;
+  assert.equal(MISSIONS.length, 55, 'Campaign must include all 55 story conquests');
+  const uniqueIds = new Set(MISSIONS.map((m) => m.id));
+  assert.equal(uniqueIds.size, 55, 'Every conquest must have a unique id');
+  MISSIONS.forEach((m, idx) => {
+    assert.equal(m.chapter, idx + 1, `Expected chapter ${idx + 1}, got ${m.chapter}`);
+  });
+  const coveredDistricts = new Set(MISSIONS.map((m) => m.district));
+  assert.equal(coveredDistricts.size, 5, 'Campaign must span all 5 islands');
 
   // Titan Breaker frontal melee is resisted, while Laser Eyes melts shield & flanking bypasses
   const frontalMelee = computeAttackDamage({
@@ -140,23 +182,96 @@ test('Boss combat counterplay rewards Laser Eyes, flanking, parries, and pylon d
   assert.ok(frontalMelee.hpDamage < 25);
   assert.ok(laserMelt.shieldDamage > frontalMelee.shieldDamage * 5);
 
-  // Eclipse Vortex requires breaking outer pylons first
-  const blockedEclipse = computeAttackDamage({
-    baseDamage: 100,
+  // Crimson Shogun Oni (laser_immune): reflects Laser Eyes completely, cracked by Bio-Slam
+  const reflectedLaser = computeAttackDamage({
+    baseDamage: 120,
     attackKind: 'laser_eyes',
-    targetKind: 'boss_eclipse',
-    bossPhase: 'pylon_shield',
+    targetKind: 'boss_oni',
+    bossPhase: 'laser_immune',
     isFlanking: false,
-    activePylons: 3,
+    activePylons: 0,
     upgrades: baseUpgrades,
   });
-  assert.ok(blockedEclipse.hpDamage < 20);
-  assert.match(blockedEclipse.feedbackHint, /3 OUTER PYLONS/);
+  assert.equal(reflectedLaser.hpDamage, 0);
+  assert.equal(reflectedLaser.shieldDamage, 0);
+  assert.match(reflectedLaser.feedbackHint, /MIRROR ARMOR/);
 
-  // Notoriety stars & upgrade costs scale monotonically
+  const crackedMirror = computeAttackDamage({
+    baseDamage: 120,
+    attackKind: 'bio_slam',
+    targetKind: 'boss_oni',
+    bossPhase: 'laser_immune',
+    isFlanking: false,
+    activePylons: 0,
+    upgrades: baseUpgrades,
+  });
+  assert.ok(crackedMirror.hpDamage >= 150);
+  assert.equal(crackedMirror.staggerApplied, true);
+
+  // Sky Leviathan Rex (melee_immune): resists close melee, pierced by Laser Eyes & Tendrils
+  const resistedMelee = computeAttackDamage({
+    baseDamage: 100,
+    attackKind: 'melee',
+    targetKind: 'boss_leviathan',
+    bossPhase: 'melee_immune',
+    isFlanking: false,
+    activePylons: 0,
+    upgrades: baseUpgrades,
+  });
+  const skyTendrils = computeAttackDamage({
+    baseDamage: 100,
+    attackKind: 'tendrils',
+    targetKind: 'boss_leviathan',
+    bossPhase: 'melee_immune',
+    isFlanking: false,
+    activePylons: 0,
+    upgrades: baseUpgrades,
+  });
+  assert.ok(resistedMelee.hpDamage <= 15);
+  assert.ok(skyTendrils.hpDamage >= 130);
+  assert.equal(skyTendrils.staggerApplied, true);
+
+  // Neon Wraith Seraph (phase_shield): shrugs off lasers, shattered by Bio-Slam / Parry
+  const phaseBlocked = computeAttackDamage({
+    baseDamage: 100,
+    attackKind: 'laser_eyes',
+    targetKind: 'boss_phantom',
+    bossPhase: 'phase_shield',
+    isFlanking: false,
+    activePylons: 0,
+    upgrades: baseUpgrades,
+  });
+  const phaseShattered = computeAttackDamage({
+    baseDamage: 100,
+    attackKind: 'parry_counter',
+    targetKind: 'boss_phantom',
+    bossPhase: 'phase_shield',
+    isFlanking: false,
+    activePylons: 0,
+    upgrades: baseUpgrades,
+  });
+  assert.ok(phaseBlocked.hpDamage < 20);
+  assert.ok(phaseShattered.shieldDamage > 200);
+  assert.equal(phaseShattered.staggerApplied, true);
+
+  // Eclipse Vortex & Archon Zero require breaking outer pylons first
+  const blockedOverlord = computeAttackDamage({
+    baseDamage: 100,
+    attackKind: 'laser_eyes',
+    targetKind: 'boss_overlord',
+    bossPhase: 'pylon_shield',
+    isFlanking: false,
+    activePylons: 4,
+    upgrades: baseUpgrades,
+  });
+  assert.ok(blockedOverlord.hpDamage < 20);
+  assert.match(blockedOverlord.feedbackHint, /4 OUTER PYLONS/);
+
+  // Notoriety stars (balanced 18/48/92/145/210 thresholds) & upgrade costs scale monotonically
   assert.equal(computeNotorietyStars(0), 0);
-  assert.equal(computeNotorietyStars(45), 3);
-  assert.equal(computeNotorietyStars(95), 5);
+  assert.equal(computeNotorietyStars(18), 1);
+  assert.equal(computeNotorietyStars(95), 3);
+  assert.equal(computeNotorietyStars(215), 5);
   assert.ok(getUpgradeCost(2) > getUpgradeCost(1));
 });
 
@@ -174,11 +289,31 @@ test('Prototype 2 charged jump distinguishes quick tap from full super-jump laun
   assert.ok(upgraded.vy > full.vy);
 });
 
-test('Reactive NPC pedestrian AI strolls calmly, watches Cel, and panics/flees from powers', () => {
+test('computeFallImpact scales explosion power and permanent crater size with fall duration and velocity', () => {
+  const hop = computeFallImpact(0.3, 12);
+  const light = computeFallImpact(0.8, 22);
+  const heavy = computeFallImpact(1.3, 29);
+  const meteor = computeFallImpact(4.2, 65);
+  const badInput = computeFallImpact(Number.NaN, -Infinity);
+
+  assert.equal(hop.tier, 'none');
+  assert.equal(hop.craterRadius, 0);
+  assert.equal(badInput.tier, 'none');
+  assert.equal(light.tier, 'light');
+  assert.equal(heavy.tier, 'heavy');
+  assert.equal(meteor.tier, 'meteor');
+
+  assert.ok(heavy.craterRadius > light.craterRadius);
+  assert.ok(meteor.craterRadius > heavy.craterRadius);
+  assert.ok(meteor.explosionPower > heavy.explosionPower);
+  assert.ok(meteor.craterDepth <= 0.85 && meteor.craterDepth > heavy.craterDepth);
+});
+
+test('Notoriety-aware NPC pedestrian AI cheers at 0 stars, watches/backs away at 1 star, snitches & flees at 2+ stars', () => {
   // Calm strolling far from player
   const stroll = stepPedestrianAi({
     state: 'stroll',
-    x: 40, z: 40, yaw: 0.5, fleeTimer: 0, knockedDown: 0,
+    x: 40, z: 40, yaw: 0.5, fleeTimer: 0, knockedDown: 0, notoriety: 0,
     playerX: 0, playerZ: 0, playerSpeed: 2,
     powerEventActive: false, powerEventX: 0, powerEventZ: 0, powerEventRadius: 0,
     dt: 0.016,
@@ -186,21 +321,67 @@ test('Reactive NPC pedestrian AI strolls calmly, watches Cel, and panics/flees f
   assert.equal(stroll.state, 'stroll');
   assert.equal(stroll.armsRaised, false);
 
-  // Watches calmly when Cel walks close without powers
-  const watch = stepPedestrianAi({
+  // 0 Stars: Citizens adore Cel and cheer/wave when nearby
+  const cheer = stepPedestrianAi({
     state: 'stroll',
-    x: 5, z: 0, yaw: 0, fleeTimer: 0, knockedDown: 0,
+    x: 5, z: 0, yaw: 0, fleeTimer: 0, knockedDown: 0, notoriety: 0,
     playerX: 0, playerZ: 0, playerSpeed: 3,
     powerEventActive: false, powerEventX: 0, powerEventZ: 0, powerEventRadius: 0,
     dt: 0.016,
   });
-  assert.equal(watch.state, 'watch');
-  assert.equal(watch.speedMult, 0);
+  assert.equal(cheer.state, 'cheer');
+  assert.equal(cheer.armsRaised, true);
+  assert.equal(cheer.speedMult, 0);
+
+  // 1 Star: Wary citizens watch from a distance and step back if Cel gets too close (< 7.5m)
+  const watchMid = stepPedestrianAi({
+    state: 'stroll',
+    x: 12, z: 0, yaw: 0, fleeTimer: 0, knockedDown: 0, notoriety: 1,
+    playerX: 0, playerZ: 0, playerSpeed: 2,
+    powerEventActive: false, powerEventX: 0, powerEventZ: 0, powerEventRadius: 0,
+    dt: 0.016,
+  });
+  assert.equal(watchMid.state, 'watch');
+  assert.equal(watchMid.speedMult, 0);
+
+  const watchStepBack = stepPedestrianAi({
+    state: 'watch',
+    x: 5, z: 0, yaw: 0, fleeTimer: 0, knockedDown: 0, notoriety: 1,
+    playerX: 0, playerZ: 0, playerSpeed: 2,
+    powerEventActive: false, powerEventX: 0, powerEventZ: 0, powerEventRadius: 0,
+    dt: 0.016,
+  });
+  assert.equal(watchStepBack.state, 'watch');
+  assert.ok(watchStepBack.speedMult > 0.5, '1-star wary observer should back away when Cel steps too close');
+
+  // 2+ Stars: Witnesses dial police on smartphone (snitch_call) then complete call after 3.2s
+  const dialing = stepPedestrianAi({
+    state: 'stroll',
+    x: 16, z: 0, yaw: 0, fleeTimer: 0, knockedDown: 0, notoriety: 2,
+    canSnitch: true, hasSnitched: false, snitchTimer: 0,
+    playerX: 0, playerZ: 0, playerSpeed: 3,
+    powerEventActive: false, powerEventX: 0, powerEventZ: 0, powerEventRadius: 0,
+    dt: 1.0,
+  });
+  assert.equal(dialing.state, 'snitch_call');
+  assert.equal(dialing.snitchCompleted, false);
+
+  const snitched = stepPedestrianAi({
+    state: 'snitch_call',
+    x: 16, z: 0, yaw: 0, fleeTimer: 3, knockedDown: 0, notoriety: 2,
+    canSnitch: true, hasSnitched: false, snitchTimer: 2.5,
+    playerX: 0, playerZ: 0, playerSpeed: 3,
+    powerEventActive: false, powerEventX: 0, powerEventZ: 0, powerEventRadius: 0,
+    dt: 0.8,
+  });
+  assert.equal(snitched.state, 'panic_flee');
+  assert.equal(snitched.snitchCompleted, true);
+  assert.equal(snitched.armsRaised, true);
 
   // Immediately flees with raised arms when Cel uses powers nearby
   const panic = stepPedestrianAi({
     state: 'watch',
-    x: 12, z: 0, yaw: 0, fleeTimer: 0, knockedDown: 0,
+    x: 12, z: 0, yaw: 0, fleeTimer: 0, knockedDown: 0, notoriety: 0,
     playerX: 0, playerZ: 0, playerSpeed: 2,
     powerEventActive: true, powerEventX: 0, powerEventZ: 0, powerEventRadius: 30,
     dt: 0.016,
@@ -208,8 +389,18 @@ test('Reactive NPC pedestrian AI strolls calmly, watches Cel, and panics/flees f
   assert.equal(panic.state, 'panic_flee');
   assert.equal(panic.armsRaised, true);
   assert.ok(panic.speedMult > 2.0);
-  // Facing away from player (+X direction -> atan2(+12, 0) = +PI/2)
   assert.ok(Math.abs(panic.targetYaw - Math.PI / 2) < 0.05);
+
+  // Dead pedestrians stay persistently dead until cleanup
+  const dead = stepPedestrianAi({
+    state: 'dead',
+    x: 5, z: 0, yaw: 1.1, fleeTimer: 0, knockedDown: 0, deadTimer: 295, notoriety: 3,
+    playerX: 0, playerZ: 0, playerSpeed: 5,
+    powerEventActive: true, powerEventX: 0, powerEventZ: 0, powerEventRadius: 30,
+    dt: 0.016,
+  });
+  assert.equal(dead.state, 'dead');
+  assert.equal(dead.speedMult, 0);
 });
 
 test('Dynamic weather state machine cycles smoothly and triggers storm lightning & delayed thunder', () => {
@@ -233,7 +424,7 @@ test('Dynamic weather state machine cycles smoothly and triggers storm lightning
   assert.equal(thunderHeard, true, 'Thunder should fire shortly after lightning flash');
 });
 
-test('Rapier3D Rust/WASM KinematicCharacterController blocks building walls and lands cleanly on rooftops', async () => {
+test('Rapier3D handles walls, rooftops, individual breakable window collider removal, and physical crater floor depression', async () => {
   const grid = new SpatialHashGrid(16);
   grid.insert({
     id: 'rapier_tower',
@@ -245,6 +436,17 @@ test('Rapier3D Rust/WASM KinematicCharacterController blocks building walls and 
     maxZ: 5,
     tag: 'building',
     buildingId: 'b_rapier',
+  });
+  grid.insert({
+    id: 'window_pane_1',
+    minX: -12,
+    maxX: -11.4,
+    minY: 0,
+    maxY: 4,
+    minZ: -2,
+    maxZ: 2,
+    tag: 'building',
+    buildingId: 'b_glass_house',
   });
 
   const rapier = new RapierPhysicsWorld(grid);
@@ -262,11 +464,385 @@ test('Rapier3D Rust/WASM KinematicCharacterController blocks building walls and 
   assert.equal(roofLand.grounded, true);
   assert.ok(Math.abs(roofLand.y - 18.0) < 0.15, `Hero should stand flush on rooftop y=18, got y=${roofLand.y}`);
 
+  // Shatter individual glass pane collider and walk cleanly through into interior
+  const blockedGlass = rapier.moveCharacter(-10.2, 0, 0, -3.0, 0, 0);
+  assert.equal(blockedGlass.hitWall, true);
+  rapier.removeColliderById('window_pane_1');
+  const throughGlass = rapier.moveCharacter(-10.2, 0, 0, -3.0, 0, 0);
+  assert.equal(throughGlass.hitWall, false);
+  assert.ok(throughGlass.x < -12.5, `Hero should enter broken window, got x=${throughGlass.x}`);
+
+  // Physical crater floor depression pulls Cel into the permanent dent bowl
+  rapier.setCraterDepthProvider((x, z) => (Math.hypot(x - 30, z - 30) < 4 ? 0.65 : 0));
+  const inCrater = rapier.moveCharacter(30, 0.2, 30, 0, -1.5, 0);
+  assert.equal(inCrater.grounded, true);
+  assert.ok(inCrater.y < -0.5, `Hero should step down into crater depth -0.65, got y=${inCrater.y}`);
+
   // Remove building and verify space is clear
   rapier.removeBuilding('b_rapier');
   const clearMove = rapier.moveCharacter(8.5, 0, 0, 5.0, 0, 0);
   assert.equal(clearMove.hitWall, false);
   assert.ok(clearMove.x > 13.0);
 
+  // Airborne swinging mode disables ground-snap so high-speed swings glide cleanly above ground
+  const swingGlide = rapier.moveCharacter(0, 1.4, 0, 2.2, 0.1, 0, true);
+  assert.equal(swingGlide.grounded, false);
+  assert.ok(swingGlide.y >= 1.4, `Airborne swing should never snap downward to ground, got y=${swingGlide.y}`);
+
   rapier.dispose();
 });
+
+test('Prototype 2 contextual melee resolves charged launch kick, mid-air dropkick, look-up uppercut, and 4-hit jump slam', () => {
+  // 1. Hold punch >= 0.24s -> Homing Launch Kick
+  const launch = resolveMeleeMove({
+    grounded: true,
+    isFlying: false,
+    camPitch: 0,
+    chargeSec: 0.45,
+    prevCombo: 1,
+    comboWindowOpen: true,
+    hasTargetLock: true,
+  });
+  assert.equal(launch.kind, 'launch_kick');
+  assert.equal(launch.animState, 'melee_launch_kick');
+  assert.ok(launch.forwardImpulse >= 46);
+  assert.match(launch.bannerText, /HOMING LAUNCH KICK/);
+
+  // 2. Mid-air punch -> Flying Dropkick
+  const dropkick = resolveMeleeMove({
+    grounded: false,
+    isFlying: false,
+    camPitch: 0.1,
+    chargeSec: 0.05,
+    prevCombo: 0,
+    comboWindowOpen: false,
+    hasTargetLock: false,
+  });
+  assert.equal(dropkick.kind, 'dropkick');
+  assert.equal(dropkick.animState, 'melee_dropkick');
+  assert.ok(dropkick.forwardImpulse >= 25 && dropkick.upwardImpulse < 0);
+
+  // 3. Grounded looking up (negative camPitch) -> Sky Uppercut
+  const uppercut = resolveMeleeMove({
+    grounded: true,
+    isFlying: false,
+    camPitch: -0.45,
+    chargeSec: 0.05,
+    prevCombo: 0,
+    comboWindowOpen: false,
+    hasTargetLock: false,
+  });
+  assert.equal(uppercut.kind, 'uppercut');
+  assert.equal(uppercut.animState, 'melee_uppercut');
+  assert.ok(uppercut.upwardImpulse >= 18);
+
+  // 4. Rapid grounded punch spam -> 1 -> 2 -> 3 -> 4 (Leap + Double-Fist Meteor Slam!)
+  const c1 = resolveMeleeMove({ grounded: true, isFlying: false, camPitch: 0.05, chargeSec: 0.04, prevCombo: 0, comboWindowOpen: false, hasTargetLock: false });
+  const c2 = resolveMeleeMove({ grounded: true, isFlying: false, camPitch: 0.05, chargeSec: 0.04, prevCombo: c1.nextCombo, comboWindowOpen: true, hasTargetLock: false });
+  const c3 = resolveMeleeMove({ grounded: true, isFlying: false, camPitch: 0.05, chargeSec: 0.04, prevCombo: c2.nextCombo, comboWindowOpen: true, hasTargetLock: false });
+  const c4 = resolveMeleeMove({ grounded: true, isFlying: false, camPitch: 0.05, chargeSec: 0.04, prevCombo: c3.nextCombo, comboWindowOpen: true, hasTargetLock: false });
+  assert.equal(c1.kind, 'combo_1');
+  assert.equal(c2.kind, 'combo_2');
+  assert.equal(c3.kind, 'combo_3');
+  assert.equal(c4.kind, 'combo_4_slam');
+  assert.equal(c4.animState, 'melee_4_slam');
+  assert.ok(c4.upwardImpulse >= 12 && c4.damage >= 90);
+});
+
+test('Ch. 55 Shadow Cel mirror boss, Super Laser & Heli Missile damage, Act of Service, Mouse keybinds, Graphics sanitization, and Insane Difficulty', () => {
+  // 1. Ch. 55 must be Shadow Cel finale
+  const ch55 = MISSIONS.find((m) => m.chapter === 55);
+  assert.ok(ch55, 'Chapter 55 must exist');
+  assert.equal(ch55!.bossKind, 'boss_shadow_cel');
+
+  // 2. Super Laser & Heli Missile pierce shields and deal high impact damage
+  const baseUpgrades = createDefaultSave().upgrades;
+  const superHit = computeAttackDamage({
+    baseDamage: 200,
+    attackKind: 'super_laser',
+    targetKind: 'boss_shadow_cel',
+    bossPhase: 'normal',
+    isFlanking: false,
+    activePylons: 0,
+    upgrades: { ...baseUpgrades, laserPower: 2 },
+  });
+  assert.ok(superHit.hpDamage >= 250);
+  assert.ok(superHit.shieldDamage >= 250);
+
+  const heliMissile = computeAttackDamage({
+    baseDamage: 160,
+    attackKind: 'heli_missile',
+    targetKind: 'boss_titan',
+    bossPhase: 'shielded',
+    isFlanking: false,
+    activePylons: 0,
+    upgrades: baseUpgrades,
+  });
+  assert.ok(heliMissile.shieldDamage >= 200);
+
+  // 3. Act of Service lowers heat & notoriety stars safely without going negative
+  const lowered = applyActOfService(150);
+  assert.ok(lowered.nextHeat < 150);
+  assert.ok(lowered.starsDropped >= 1);
+  const clamped = applyActOfService(0);
+  assert.equal(clamped.nextHeat, 0);
+  assert.equal(clamped.starsDropped, 0);
+
+  // 4. Gaming mouse button & keyboard keybind labels format cleanly
+  assert.equal(formatKeybindLabel('Mouse0'), 'LMB');
+  assert.equal(formatKeybindLabel('Mouse2'), 'RMB');
+  assert.equal(formatKeybindLabel('Mouse3'), 'MOUSE 4');
+  assert.equal(formatKeybindLabel('Mouse4'), 'MOUSE 5');
+  assert.equal(formatKeybindLabel('AltLeft'), 'ALT');
+  assert.equal(formatKeybindLabel('AltRight'), 'ALT');
+  assert.equal(formatKeybindLabel('KeyG'), 'G');
+
+  // 5. Graphics settings sanitization clamps hostile/NaN values cleanly
+  const safeGfx = sanitizeGraphicsSettings({
+    resolutionScale: Number.NaN,
+    fov: 999,
+    renderDistance: -50,
+    bloomIntensity: 5.0,
+    crowdDensity: 0.01,
+  });
+  assert.ok(safeGfx.resolutionScale >= 0.5 && safeGfx.resolutionScale <= 1.25);
+  assert.equal(safeGfx.fov, 105);
+  assert.equal(safeGfx.renderDistance, 320);
+  assert.equal(safeGfx.bloomIntensity, 0.85);
+  assert.equal(safeGfx.crowdDensity, 0.35);
+  assert.ok(getGraphicsPresetDefaults('low').resolutionScale < getGraphicsPresetDefaults('ultra').resolutionScale);
+
+  // 6. Insane difficulty multiplies enemy power and CP rewards
+  const norm = getDifficultyMultipliers('normal');
+  const insane = getDifficultyMultipliers('insane');
+  assert.equal(norm.enemyHpMult, 1.0);
+  assert.ok(insane.enemyHpMult >= 2.0);
+  assert.ok(insane.enemyDamageMult >= 1.8);
+  assert.ok(insane.scoreMult >= 1.5);
+});
+
+test('HENRYJAYZ rolling cheat code detector and progressive cosmic flight speed curve', () => {
+  assert.equal(SECRET_CHEAT_CODE, 'HENRYJAYZ');
+
+  // Rolling buffer ignores leading noise, handles lowercase, ignores non-letters, and matches exactly once complete
+  let buf = '';
+  let matched = false;
+  for (const ch of 'xx123henryjayz') {
+    const step = advanceCheatCodeBuffer(buf, ch);
+    buf = step.nextBuffer;
+    if (step.matched) matched = true;
+  }
+  assert.equal(matched, true);
+  assert.equal(buf, 'HENRYJAYZ');
+
+  // Partial sequence must never trigger early
+  let partialBuf = '';
+  let partialMatch = false;
+  for (const ch of 'HENRYJAY') {
+    const step = advanceCheatCodeBuffer(partialBuf, ch);
+    partialBuf = step.nextBuffer;
+    if (step.matched) partialMatch = true;
+  }
+  assert.equal(partialMatch, false);
+
+  // Default save starts with cheats & Dark Cel locked
+  const defSave = createDefaultSave();
+  assert.equal(defSave.cheatUnlocked, false);
+  assert.equal(defSave.darkCelUnlocked, false);
+  assert.equal(defSave.darkCelActive, false);
+
+  // Progressive atmospheric flight ramps speed strictly monotonically over hold time
+  const f0 = computeProgressiveFlightSpeed({ holdSec: 0, sprinting: false, isDarkCel: false, inSpace: false, thrustLevel: 0 });
+  const f3 = computeProgressiveFlightSpeed({ holdSec: 3, sprinting: false, isDarkCel: false, inSpace: false, thrustLevel: 0 });
+  const f7 = computeProgressiveFlightSpeed({ holdSec: 7, sprinting: true, isDarkCel: false, inSpace: false, thrustLevel: 0 });
+  assert.ok(f3.speed > f0.speed);
+  assert.ok(f7.speed > f3.speed);
+  assert.ok(f7.tier > f0.tier);
+
+  // Dark Cel & Space warp outpace normal atmospheric flight, and NaN holdSec stays finite
+  const darkAtmo = computeProgressiveFlightSpeed({ holdSec: 6, sprinting: true, isDarkCel: true, inSpace: false, thrustLevel: 2 });
+  const darkSpace = computeProgressiveFlightSpeed({ holdSec: 6, sprinting: true, isDarkCel: true, inSpace: true, thrustLevel: 2 });
+  const nanFlight = computeProgressiveFlightSpeed({ holdSec: Number.NaN, sprinting: false, isDarkCel: false, inSpace: false, thrustLevel: 0 });
+  assert.ok(darkAtmo.speed > f7.speed);
+  assert.ok(darkSpace.speed > darkAtmo.speed);
+  assert.ok(Number.isFinite(nanFlight.speed) && nanFlight.speed > 0);
+});
+
+test('Shift-flight building smash-through, cumulative deep crater digging, Alt Super Beam 1.1% drain, Tier 7+7 infinite upgrades, and Max preset', () => {
+  // Default keybinds: AltLeft for continuous Super Beam, KeyQ for Dark Cel Telekinesis
+  const defSave = createDefaultSave();
+  assert.equal(defSave.keybinds.superLaser, 'AltLeft');
+  assert.equal(defSave.keybinds.telekinesis, 'KeyQ');
+  assert.equal(formatKeybindLabel('AltLeft'), 'ALT');
+  assert.equal(formatKeybindLabel('AltRight'), 'ALT');
+
+  // Exact Super Laser health drain = 1.1% of max HP per second
+  assert.ok(Math.abs(computeSuperLaserHealthDrain(100, 1.0) - 1.1) < 1e-9);
+  assert.ok(Math.abs(computeSuperLaserHealthDrain(250, 2.0) - 5.5) < 1e-9);
+  assert.equal(computeSuperLaserHealthDrain(Number.NaN, 1), 0);
+  assert.equal(computeSuperLaserHealthDrain(100, -5), 0);
+
+  // Tier 7 base upgrade cap + repeatable 150,000 CP +7 limit break scaling
+  assert.equal(BASE_UPGRADE_CAP, 7);
+  assert.equal(UPGRADE_CAP_STEP, 7);
+  assert.equal(LIMIT_BREAK_COST, 150000);
+  assert.equal(defSave.upgradeCap, 7);
+  let prevCost = 0;
+  for (let lvl = 0; lvl <= 14; lvl++) {
+    const cost = getUpgradeCost(lvl);
+    assert.ok(Number.isFinite(cost) && cost > prevCost, `Upgrade cost must grow strictly at level ${lvl}`);
+    prevCost = cost;
+  }
+
+  // Max quality preset & graphics sanitization for waterQuality, destructionPhysics, and textureRenderDistance
+  const maxPreset = getGraphicsPresetDefaults('max');
+  assert.equal(maxPreset.waterQuality, 'ultra');
+  assert.equal(maxPreset.destructionPhysics, 'physics');
+  assert.ok(maxPreset.textureRenderDistance >= 2000);
+  assert.ok(maxPreset.renderDistance >= 2000);
+
+  const clampedTexGfx = sanitizeGraphicsSettings({
+    textureRenderDistance: 99999,
+    waterQuality: 'ultra',
+    destructionPhysics: 'physics',
+  });
+  assert.equal(clampedTexGfx.textureRenderDistance, 10000);
+  assert.equal(clampedTexGfx.waterQuality, 'ultra');
+  assert.equal(clampedTexGfx.destructionPhysics, 'physics');
+
+  const lowTexGfx = sanitizeGraphicsSettings({
+    textureRenderDistance: 10,
+  });
+  assert.equal(lowTexGfx.textureRenderDistance, 200);
+
+  // Shift-flight building smash requires boosting and sufficient flight speed
+  const slowNoBoost = computeFlightBuildingSmash(50, false, false);
+  assert.equal(slowNoBoost.canSmash, false);
+  const slowBoost = computeFlightBuildingSmash(20, true, false);
+  assert.equal(slowBoost.canSmash, false);
+  const fastBoost = computeFlightBuildingSmash(62, true, false);
+  assert.equal(fastBoost.canSmash, true);
+  assert.ok(fastBoost.damage > 200);
+  assert.ok(fastBoost.speedRetain > 0.5 && fastBoost.speedRetain < 1);
+  const darkBoost = computeFlightBuildingSmash(62, true, true);
+  assert.equal(darkBoost.canSmash, true);
+  assert.ok(darkBoost.damage > fastBoost.damage);
+  assert.ok(darkBoost.speedRetain > fastBoost.speedRetain);
+
+  // Cumulative crater digging digs deeper with repeated impacts in the same hole, safely clamped <= 14m
+  const hit1 = computeCumulativeCraterDig(1.2, 4.0, 1.4, 4.2);
+  assert.ok(hit1.depth > 1.2, `Expected crater to dig deeper than 1.2m, got ${hit1.depth}`);
+  assert.ok(hit1.radius >= 4.2);
+  const hit2 = computeCumulativeCraterDig(hit1.depth, hit1.radius, 1.8, 4.5);
+  assert.ok(hit2.depth > hit1.depth, `Expected 2nd impact to dig deeper, got ${hit2.depth} vs ${hit1.depth}`);
+  const capped = computeCumulativeCraterDig(13.5, 16, 10, 20);
+  assert.ok(capped.depth <= 14.0 && Number.isFinite(capped.depth));
+  assert.ok(capped.radius <= 19.0 && Number.isFinite(capped.radius));
+});
+
+test('NASA Space 100x render distance, relativistic black hole gravity, planet cut resistance, Procedural Earth biomes, and Orbit Lines sanitization', () => {
+  // 1. Space render distance scales 100x up to 10,000,000m when maxed at 100,000m
+  assert.equal(computeSpaceRenderDistance(960), 250000);
+  assert.equal(computeSpaceRenderDistance(25000), 2500000);
+  assert.equal(computeSpaceRenderDistance(100000), 10000000);
+  assert.equal(computeSpaceRenderDistance(Number.NaN), 250000);
+
+  // 2. Sanitize renderDistance up to 100,000m and showOrbitLines toggle
+  const maxGfx = sanitizeGraphicsSettings({
+    renderDistance: 100000,
+    showOrbitLines: false,
+  });
+  assert.equal(maxGfx.renderDistance, 100000);
+  assert.equal(maxGfx.showOrbitLines, false);
+
+  const overMaxGfx = sanitizeGraphicsSettings({
+    renderDistance: 999999,
+  });
+  assert.equal(overMaxGfx.renderDistance, 100000);
+  assert.equal(overMaxGfx.showOrbitLines, true);
+
+  // 3. Inverse-square black hole pull grows sharply closer to Schwarzschild radius and remains finite/escapable
+  const farPull = computeBlackHoleGravitationalPull(4000, 120000, 260);
+  const nearPull = computeBlackHoleGravitationalPull(600, 120000, 260);
+  const outerZero = computeBlackHoleGravitationalPull(999999, 120000, 260);
+  const nanPull = computeBlackHoleGravitationalPull(Number.NaN, 120000, 260);
+  assert.ok(nearPull > farPull * 10, `Expected nearPull (${nearPull}) >> farPull (${farPull})`);
+  assert.ok(nearPull <= 240 && Number.isFinite(nearPull));
+  assert.equal(outerZero, 0);
+  assert.equal(nanPull, 0);
+
+  // 4. Giant planets resist instant carving and require longer laser sweep distance
+  const moonCut = computePlanetCutResistance(40, 1200);
+  const gasGiantCut = computePlanetCutResistance(520, 95000);
+  assert.ok(gasGiantCut.requiredSweepDistance > moonCut.requiredSweepDistance * 10);
+  assert.ok(gasGiantCut.damageDampFactor < moonCut.damageDampFactor);
+
+  // 5. Procedural Earth biome evaluator returns finite elevations across coordinates
+  const origin = evalProceduralEarthBiome(0, 0);
+  assert.ok(Number.isFinite(origin.height));
+  assert.ok(origin.biome !== 'ocean', 'Origin spawn hub should stay safely above ocean');
+
+  const biomesSeen = new Set<string>();
+  for (let x = -3200; x <= 3200; x += 400) {
+    for (let z = -3200; z <= 3200; z += 400) {
+      const sample = evalProceduralEarthBiome(x, z);
+      assert.ok(Number.isFinite(sample.height));
+      biomesSeen.add(sample.biome);
+    }
+  }
+  assert.ok(biomesSeen.size >= 4, `Expected diverse Procedural Earth biomes, got ${Array.from(biomesSeen).join(', ')}`);
+
+  const nanBiome = evalProceduralEarthBiome(Number.NaN, Infinity);
+  assert.ok(Number.isFinite(nanBiome.height));
+});
+
+test('Durable save scoring, mobile HUD layout customizer sanitization, and 45-chapter Villain Arc', () => {
+  // 1. Progress scoring accurately prefers richer saves recovered across PC/Mobile restarts
+  const freshSave = createDefaultSave();
+  const progressedSave = {
+    ...createDefaultSave(),
+    completedMissions: ['m01', 'm02'],
+    darkCelUnlocked: true,
+    villainArcChapter: 12,
+    villainCompletedMissions: ['vm_01', 'vm_02', 'vm_03'],
+    chaosPoints: 45000,
+    upgrades: { laserPower: 4, flightThrust: 3, armorPlating: 5, bioDevastation: 2 },
+  };
+  assert.ok(computeSaveProgressScore(progressedSave) > computeSaveProgressScore(freshSave));
+  assert.equal(isBetterSaveCandidate(progressedSave, freshSave), true);
+  assert.equal(isBetterSaveCandidate(freshSave, progressedSave), false);
+  assert.equal(isBetterSaveCandidate(freshSave, freshSave), false);
+
+  // 2. Mobile HUD layout supports D-Pad, Locked Joystick, and Unlocked Joystick with clamped positions/scales
+  const lockedLayout = sanitizeMobileHudLayout({
+    movementMode: 'joystick_locked',
+    globalScale: 2.5,
+    slots: {
+      movement: { xPct: -10, yPct: 120, scale: 3.0 },
+      jump: { xPct: 88, yPct: 72, scale: 0.2 },
+    } as never,
+  });
+  assert.equal(lockedLayout.movementMode, 'joystick_locked');
+  assert.equal(lockedLayout.globalScale, 1.45);
+  assert.equal(lockedLayout.slots.movement.xPct, 4);
+  assert.equal(lockedLayout.slots.movement.yPct, 95);
+  assert.equal(lockedLayout.slots.movement.scale, 1.5);
+  assert.equal(lockedLayout.slots.jump.scale, 0.65);
+
+  const unlockedLayout = sanitizeMobileHudLayout({
+    movementMode: 'joystick_unlocked',
+  });
+  assert.equal(unlockedLayout.movementMode, 'joystick_unlocked');
+
+  // 3. Post-Ascension Villain Arc contains 45 distinct chapters ending with Ch.45 Singularity boss
+  assert.equal(SHADOW_CEL_MISSIONS.length, 45);
+  assert.equal(SHADOW_CEL_MISSIONS[0].chapter, 1);
+  assert.equal(SHADOW_CEL_MISSIONS[44].chapter, 45);
+  assert.equal(SHADOW_CEL_MISSIONS[44].kind, 'singularity_boss');
+  for (const vm of SHADOW_CEL_MISSIONS) {
+    assert.ok(vm.title.length > 0 && vm.objective.length > 0);
+    assert.ok(vm.targetCount >= 1 && vm.rewardCp > 0);
+  }
+});
+
+

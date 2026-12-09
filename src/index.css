@@ -17,6 +17,11 @@
     background-color: #07060d;
     color: #f3eef9;
     font-family: 'Manrope', system-ui, sans-serif;
+    touch-action: none;
+    overscroll-behavior: none;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
   }
 }
 
