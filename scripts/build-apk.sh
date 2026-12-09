@@ -16,7 +16,7 @@ npx cap copy android
 echo "[3/4] Compiling Android APK via Gradle..."
 cd "$ROOT_DIR/android"
 chmod +x ./gradlew
-./gradlew assembleDebug
+./gradlew assembleDebug --no-daemon --max-workers=2
 
 echo "[4/4] Copying compiled APK to /apk/TheCelestialCel-offline.apk..."
 mkdir -p "$ROOT_DIR/apk"
