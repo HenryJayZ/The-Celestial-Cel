@@ -7,6 +7,11 @@ coverage/
 .env*
 !.env.example
 
+# Explicitly keep Windows Electron app icon in /build/ tracked on GitHub
+!/build/
+!/build/icon.ico
+release-win/
+
 # Explicitly keep compiled Android APKs in /apk/ tracked on GitHub
 !/apk/
 !/apk/*.apk

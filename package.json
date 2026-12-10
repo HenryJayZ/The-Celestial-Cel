@@ -16,6 +16,7 @@
   "build": {
     "appId": "com.celestialcel.game",
     "productName": "The Celestial Cel",
+    "npmRebuild": false,
     "directories": {
       "output": "release-win"
     },
