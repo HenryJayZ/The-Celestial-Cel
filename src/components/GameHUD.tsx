@@ -560,8 +560,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       {/* ===================================================================
           TOP-LEFT CLUSTER: Heat Stars, Status Badges & Conquest Goal (NO Score!)
           =================================================================== */}
-      <div className="fixed top-3 left-3 sm:top-4 sm:left-4 flex flex-col gap-1.5 sm:gap-2 max-w-[172px] sm:max-w-[266px]">
-        <div className="villain-panel cut-corner px-3 sm:px-3.5 py-2">
+      <div className="fixed z-20 top-2.5 left-3 sm:top-3 lg:top-4 sm:left-4 flex flex-col gap-1 sm:gap-1.5 lg:gap-2 max-w-[164px] sm:max-w-[196px] lg:max-w-[266px]">
+        <div className="villain-panel cut-corner px-2.5 sm:px-3 lg:px-3.5 py-1.5 lg:py-2">
           {/* Status Row: Form / Difficulty / Combo */}
           {(hud.darkCelActive || hud.difficulty === 'insane' || hud.combo > 1 || hud.inSpace) && (
             <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1.5 pb-1.5 border-b border-white/10">
@@ -805,10 +805,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       )}
 
       {hud.inSpace && !hud.landedPlanetId && !hud.singularityArenaActive && (
-        <div className="fixed top-3 sm:top-4 left-1/2 -translate-x-1/2 w-[min(560px,70vw)] flex flex-col items-center gap-2 pointer-events-none">
+        <div className="fixed z-20 top-2.5 lg:top-4 left-1/2 -translate-x-1/2 w-[min(340px,42vw)] lg:w-[min(560px,54vw)] flex flex-col items-center gap-1.5 lg:gap-2 pointer-events-none">
           <div
             data-space-hud="true"
-            className="w-full bg-[#070a18]/92 border border-[#38bdf8]/55 cut-corner px-3.5 sm:px-4 py-2 pointer-events-auto"
+            className="w-full bg-[#070a18]/92 border border-[#38bdf8]/55 cut-corner px-2.5 lg:px-3.5 py-1 lg:py-2 pointer-events-auto"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
@@ -826,7 +826,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   )}
                 </div>
               </div>
-              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              <div className="flex flex-wrap items-center gap-1 lg:gap-1.5 shrink-0">
                 <button
                   type="button"
                   tabIndex={-1}
@@ -836,7 +836,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     e.currentTarget.blur();
                     onToggleSpacePowerMode();
                   }}
-                  className={`cut-corner-sm px-2.5 py-1 font-mono-hud text-[9px] font-bold uppercase cursor-pointer ${
+                  className={`cut-corner-sm px-1.5 py-0.5 lg:px-2.5 lg:py-1 font-mono-hud text-[8px] lg:text-[9px] font-bold uppercase cursor-pointer ${
                     hud.spacePowerMode === 'earth'
                       ? 'bg-[#a855f7] text-white border border-white/40'
                       : 'bg-[#16223d] hover:bg-[#233763] border border-[#38bdf8]/50 text-[#e0f2fe]'
@@ -853,7 +853,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     e.currentTarget.blur();
                     onToggleWaypoints();
                   }}
-                  className={`cut-corner-sm px-2.5 py-1 font-mono-hud text-[9px] font-bold uppercase cursor-pointer ${
+                  className={`cut-corner-sm px-1.5 py-0.5 lg:px-2.5 lg:py-1 font-mono-hud text-[8px] lg:text-[9px] font-bold uppercase cursor-pointer ${
                     waypointsOpen
                       ? 'bg-[#38bdf8] text-[#07060d]'
                       : 'bg-[#16223d] hover:bg-[#233763] border border-[#38bdf8]/50 text-[#7dd3fc]'
@@ -870,7 +870,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     e.currentTarget.blur();
                     onWarpToTargetStar();
                   }}
-                  className="cut-corner-sm bg-[#2b1a4a] hover:bg-[#422673] border border-[#c084fc]/55 px-2.5 py-1 font-mono-hud text-[9px] font-bold text-[#e9d5ff] uppercase cursor-pointer"
+                  className="cut-corner-sm bg-[#2b1a4a] hover:bg-[#422673] border border-[#c084fc]/55 px-1.5 py-0.5 lg:px-2.5 lg:py-1 font-mono-hud text-[8px] lg:text-[9px] font-bold text-[#e9d5ff] uppercase cursor-pointer"
                 >
                   WARP STAR
                 </button>
@@ -883,7 +883,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     e.currentTarget.blur();
                     onRestorePlanets();
                   }}
-                  className="cut-corner-sm bg-[#16223d] hover:bg-[#233763] border border-[#38bdf8]/50 px-2.5 py-1 font-mono-hud text-[9px] font-bold text-[#bae6fd] uppercase cursor-pointer"
+                  className="cut-corner-sm bg-[#16223d] hover:bg-[#233763] border border-[#38bdf8]/50 px-1.5 py-0.5 lg:px-2.5 lg:py-1 font-mono-hud text-[8px] lg:text-[9px] font-bold text-[#bae6fd] uppercase cursor-pointer"
                 >
                   RESTORE
                 </button>
@@ -896,7 +896,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     e.currentTarget.blur();
                     onReturnToCity();
                   }}
-                  className="cut-corner-sm bg-[#ff244c] hover:bg-[#ff3d61] px-2.5 py-1 font-mono-hud text-[9px] font-bold text-white uppercase cursor-pointer"
+                  className="cut-corner-sm bg-[#ff244c] hover:bg-[#ff3d61] px-1.5 py-0.5 lg:px-2.5 lg:py-1 font-mono-hud text-[8px] lg:text-[9px] font-bold text-white uppercase cursor-pointer"
                 >
                   CITY
                 </button>
@@ -922,17 +922,17 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             {hud.spaceReentryCooldown > 0.1 && (
               <div
                 data-space-reentry-lock="true"
-                className="mt-1.5 font-mono-hud text-[9.5px] font-bold tracking-[0.14em] text-[#7dd3fc] uppercase"
+                className="mt-1 font-mono-hud text-[8px] lg:text-[9.5px] font-bold tracking-[0.12em] text-[#7dd3fc] uppercase truncate"
               >
-                ORBITAL SAFE-LOCK · {Math.ceil(hud.spaceReentryCooldown)}S BEFORE EARTH RE-ENTRY
+                ORBITAL SAFE-LOCK · {Math.ceil(hud.spaceReentryCooldown)}S TO RE-ENTRY
               </div>
             )}
             {hud.spaceChoking && (
               <div
                 data-space-choking-banner="true"
-                className="mt-1.5 bg-[#3b0a1a]/95 border border-[#ff244c] px-2.5 py-1 font-mono-hud text-[9.5px] font-bold tracking-[0.12em] text-[#fda4af] uppercase animate-pulse"
+                className="mt-1 bg-[#3b0a1a]/95 border border-[#ff244c] px-2 py-0.5 lg:px-2.5 lg:py-1 font-mono-hud text-[8px] lg:text-[9.5px] font-bold tracking-[0.1em] text-[#fda4af] uppercase animate-pulse"
               >
-                VACUUM SUFFOCATION (-1 HP/S) — ASCEND TO DARK CEL TO BREATHE
+                VACUUM SUFFOCATION (-1 HP/S) — ASCEND TO DARK CEL
               </div>
             )}
           </div>
@@ -1008,7 +1008,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             <div
               key={lbl.id}
               data-planet-label={lbl.id}
-              className="fixed -translate-x-1/2 -translate-y-full pointer-events-none flex flex-col items-center"
+              className="fixed z-0 -translate-x-1/2 -translate-y-full pointer-events-none flex flex-col items-center"
               style={{ left: `${lbl.x * 100}%`, top: `${lbl.y * 100}%` }}
             >
               <div
@@ -1062,18 +1062,27 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           <button
             type="button"
             tabIndex={-1}
-            title="Conquest Missions & Upgrades"
+            title="Conquest Missions, Daily Bounties & Upgrades"
             aria-label="Missions and Upgrades"
+            data-missions-btn="true"
             data-ui-interactive="true"
             onClick={(e) => {
               e.currentTarget.blur();
               onOpenMissions();
             }}
-            className="villain-panel cut-corner-sm w-9 h-9 flex items-center justify-center text-[#e9d5ff] hover:border-[#ff3b5c] cursor-pointer"
+            className="relative villain-panel cut-corner-sm w-9 h-9 flex items-center justify-center text-[#e9d5ff] hover:border-[#ff3b5c] cursor-pointer"
           >
             <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2">
               <path d="M12 2L15 8L22 9L17 14L18 21L12 17.5L6 21L7 14L2 9L9 8L12 2Z" />
             </svg>
+            {(hud.dailyBounties?.tasks.filter((t) => !t.claimed && t.progress >= t.target).length ?? 0) > 0 && (
+              <span
+                data-bounty-ready-badge="true"
+                className="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-1 bg-[#f59e0b] text-[#07060d] font-mono-hud text-[9px] font-extrabold leading-[15px] text-center shadow-[0_0_8px_rgba(245,158,11,0.7)]"
+              >
+                {hud.dailyBounties.tasks.filter((t) => !t.claimed && t.progress >= t.target).length}
+              </span>
+            )}
           </button>
 
           <button
@@ -1129,6 +1138,21 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             <div className="mt-1 villain-panel cut-corner-sm px-2.5 py-0.5 font-mono-hud text-[9px] sm:text-[10px] font-bold tracking-[0.18em] text-[#e9d5ff] uppercase">
               {hud.earthMode === 'procedural_earth' ? 'PROCEDURAL EARTH' : hud.district}
             </div>
+            {hud.earthMode === 'procedural_earth' && (
+              <button
+                type="button"
+                tabIndex={-1}
+                data-procedural-quick-return="true"
+                data-ui-interactive="true"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onReturnToCity();
+                }}
+                className="pointer-events-auto mt-1 cut-corner-sm bg-[#ff244c]/90 hover:bg-[#ff3d61] px-2.5 py-0.5 font-mono-hud text-[9px] font-bold tracking-[0.14em] text-white uppercase cursor-pointer"
+              >
+                WAYPOINT: HORIZON CITY
+              </button>
+            )}
             {hud.interiorName && (
               <div
                 data-interior-badge="true"
@@ -1236,15 +1260,29 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       )}
 
-      {hud.objective.active && hud.objective.distance > 18 && (
+      {hud.objective.active && (hud.earthMode === 'procedural_earth' || hud.objective.distance > 18) && (
         <div
+          data-objective-waypoint="true"
           className="fixed -translate-x-1/2 -translate-y-1/2 pointer-events-none flex flex-col items-center"
           style={{ left: `${hud.objective.x * 100}%`, top: `${hud.objective.y * 100}%` }}
         >
-          <div className="w-3.5 h-3.5 rotate-45 bg-[#f59e0b] border border-white shadow-[0_0_12px_rgba(245,158,11,0.8)]" />
-          <div className="mt-1 font-mono-hud text-[10px] font-bold tracking-wider text-[#fde68a] hud-stroke whitespace-nowrap">
-            {hud.objective.distance}M
-          </div>
+          <div
+            className={`w-3.5 h-3.5 rotate-45 border border-white ${
+              hud.earthMode === 'procedural_earth'
+                ? 'bg-[#38bdf8] shadow-[0_0_14px_rgba(56,189,248,0.9)]'
+                : 'bg-[#f59e0b] shadow-[0_0_12px_rgba(245,158,11,0.8)]'
+            }`}
+          />
+          {hud.earthMode === 'procedural_earth' && hud.objective.label && (
+            <div className="mt-1 bg-[#081b2e]/90 border border-[#38bdf8]/70 px-1.5 py-0.5 font-mono-hud text-[9px] font-bold tracking-wider text-[#7dd3fc] whitespace-nowrap">
+              {hud.objective.label} · {hud.objective.distance}M
+            </div>
+          )}
+          {hud.earthMode !== 'procedural_earth' && (
+            <div className="mt-1 font-mono-hud text-[10px] font-bold tracking-wider text-[#fde68a] hud-stroke whitespace-nowrap">
+              {hud.objective.distance}M
+            </div>
+          )}
         </div>
       )}
 
@@ -1254,10 +1292,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           className={`fixed left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 pointer-events-none max-w-[92vw] ${
             hud.chargePct > 0.04 || hud.superLaserCharge > 0.02
               ? showMobileControls
-                ? 'bottom-[284px]'
+                ? 'bottom-[284px] [@media(max-height:540px)]:bottom-[156px]'
                 : 'bottom-[156px]'
               : showMobileControls
-                ? 'bottom-[272px]'
+                ? 'bottom-[272px] [@media(max-height:540px)]:bottom-[152px]'
                 : 'bottom-28'
           }`}
         >
@@ -1294,8 +1332,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           BOTTOM-LEFT CLUSTER: Prototype 2 Vehicle Armor + Cel Vitals
           =================================================================== */}
       <div
-        className={`fixed left-3 sm:left-4 flex flex-col gap-1.5 ${
-          showMobileControls ? 'bottom-[228px] sm:bottom-[158px] w-[154px] sm:w-[210px]' : 'bottom-4 w-[196px] xl:w-[248px]'
+        className={`fixed z-20 left-3 sm:left-4 flex flex-col gap-1.5 ${
+          showMobileControls
+            ? 'bottom-[228px] sm:bottom-[158px] [@media(max-height:540px)]:bottom-[138px] w-[154px] sm:w-[196px] lg:w-[210px]'
+            : 'bottom-4 w-[196px] xl:w-[248px]'
         }`}
       >
         {/* Prototype 2 Temporary Vehicle Armor Bar */}

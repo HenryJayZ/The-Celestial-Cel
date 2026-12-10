@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AtmospherePreset,
+  DailyBountyState,
   DifficultyMode,
   DistrictId,
   EarthZoneMode,
@@ -186,10 +187,12 @@ interface MissionsUpgradesModalProps {
   activeMiniTaskId: MiniTaskId | null;
   save: SaveData;
   villainArc: HudSnapshot['villainArc'];
+  dailyBounties: DailyBountyState;
   onSelectMission: (id: string, teleport?: boolean) => void;
   onSelectVillainMission: (chapter: number) => void;
   onWarpToSingularityBoss: () => void;
   onStartMiniTask: (id: MiniTaskId) => void;
+  onClaimDailyBounty: (id: string) => void;
   onTeleportDistrict: (district: Exclude<DistrictId, 'OCEAN' | 'STRATOSPHERE' | 'DEEP SPACE'>) => void;
   onBuyUpgrade: (key: keyof UpgradeState) => void;
   onBuyLimitBreak: () => void;
@@ -212,19 +215,26 @@ export const MissionsUpgradesModal: React.FC<MissionsUpgradesModalProps> = ({
   activeMiniTaskId,
   save,
   villainArc,
+  dailyBounties,
   onSelectMission,
   onSelectVillainMission,
   onWarpToSingularityBoss,
   onStartMiniTask,
+  onClaimDailyBounty,
   onTeleportDistrict,
   onBuyUpgrade,
   onBuyLimitBreak,
   onClose,
 }) => {
-  const [tab, setTab] = useState<'story' | 'villain' | 'quests' | 'upgrades'>('story');
+  const [tab, setTab] = useState<'story' | 'villain' | 'bounties' | 'quests' | 'upgrades'>('story');
   const [actFilter, setActFilter] = useState<0 | 1 | 2 | 3 | 4 | 5>(0);
 
   if (!open) return null;
+
+  const readyBountiesCount = dailyBounties.tasks.filter(
+    (t) => !t.claimed && t.progress >= t.target,
+  ).length;
+  const claimedBountiesCount = dailyBounties.tasks.filter((t) => t.claimed).length;
 
   const actFilters: ReadonlyArray<{ id: 0 | 1 | 2 | 3 | 4 | 5; label: string }> = [
     { id: 0, label: `ALL (${missions.length})` },
@@ -323,6 +333,26 @@ export const MissionsUpgradesModal: React.FC<MissionsUpgradesModalProps> = ({
             <button
               type="button"
               role="tab"
+              aria-selected={tab === 'bounties'}
+              data-daily-bounties-tab="true"
+              data-ui-interactive="true"
+              onClick={() => setTab('bounties')}
+              className={`cut-corner-sm px-3.5 py-2 font-mono-hud text-xs font-bold tracking-wider cursor-pointer flex items-center gap-1.5 ${
+                tab === 'bounties'
+                  ? 'bg-[#d97706] text-white shadow-[0_0_16px_rgba(217,119,6,0.45)]'
+                  : 'bg-[#171229] text-[#fde68a] hover:text-white border border-[#f59e0b]/35'
+              }`}
+            >
+              <span>DAILY BOUNTIES ({claimedBountiesCount}/{dailyBounties.tasks.length})</span>
+              {readyBountiesCount > 0 && (
+                <span className="bg-[#ff244c] text-white px-1.5 py-0.5 text-[9px] leading-none font-bold">
+                  {readyBountiesCount} READY
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={tab === 'quests'}
               data-ui-interactive="true"
               onClick={() => setTab('quests')}
@@ -352,7 +382,9 @@ export const MissionsUpgradesModal: React.FC<MissionsUpgradesModalProps> = ({
           <div className="font-mono-hud text-[11px] font-bold tracking-wider text-[#c084fc]">
             {tab === 'villain'
               ? `${villainArc.completedCount}/${villainArc.totalChapters} DARK CHAPTERS`
-              : `${completedCount}/${missions.length} CONQUERED`}
+              : tab === 'bounties'
+                ? `${claimedBountiesCount}/${dailyBounties.tasks.length} CLAIMED · ${dailyBounties.dateKey}`
+                : `${completedCount}/${missions.length} CONQUERED`}
           </div>
         </div>
 
@@ -533,6 +565,118 @@ export const MissionsUpgradesModal: React.FC<MissionsUpgradesModalProps> = ({
                         >
                           {isFinale ? 'CHALLENGE SINGULARITY' : isCurrent ? 'ACTIVE CHAPTER' : 'LAUNCH CHAPTER'}
                         </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {tab === 'bounties' && (
+            <div className="space-y-3" data-daily-bounties-panel="true">
+              <div className="cut-corner-sm bg-gradient-to-r from-[#241608] via-[#1c1026] to-[#12162e] border border-[#f59e0b]/45 p-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="font-mono-hud text-[10px] tracking-[0.2em] text-[#fde68a] uppercase">
+                    HORIZON CITY DEMOLITION SYNDICATE · {dailyBounties.dateKey}
+                  </div>
+                  <div className="font-display font-extrabold italic text-xl sm:text-2xl text-white">
+                    DAILY DISTRICT DEMOLITION BOUNTIES
+                  </div>
+                  <p className="text-xs text-[#d8c9f0] mt-0.5">
+                    Smash target buildings, street props, or vehicles in the assigned Horizon City district to claim bonus Cel Points (CP).
+                  </p>
+                </div>
+                <div className="font-mono-hud text-[11px] font-bold tracking-wider text-[#fde68a]">
+                  {claimedBountiesCount}/{dailyBounties.tasks.length} CONTRACTS COMPLETED
+                </div>
+              </div>
+
+              <div className="grid md:grid-cols-3 gap-3">
+                {dailyBounties.tasks.map((b) => {
+                  const isReady = !b.claimed && b.progress >= b.target;
+                  const pct = Math.min(100, (b.progress / Math.max(1, b.target)) * 100);
+                  return (
+                    <div
+                      key={b.id}
+                      data-bounty-card={b.id}
+                      className={`cut-corner-sm p-4 border flex flex-col justify-between ${
+                        b.claimed
+                          ? 'bg-[#0e1a18] border-[#10b981]/45'
+                          : isReady
+                            ? 'bg-[#2a170b] border-[#f59e0b]'
+                            : 'bg-[#120e21] border-white/10'
+                      }`}
+                    >
+                      <div>
+                        <div className="flex items-start justify-between gap-2 mb-1.5">
+                          <span className="font-mono-hud text-[9.5px] tracking-[0.12em] text-[#7dd3fc] uppercase">
+                            {b.district} · {b.category.toUpperCase()}
+                          </span>
+                          <span className="font-mono-hud text-[10px] font-bold text-[#fde68a] shrink-0 whitespace-nowrap">
+                            +{b.rewardCp.toLocaleString()} CP
+                          </span>
+                        </div>
+                        <div className="font-display font-bold text-xl text-white leading-tight">
+                          {b.title}
+                        </div>
+                        <p className="text-xs text-[#bfb5d4] mt-1 leading-relaxed">
+                          {b.description}
+                        </p>
+                        <div className="mt-3 flex items-center gap-2">
+                          <div className="flex-1 h-2 bg-black/75 overflow-hidden border border-white/15">
+                            <div
+                              className={`h-full transition-all duration-150 ${
+                                b.claimed
+                                  ? 'bg-[#10b981]'
+                                  : isReady
+                                    ? 'bg-[#fbbf24]'
+                                    : 'bg-gradient-to-r from-[#ff244c] to-[#f59e0b]'
+                              }`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                          <span className="font-mono-hud text-[10px] font-bold text-white">
+                            {b.progress}/{b.target}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 mt-4">
+                        <button
+                          type="button"
+                          data-bounty-warp={b.id}
+                          data-ui-interactive="true"
+                          onClick={() => {
+                            onTeleportDistrict(b.district);
+                            onClose();
+                          }}
+                          className="cut-corner-sm bg-[#2b1e42] hover:bg-[#3c2a5c] text-white font-mono-hud text-[10px] font-bold tracking-wider px-3 py-1.5 cursor-pointer"
+                        >
+                          WARP TO DISTRICT
+                        </button>
+                        {b.claimed ? (
+                          <span
+                            data-bounty-claimed={b.id}
+                            className="cut-corner-sm bg-[#10b981]/20 border border-[#10b981]/50 px-3 py-1.5 font-mono-hud text-[10px] font-bold tracking-wider text-[#6ee7b7] uppercase"
+                          >
+                            CLAIMED
+                          </span>
+                        ) : isReady ? (
+                          <button
+                            type="button"
+                            data-claim-bounty={b.id}
+                            data-ui-interactive="true"
+                            onClick={() => onClaimDailyBounty(b.id)}
+                            className="cut-corner-sm bg-gradient-to-r from-[#d97706] to-[#f59e0b] hover:brightness-110 text-white font-mono-hud text-[10px] font-bold tracking-wider px-3 py-1.5 cursor-pointer"
+                          >
+                            CLAIM +{b.rewardCp.toLocaleString()} CP
+                          </button>
+                        ) : (
+                          <span className="font-mono-hud text-[10px] font-bold text-[#9c91b2] uppercase">
+                            {Math.max(0, b.target - b.progress)} LEFT
+                          </span>
+                        )}
                       </div>
                     </div>
                   );
@@ -727,6 +871,8 @@ interface ControlsModalProps {
   muted: boolean;
   mobileControlsMode: MobileControlsMode;
   difficulty: DifficultyMode;
+  allowInfiniteTerrain: boolean;
+  hardwareSummary?: string;
   onSetQuality: (quality: QualityPreset) => void;
   onUpdateGraphics: (partial: Partial<GraphicsSettings>) => void;
   onSetAtmosphere: (preset: AtmospherePreset) => void;
@@ -737,6 +883,7 @@ interface ControlsModalProps {
   onSetMobileControlsMode: (mode: MobileControlsMode) => void;
   onOpenHudLayoutEditor: () => void;
   onSetDifficulty: (mode: DifficultyMode) => void;
+  onSetAllowInfiniteTerrain: (allow: boolean) => void;
   onClearProps: () => void;
   onClearAllData: () => void;
   onRemap: (action: keyof KeyBindings, code: string) => void;
@@ -797,6 +944,8 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
   muted,
   mobileControlsMode,
   difficulty,
+  allowInfiniteTerrain,
+  hardwareSummary,
   onSetQuality,
   onUpdateGraphics,
   onSetAtmosphere,
@@ -807,6 +956,7 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
   onSetMobileControlsMode,
   onOpenHudLayoutEditor,
   onSetDifficulty,
+  onSetAllowInfiniteTerrain,
   onClearProps,
   onClearAllData,
   onRemap,
@@ -1271,6 +1421,43 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                     {graphics.showOrbitLines ? 'ON' : 'OFF'}
                   </button>
                 </div>
+
+                {/* PS2-Inspired Hardware-Adaptive CPU/GPU/RAM Performance Engine */}
+                <div className="flex items-center justify-between gap-3 pt-2 border-t border-white/10">
+                  <div>
+                    <div className="font-mono-hud text-[11px] text-[#fde68a] uppercase">
+                      ADAPTIVE PS2 PERFORMANCE ENGINE
+                    </div>
+                    <div className="text-[10px] text-[#b5aac9]">
+                      Scales render resolution, particle density, and shadow cadence across CPU/GPU/RAM limits to keep frame times smooth.
+                    </div>
+                    {hardwareSummary && (
+                      <div
+                        data-hardware-summary="true"
+                        className="font-mono-hud text-[9.5px] text-[#7dd3fc] mt-0.5 uppercase tracking-wider"
+                      >
+                        {hardwareSummary}
+                      </div>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={graphics.adaptivePerformance}
+                    data-adaptive-perf-toggle="true"
+                    data-ui-interactive="true"
+                    onClick={() =>
+                      onUpdateGraphics({ adaptivePerformance: !graphics.adaptivePerformance })
+                    }
+                    className={`cut-corner-sm px-4 py-1.5 font-mono-hud text-[11px] font-bold uppercase cursor-pointer shrink-0 ${
+                      graphics.adaptivePerformance
+                        ? 'bg-[#f59e0b] text-[#07060d]'
+                        : 'bg-[#21193a] text-[#cfc5e3] border border-white/15'
+                    }`}
+                  >
+                    {graphics.adaptivePerformance ? 'ON' : 'OFF'}
+                  </button>
+                </div>
               </div>
             </>
           )}
@@ -1455,6 +1642,31 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                     </button>
                   ))}
                 </div>
+              </div>
+
+              {/* Infinite Procedural Terrain Memory */}
+              <div className="bg-[#120e21] border border-[#38bdf8]/35 cut-corner-sm p-3.5 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="font-mono-hud text-xs font-bold tracking-[0.16em] text-[#7dd3fc] uppercase">
+                    UNLIMITED PROCEDURAL TERRAIN
+                  </div>
+                  <div className="text-[11px] text-[#b5aac9] mt-0.5">
+                    When allowed, crossing sideways out of Horizon City streams endless continents automatically with a permanent waypoint back.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-infinite-terrain-toggle="true"
+                  data-ui-interactive="true"
+                  onClick={() => onSetAllowInfiniteTerrain(!allowInfiniteTerrain)}
+                  className={`cut-corner-sm font-mono-hud text-xs font-bold tracking-wider px-4 py-2 cursor-pointer shrink-0 ${
+                    allowInfiniteTerrain
+                      ? 'bg-[#0891b2] text-white'
+                      : 'bg-[#2b1e42] text-[#cfc5e3] hover:bg-[#312454]'
+                  }`}
+                >
+                  {allowInfiniteTerrain ? 'ALLOWED FOREVER' : 'ASK AT CITY EDGE'}
+                </button>
               </div>
 
               {/* World Persistence & Clear Props */}
@@ -1692,6 +1904,7 @@ export const EarthEntryModal: React.FC<EarthEntryModalProps> = ({ open, onChoose
 
 interface ProceduralEdgeModalProps {
   open: boolean;
+  context?: 'city_exit' | 'frontier';
   onKeepGoing: () => void;
   onReturnToCity: () => void;
   onReturnToSpace: () => void;
@@ -1699,26 +1912,34 @@ interface ProceduralEdgeModalProps {
 
 export const ProceduralEdgeModal: React.FC<ProceduralEdgeModalProps> = ({
   open,
+  context = 'city_exit',
   onKeepGoing,
   onReturnToCity,
   onReturnToSpace,
 }) => {
   if (!open) return null;
 
+  const isCityExit = context === 'city_exit';
+
   return (
     <div
       data-procedural-edge-modal="true"
+      data-procedural-context={context}
       className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 p-4"
     >
       <div className="villain-panel cut-corner w-full max-w-xl p-6 shadow-[0_0_54px_rgba(56,189,248,0.28)]">
         <div className="font-mono-hud text-[10px] tracking-[0.22em] text-[#7dd3fc] uppercase mb-1">
-          DEEP FRONTIER THRESHOLD · 25 KM OUT
+          {isCityExit
+            ? 'HORIZON CITY PERIMETER · SIDEWAYS BOUNDARY'
+            : 'DEEP FRONTIER THRESHOLD · 25 KM OUT'}
         </div>
-        <h2 className="font-display font-extrabold italic text-3xl tracking-[0.08em] text-white mb-2">
-          HORIZON BOUNDARY REACHED
+        <h2 className="font-display font-extrabold italic text-2xl sm:text-3xl tracking-[0.08em] text-white mb-2">
+          {isCityExit ? 'GENERATE INFINITE TERRAIN?' : 'HORIZON BOUNDARY REACHED'}
         </h2>
         <p className="text-xs text-[#d8c9f0] mb-5 leading-relaxed">
-          You have flown 25 kilometers across Procedural Earth. Continue exploring endless biomes forever, return immediately to Horizon City, or ascend back into Deep Space.
+          {isCityExit
+            ? 'You are leaving Horizon City sideways. Generate endless biomes beyond the city—your preference is remembered forever ONLY if you allow unlimited terrain—and a waypoint back to Horizon City will always stay visible.'
+            : 'You have flown 25 kilometers across Procedural Earth. Allow endless terrain generation forever, return to Horizon City, or ascend into Deep Space.'}
         </p>
 
         <div className="grid sm:grid-cols-3 gap-2.5">
@@ -1729,7 +1950,7 @@ export const ProceduralEdgeModal: React.FC<ProceduralEdgeModalProps> = ({
             onClick={onKeepGoing}
             className="cut-corner-sm bg-[#0891b2] hover:bg-[#06b6d4] py-3 px-3 font-mono-hud text-[11px] font-bold tracking-wider text-white uppercase cursor-pointer"
           >
-            KEEP GOING
+            {isCityExit ? 'ALLOW INFINITE TERRAIN' : 'KEEP GOING FOREVER'}
           </button>
           <button
             type="button"
@@ -1738,7 +1959,7 @@ export const ProceduralEdgeModal: React.FC<ProceduralEdgeModalProps> = ({
             onClick={onReturnToCity}
             className="cut-corner-sm bg-[#ff244c] hover:bg-[#ff3d61] py-3 px-3 font-mono-hud text-[11px] font-bold tracking-wider text-white uppercase cursor-pointer"
           >
-            RETURN TO CITY
+            {isCityExit ? 'STAY IN CITY' : 'RETURN TO CITY'}
           </button>
           <button
             type="button"

@@ -609,6 +609,7 @@ export function createProceduralEarth(
     const pCx = Math.floor(px / CHUNK_SIZE);
     const pCz = Math.floor(pz / CHUNK_SIZE);
 
+    const pending: Array<{ cx: number; cz: number; key: string; ringDist: number; distSq: number }> = [];
     for (let dx = -gridRadius; dx <= gridRadius; dx++) {
       for (let dz = -gridRadius; dz <= gridRadius; dz++) {
         const cx = pCx + dx;
@@ -616,7 +617,22 @@ export function createProceduralEarth(
         const key = `${cx},${cz}`;
         if (!chunks.has(key)) {
           const ringDist = Math.max(Math.abs(dx), Math.abs(dz));
-          chunks.set(key, buildChunk(cx, cz, ringDist > 2));
+          pending.push({ cx, cz, key, ringDist, distSq: dx * dx + dz * dz });
+        }
+      }
+    }
+    if (pending.length > 0) {
+      pending.sort((a, b) => a.distSq - b.distSq);
+      let outerBudget = 6;
+      for (let i = 0; i < pending.length; i++) {
+        const item = pending[i];
+        if (item.ringDist <= 1) {
+          chunks.set(item.key, buildChunk(item.cx, item.cz, false));
+        } else if (outerBudget > 0) {
+          chunks.set(item.key, buildChunk(item.cx, item.cz, item.ringDist > 2));
+          outerBudget--;
+        } else {
+          break;
         }
       }
     }

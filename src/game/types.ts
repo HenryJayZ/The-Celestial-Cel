@@ -96,6 +96,7 @@ export interface GraphicsSettings {
   destructionPhysics: DestructionPhysicsMode;
   crowdDensity: number;           // 0.35 .. 1.0
   showOrbitLines: boolean;        // Toggle Keplerian planetary/lunar/galactic orbit rings in space
+  adaptivePerformance: boolean;   // PS2-style dynamic resolution, LOD budget & shadow cadence engine
 }
 
 export type PedestrianAiState =
@@ -323,6 +324,27 @@ export interface MiniTaskHudInfo {
   targetZ: number;
 }
 
+export type DailyBountyCategory = 'buildings' | 'vehicles' | 'props';
+
+export type CityDistrictId = Exclude<DistrictId, 'OCEAN' | 'STRATOSPHERE' | 'DEEP SPACE'>;
+
+export interface DailyBountyTask {
+  id: string;
+  district: CityDistrictId;
+  category: DailyBountyCategory;
+  title: string;
+  description: string;
+  target: number;
+  progress: number;
+  rewardCp: number;
+  claimed: boolean;
+}
+
+export interface DailyBountyState {
+  dateKey: string;
+  tasks: DailyBountyTask[];
+}
+
 export interface SaveData {
   bestScore: number;
   chaosPoints: number;
@@ -339,9 +361,11 @@ export interface SaveData {
   cheatUnlocked: boolean;
   darkCelUnlocked: boolean;
   darkCelActive: boolean;
+  allowInfiniteTerrain?: boolean;
   villainArcChapter?: number;
   villainArcProgress?: number;
   villainCompletedMissions?: string[];
+  dailyBounties?: DailyBountyState;
   miniTaskBestTimes: Record<string, number>;
   miniTaskBestScores: Record<string, number>;
 }
@@ -463,6 +487,8 @@ export interface HudSnapshot {
   landedPlanetName: string;
   earthEntryChoiceOpen: boolean;
   proceduralEdgePromptOpen: boolean;
+  proceduralEdgePromptContext?: 'city_exit' | 'frontier';
+  allowInfiniteTerrain?: boolean;
   singularityArenaActive: boolean;
   villainArc: {
     active: boolean;
@@ -503,4 +529,6 @@ export interface HudSnapshot {
   playerYaw: number;
   minimapBlips: MinimapBlip[];
   miniTask: MiniTaskHudInfo | null;
+  dailyBounties: DailyBountyState;
+  hardwareSummary: string;
 }

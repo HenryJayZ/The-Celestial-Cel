@@ -1,0 +1,48 @@
+name: Build Portable Windows EXE
+
+on:
+  push:
+    paths-ignore:
+      - 'apk/*.apk'
+  workflow_dispatch:
+
+jobs:
+  build-windows-exe:
+    name: Build Portable Windows .exe (TheCelestialCel-Portable.exe)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build production web bundle
+        run: npm run build
+
+      - name: Strip non-runtime chat attachment archive before packaging
+        shell: pwsh
+        run: |
+          if (Test-Path "dist/assets/aistudio") {
+            Remove-Item -Recurse -Force "dist/assets/aistudio"
+          }
+
+      - name: Install Electron & electron-builder on Windows runner
+        run: npm install --no-save electron electron-builder
+
+      - name: Package Portable Windows EXE
+        run: npx electron-builder --win portable
+
+      - name: Upload Portable Windows EXE Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TheCelestialCel-Portable-Windows-EXE
+          path: release-win/TheCelestialCel-Portable.exe
+          retention-days: 90

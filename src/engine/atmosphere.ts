@@ -13,6 +13,7 @@ export interface AtmosphereSystem {
   rimLight: THREE.DirectionalLight;
   preset: AtmospherePreset;
   setQuality: (quality: QualityPreset) => void;
+  setParticleBudgetScale: (scale: number) => void;
   setWaterQuality: (waterQuality: WaterQuality) => void;
   setPreset: (
     preset: AtmospherePreset,
@@ -555,6 +556,122 @@ export function createAtmosphere(
   }
   scene.add(mistMesh);
 
+  // 3b. Heavy Rain Gust Sheets + Blowing Squall Spray Curtains (active in heavy rain & thunderstorms)
+  const heavyRainCount = 850;
+  const heavyRainGeo = new THREE.CylinderGeometry(0.014, 0.009, 2.35, 4);
+  const heavyRainMat = new THREE.MeshBasicMaterial({
+    color: 0xbfe0ff,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+  });
+  const heavyRainMesh = new THREE.InstancedMesh(heavyRainGeo, heavyRainMat, heavyRainCount);
+  heavyRainMesh.frustumCulled = false;
+  heavyRainMesh.visible = false;
+  const heavyRainOffsets = new Float32Array(heavyRainCount * 3);
+  const heavyRainSpeeds = new Float32Array(heavyRainCount);
+  for (let i = 0; i < heavyRainCount; i++) {
+    let rx = (Math.random() - 0.5) * 108;
+    let rz = (Math.random() - 0.5) * 108;
+    if (rx * rx + rz * rz < 42) {
+      rx += rx >= 0 ? 7.0 : -7.0;
+    }
+    heavyRainOffsets[i * 3] = rx;
+    heavyRainOffsets[i * 3 + 1] = Math.random() * 64;
+    heavyRainOffsets[i * 3 + 2] = rz;
+    heavyRainSpeeds[i] = 56 + Math.random() * 26;
+  }
+  scene.add(heavyRainMesh);
+
+  const rainSprayCount = 40;
+  const rainSprayMat = new THREE.MeshBasicMaterial({
+    map: mistTex,
+    color: 0xc2d8f0,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const rainSprayMesh = new THREE.InstancedMesh(mistGeo, rainSprayMat, rainSprayCount);
+  rainSprayMesh.frustumCulled = false;
+  rainSprayMesh.visible = false;
+  const rainSprayData = new Float32Array(rainSprayCount * 4); // ox, oy, oz, scale
+  for (let i = 0; i < rainSprayCount; i++) {
+    let sx = (Math.random() - 0.5) * 120;
+    let sz = (Math.random() - 0.5) * 120;
+    if (sx * sx + sz * sz < 100) sx += sx >= 0 ? 11 : -11;
+    rainSprayData[i * 4] = sx;
+    rainSprayData[i * 4 + 1] = 3.0 + Math.random() * 24;
+    rainSprayData[i * 4 + 2] = sz;
+    rainSprayData[i * 4 + 3] = 0.9 + Math.random() * 1.1;
+  }
+  scene.add(rainSprayMesh);
+
+  // 3c. Dynamic Cosmic Dust Storms & Interplanetary Micrometeorite Streaks (Space & Alien Dusty Worlds)
+  const cosmicDustCount = 520;
+  const cosmicDustGeo = new THREE.IcosahedronGeometry(0.28, 0);
+  const cosmicDustMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    fog: false,
+  });
+  const cosmicDustMesh = new THREE.InstancedMesh(cosmicDustGeo, cosmicDustMat, cosmicDustCount);
+  cosmicDustMesh.frustumCulled = false;
+  cosmicDustMesh.visible = false;
+  const cosmicDustData = new Float32Array(cosmicDustCount * 4); // ox, oy, oz, phase/size
+  const cosmicColorPalette = [
+    new THREE.Color(0x7dd3fc),
+    new THREE.Color(0xc084fc),
+    new THREE.Color(0xfbbf24),
+    new THREE.Color(0xfb7185),
+    new THREE.Color(0xe2e8f0),
+  ];
+  for (let i = 0; i < cosmicDustCount; i++) {
+    let dx = (Math.random() - 0.5) * 170;
+    let dy = (Math.random() - 0.5) * 110;
+    let dz = (Math.random() - 0.5) * 170;
+    if (dx * dx + dy * dy + dz * dz < 64) {
+      dx += dx >= 0 ? 9 : -9;
+    }
+    cosmicDustData[i * 4] = dx;
+    cosmicDustData[i * 4 + 1] = dy;
+    cosmicDustData[i * 4 + 2] = dz;
+    cosmicDustData[i * 4 + 3] = 0.55 + Math.random() * 1.55;
+    cosmicDustMesh.setColorAt(i, cosmicColorPalette[i % cosmicColorPalette.length]);
+  }
+  if (cosmicDustMesh.instanceColor) cosmicDustMesh.instanceColor.needsUpdate = true;
+  scene.add(cosmicDustMesh);
+
+  const cosmicStreakCount = 260;
+  const cosmicStreakGeo = new THREE.CylinderGeometry(0.022, 0.012, 3.8, 4);
+  cosmicStreakGeo.rotateZ(Math.PI / 2); // Align along X-axis wind vector before yaw/pitch orient
+  const cosmicStreakMat = new THREE.MeshBasicMaterial({
+    color: 0xd8b4fe,
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    fog: false,
+  });
+  const cosmicStreakMesh = new THREE.InstancedMesh(cosmicStreakGeo, cosmicStreakMat, cosmicStreakCount);
+  cosmicStreakMesh.frustumCulled = false;
+  cosmicStreakMesh.visible = false;
+  const cosmicStreakData = new Float32Array(cosmicStreakCount * 4); // ox, oy, oz, speed
+  for (let i = 0; i < cosmicStreakCount; i++) {
+    let sx = (Math.random() - 0.5) * 150;
+    let sy = (Math.random() - 0.5) * 90;
+    let sz = (Math.random() - 0.5) * 150;
+    if (sx * sx + sy * sy + sz * sz < 49) sx += sx >= 0 ? 8 : -8;
+    cosmicStreakData[i * 4] = sx;
+    cosmicStreakData[i * 4 + 1] = sy;
+    cosmicStreakData[i * 4 + 2] = sz;
+    cosmicStreakData[i * 4 + 3] = 36 + Math.random() * 44;
+  }
+  scene.add(cosmicStreakMesh);
+
   // 3.5 Seamless Volumetric FBM Shader Cloud Decks (Y = 195m & Y = 255m — ZERO polygonal oval chunks!)
   const cloudDeckGeo = new THREE.PlaneGeometry(3600, 3600, 1, 1);
   cloudDeckGeo.rotateX(-Math.PI / 2);
@@ -720,20 +837,47 @@ export function createAtmosphere(
   let activeRainCount = rainCount;
   let activeSplashCount = splashCount;
   let activeMistCount = mistCount;
+  let activeHeavyRainCount = heavyRainCount;
+  let activeRainSprayCount = rainSprayCount;
+  let activeCosmicDustCount = cosmicDustCount;
+  let activeCosmicStreakCount = cosmicStreakCount;
+  let baseQualityPreset: QualityPreset = 'high';
+  let particleBudgetScale = 1.0;
   let cloudsEnabled = true;
 
+  const applyParticleCounts = () => {
+    const qMult =
+      baseQualityPreset === 'low'
+        ? 0.35
+        : baseQualityPreset === 'medium'
+          ? 0.65
+          : baseQualityPreset === 'high'
+            ? 0.82
+            : 1.0;
+    const totalMult = Math.max(0.22, Math.min(1.0, qMult * particleBudgetScale));
+    activeRainCount = Math.max(120, Math.round(rainCount * totalMult));
+    activeSplashCount = Math.max(16, Math.round(splashCount * totalMult));
+    activeMistCount = Math.max(8, Math.round(mistCount * totalMult));
+    activeHeavyRainCount = Math.max(100, Math.round(heavyRainCount * totalMult));
+    activeRainSprayCount = Math.max(8, Math.round(rainSprayCount * totalMult));
+    activeCosmicDustCount = Math.max(90, Math.round(cosmicDustCount * totalMult));
+    activeCosmicStreakCount = Math.max(48, Math.round(cosmicStreakCount * totalMult));
+
+    rainMesh.count = activeRainCount;
+    splashMesh.count = activeSplashCount;
+    mistMesh.count = activeMistCount;
+    heavyRainMesh.count = activeHeavyRainCount;
+    rainSprayMesh.count = activeRainSprayCount;
+    cosmicDustMesh.count = activeCosmicDustCount;
+    cosmicStreakMesh.count = activeCosmicStreakCount;
+  };
+
   const setQuality = (quality: QualityPreset) => {
+    baseQualityPreset = quality;
+    cloudsEnabled = true;
     if (quality === 'low') {
-      activeRainCount = 320;
-      activeSplashCount = 24;
-      activeMistCount = 12;
-      cloudsEnabled = true;
       sunLight.castShadow = false;
     } else if (quality === 'medium') {
-      activeRainCount = 650;
-      activeSplashCount = 52;
-      activeMistCount = 26;
-      cloudsEnabled = true;
       if (!isSoftwareGl) {
         sunLight.castShadow = true;
         const d = 80;
@@ -744,10 +888,6 @@ export function createAtmosphere(
         sunLight.shadow.camera.updateProjectionMatrix();
       }
     } else if (quality === 'high') {
-      activeRainCount = 820;
-      activeSplashCount = 64;
-      activeMistCount = 32;
-      cloudsEnabled = true;
       if (!isSoftwareGl) {
         sunLight.castShadow = true;
         const d = 105;
@@ -758,10 +898,6 @@ export function createAtmosphere(
         sunLight.shadow.camera.updateProjectionMatrix();
       }
     } else {
-      activeRainCount = rainCount;
-      activeSplashCount = splashCount;
-      activeMistCount = mistCount;
-      cloudsEnabled = true;
       if (!isSoftwareGl) {
         sunLight.castShadow = true;
         const d = 145;
@@ -772,9 +908,12 @@ export function createAtmosphere(
         sunLight.shadow.camera.updateProjectionMatrix();
       }
     }
-    rainMesh.count = activeRainCount;
-    splashMesh.count = activeSplashCount;
-    mistMesh.count = activeMistCount;
+    applyParticleCounts();
+  };
+
+  const setParticleBudgetScale = (scale: number) => {
+    particleBudgetScale = Number.isFinite(scale) ? Math.max(0.35, Math.min(1.25, scale)) : 1.0;
+    applyParticleCounts();
   };
 
   const setWaterQuality = (wq: WaterQuality) => {
@@ -922,6 +1061,77 @@ export function createAtmosphere(
     }
     oceanUniforms.uTime.value = elapsed;
 
+    const updateCosmicDustSystem = (
+      mode: 'space' | 'planet',
+      tintHex: number,
+      intensity: number,
+      windDirAngle: number,
+    ) => {
+      const surgeWave = 0.5 + 0.5 * Math.sin(elapsed * 0.22 + Math.cos(elapsed * 0.09) * 1.4);
+      const stormPower = Math.max(0.18, Math.min(1.0, intensity * (0.55 + surgeWave * 0.65)));
+      const dirX = Math.cos(windDirAngle);
+      const dirZ = Math.sin(windDirAngle);
+      const dustSpeed = mode === 'space' ? 14 + stormPower * 34 : 18 + stormPower * 28;
+      const streakSpeed = mode === 'space' ? 54 + stormPower * 88 : 42 + stormPower * 65;
+
+      cosmicDustMesh.visible = true;
+      cosmicDustMat.opacity = (mode === 'space' ? 0.36 : 0.44) * stormPower;
+      for (let i = 0; i < activeCosmicDustCount; i++) {
+        const idx4 = i * 4;
+        const swirl = Math.sin(elapsed * 0.55 + i * 0.37) * 2.4;
+        let ox = cosmicDustData[idx4] + (dirX * dustSpeed + swirl * 0.35) * dt;
+        let oy = cosmicDustData[idx4 + 1] + (Math.cos(elapsed * 0.7 + i * 0.5) * (2.5 + stormPower * 4.5)) * dt;
+        let oz = cosmicDustData[idx4 + 2] + (dirZ * dustSpeed - swirl * 0.35) * dt;
+        if (ox > 85) ox -= 170;
+        else if (ox < -85) ox += 170;
+        if (oz > 85) oz -= 170;
+        else if (oz < -85) oz += 170;
+        if (oy > 55) oy -= 110;
+        else if (oy < -55) oy += 110;
+        cosmicDustData[idx4] = ox;
+        cosmicDustData[idx4 + 1] = oy;
+        cosmicDustData[idx4 + 2] = oz;
+
+        const baseScale = cosmicDustData[idx4 + 3] * (mode === 'space' ? 0.85 + stormPower * 0.75 : 1.05 + stormPower * 0.9);
+        dummy.position.set(focusX + ox, focusY + oy, focusZ + oz);
+        dummy.rotation.set(elapsed * 0.6 + i, elapsed * 0.4 + i * 0.2, 0);
+        dummy.scale.setScalar(baseScale);
+        dummy.updateMatrix();
+        cosmicDustMesh.setMatrixAt(i, dummy.matrix);
+      }
+      cosmicDustMesh.instanceMatrix.needsUpdate = true;
+
+      const showStreaks = stormPower > 0.24;
+      cosmicStreakMesh.visible = showStreaks;
+      if (showStreaks) {
+        cosmicStreakMat.color.setHex(tintHex);
+        cosmicStreakMat.opacity = (mode === 'space' ? 0.38 : 0.48) * stormPower;
+        const streakStretch = 0.85 + stormPower * 1.45;
+        for (let i = 0; i < activeCosmicStreakCount; i++) {
+          const idx4 = i * 4;
+          const spd = cosmicStreakData[idx4 + 3] * (streakSpeed / 65);
+          let sx = cosmicStreakData[idx4] + dirX * spd * dt;
+          let sy = cosmicStreakData[idx4 + 1] - (mode === 'planet' ? 6.5 * dt : 0);
+          let sz = cosmicStreakData[idx4 + 2] + dirZ * spd * dt;
+          if (sx > 75) sx -= 150;
+          else if (sx < -75) sx += 150;
+          if (sz > 75) sz -= 150;
+          else if (sz < -75) sz += 150;
+          if (sy > 45) sy -= 90;
+          else if (sy < -45) sy += 90;
+          cosmicStreakData[idx4] = sx;
+          cosmicStreakData[idx4 + 1] = sy;
+          cosmicStreakData[idx4 + 2] = sz;
+          dummy.position.set(focusX + sx, focusY + sy, focusZ + sz);
+          dummy.rotation.set(0, -windDirAngle, mode === 'planet' ? -0.14 : 0.05 * Math.sin(i));
+          dummy.scale.set(streakStretch, 1, 1);
+          dummy.updateMatrix();
+          cosmicStreakMesh.setMatrixAt(i, dummy.matrix);
+        }
+        cosmicStreakMesh.instanceMatrix.needsUpdate = true;
+      }
+    };
+
     // Landed on an alien NASA planet or exoplanet: use its authentic sky, gravity, fog & atmospheric clouds
     if (planetaryOverride) {
       skyUniforms.uSpaceAmt.value = THREE.MathUtils.clamp((focusY - 340) / 220, 0, 1);
@@ -936,10 +1146,38 @@ export function createAtmosphere(
       hemiLight.groundColor.setHex(planetaryOverride.hemiGround);
       hemiLight.intensity = 0.78;
       rainMesh.visible = false;
+      heavyRainMesh.visible = false;
+      rainSprayMesh.visible = false;
       splashMesh.visible = false;
       mistMesh.visible = false;
       boltLine.visible = false;
       boltGlowMesh.visible = false;
+      if (
+        planetaryOverride.rainKind === 'dust' ||
+        planetaryOverride.rainKind === 'ash' ||
+        planetaryOverride.rainKind === 'acid'
+      ) {
+        updateCosmicDustSystem(
+          'planet',
+          planetaryOverride.skyHorizon,
+          0.78,
+          elapsed * 0.04 + 0.65,
+        );
+      } else if (
+        planetaryOverride.rainKind === 'diamond' ||
+        planetaryOverride.rainKind === 'methane' ||
+        planetaryOverride.rainKind === 'snow'
+      ) {
+        updateCosmicDustSystem(
+          'planet',
+          planetaryOverride.sunColor,
+          0.52,
+          elapsed * 0.03 + 1.1,
+        );
+      } else {
+        cosmicDustMesh.visible = false;
+        cosmicStreakMesh.visible = false;
+      }
       const pCloudFade = planetaryOverride.hasAtmosphere ? 1 - THREE.MathUtils.clamp((focusY - 400) / 140, 0, 1) : 0;
       cloudDeckLow.visible = cloudsEnabled && pCloudFade > 0.02;
       cloudDeckHigh.visible = cloudsEnabled && pCloudFade > 0.02;
@@ -956,7 +1194,7 @@ export function createAtmosphere(
       return;
     }
 
-    // In deep space: crisp directional solar illumination, zero atmospheric fog, no terrestrial weather
+    // In deep space: crisp directional solar illumination, dynamic cosmic dust storm, zero terrestrial weather
     if (inSpace) {
       fogExp.density = 0;
       sunLight.color.setHex(0xfff4df);
@@ -968,14 +1206,20 @@ export function createAtmosphere(
       hemiLight.groundColor.setHex(0x140d24);
       hemiLight.intensity = 0.48;
       rainMesh.visible = false;
+      heavyRainMesh.visible = false;
+      rainSprayMesh.visible = false;
       splashMesh.visible = false;
       mistMesh.visible = false;
       cloudDeckLow.visible = false;
       cloudDeckHigh.visible = false;
       boltLine.visible = false;
       boltGlowMesh.visible = false;
+      updateCosmicDustSystem('space', 0xc084fc, 0.85, elapsed * 0.035 + cameraYaw * 0.15);
       return;
     }
+
+    cosmicDustMesh.visible = false;
+    cosmicStreakMesh.visible = false;
 
     // Trigger fresh jagged lightning bolt geometry at start of each storm flash
     if (weather.lightningFlash > 0.78 && prevFlash <= 0.78) {
@@ -1126,6 +1370,62 @@ export function createAtmosphere(
       }
       mistMesh.instanceMatrix.needsUpdate = true;
     }
+
+    // 4. Heavy Rain Gust Sheets & Wind-Swept Squall Spray Curtains
+    const heavyStrength = Math.max(
+      Math.max(0, (weather.rainIntensity - 0.36) / 0.64),
+      weather.stormIntensity,
+    );
+    const heavyRainActive = rainActive && heavyStrength > 0.08;
+    heavyRainMesh.visible = heavyRainActive;
+    if (heavyRainActive) {
+      heavyRainMat.opacity = Math.min(0.62, heavyStrength * 0.54);
+      const slantX = 0.16 + weather.windStrength * 0.38;
+      const slantZ = -0.11 - weather.windStrength * 0.25;
+      const gustDriftX = (8 + weather.windStrength * 22) * dt;
+      const gustDriftZ = (-5 - weather.windStrength * 14) * dt;
+      for (let i = 0; i < activeHeavyRainCount; i++) {
+        const i3 = i * 3;
+        let ox = heavyRainOffsets[i3] + gustDriftX;
+        let oy = heavyRainOffsets[i3 + 1] - heavyRainSpeeds[i] * (1.05 + weather.stormIntensity * 0.55) * dt;
+        let oz = heavyRainOffsets[i3 + 2] + gustDriftZ;
+        if (oy < -4) oy = 56 + Math.random() * 12;
+        if (ox > 54) ox -= 108;
+        if (oz < -54) oz += 108;
+        heavyRainOffsets[i3] = ox;
+        heavyRainOffsets[i3 + 1] = oy;
+        heavyRainOffsets[i3 + 2] = oz;
+        dummy.position.set(focusX + ox, Math.max(0, focusY) + oy, focusZ + oz);
+        dummy.rotation.set(slantX, 0, slantZ);
+        dummy.scale.set(1, 1.05 + weather.stormIntensity * 0.55, 1);
+        dummy.updateMatrix();
+        heavyRainMesh.setMatrixAt(i, dummy.matrix);
+      }
+      heavyRainMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    const sprayActive = heavyRainActive && focusY < 110 && heavyStrength > 0.22;
+    rainSprayMesh.visible = sprayActive;
+    if (sprayActive) {
+      rainSprayMat.opacity = Math.min(0.28, heavyStrength * 0.24);
+      const sprayDrift = (14 + weather.windStrength * 24) * dt;
+      for (let i = 0; i < activeRainSprayCount; i++) {
+        const i4 = i * 4;
+        let sx = rainSprayData[i4] + sprayDrift;
+        let sz = rainSprayData[i4 + 2] - sprayDrift * 0.45;
+        if (sx > 60) sx -= 120;
+        if (sz < -60) sz += 120;
+        rainSprayData[i4] = sx;
+        rainSprayData[i4 + 2] = sz;
+        const sc = rainSprayData[i4 + 3];
+        dummy.position.set(focusX + sx, Math.max(2, focusY * 0.4) + rainSprayData[i4 + 1], focusZ + sz);
+        dummy.rotation.set(0, cameraYaw, -0.18);
+        dummy.scale.set(sc * 1.15, sc * 0.72, 1);
+        dummy.updateMatrix();
+        rainSprayMesh.setMatrixAt(i, dummy.matrix);
+      }
+      rainSprayMesh.instanceMatrix.needsUpdate = true;
+    }
   };
 
   return {
@@ -1139,24 +1439,46 @@ export function createAtmosphere(
       return currentPreset;
     },
     setQuality,
+    setParticleBudgetScale,
     setWaterQuality,
     setPreset,
     setRenderDistance,
     setPlanetaryAtmosphereOverride,
     update,
     dispose: () => {
-      scene.remove(skyMesh, oceanMesh, rainMesh, splashMesh, mistMesh, cloudDeckLow, cloudDeckHigh, boltLine, boltGlowMesh);
+      scene.remove(
+        skyMesh,
+        oceanMesh,
+        rainMesh,
+        heavyRainMesh,
+        rainSprayMesh,
+        splashMesh,
+        mistMesh,
+        cosmicDustMesh,
+        cosmicStreakMesh,
+        cloudDeckLow,
+        cloudDeckHigh,
+        boltLine,
+        boltGlowMesh,
+      );
       skyGeo.dispose();
       skyMat.dispose();
       oceanGeo.dispose();
       oceanMat.dispose();
       rainGeo.dispose();
       rainMat.dispose();
+      heavyRainGeo.dispose();
+      heavyRainMat.dispose();
+      rainSprayMat.dispose();
       splashGeo.dispose();
       splashMat.dispose();
       mistGeo.dispose();
       mistMat.dispose();
       mistTex.dispose();
+      cosmicDustGeo.dispose();
+      cosmicDustMat.dispose();
+      cosmicStreakGeo.dispose();
+      cosmicStreakMat.dispose();
       cloudDeckGeo.dispose();
       cloudDeckLowMat.dispose();
       cloudDeckHighMat.dispose();

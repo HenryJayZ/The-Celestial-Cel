@@ -8,6 +8,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GraphicsSettings, QualityPreset } from '../game/types';
+import { detectHardwareProfile, HardwareProfile } from '../game/performanceMath';
 import { computeSpaceRenderDistance, getGraphicsPresetDefaults } from '../game/worldMath';
 
 export interface BlackHoleLensScreenHole {
@@ -26,8 +27,10 @@ export interface RendererContext {
   bloomPass: UnrealBloomPass | null;
   photoControls: OrbitControls;
   isSoftwareGl: boolean;
+  hardwareProfile: HardwareProfile;
   setQuality: (preset: QualityPreset) => void;
   applyGraphicsSettings: (settings: GraphicsSettings, inSpace?: boolean) => void;
+  applyAdaptiveTuning: (resFactor: number, shadowCadence: number) => void;
   setBlackHoleLensing: (holes: BlackHoleLensScreenHole[]) => void;
   resize: (w: number, h: number) => void;
   renderFrame: () => void;
@@ -132,6 +135,33 @@ export function createRendererContext(
     preserveDrawingBuffer: false,
   });
   const isSoftwareGl = detectSoftwareWebGL(renderer);
+  const glCtx = renderer.getContext();
+  let gpuRendererName = '';
+  try {
+    const dbg = glCtx.getExtension('WEBGL_debug_renderer_info');
+    gpuRendererName = dbg
+      ? String(glCtx.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '')
+      : String(glCtx.getParameter(glCtx.RENDERER) || '');
+  } catch {
+    gpuRendererName = '';
+  }
+  const maxTexSize = (() => {
+    try {
+      return Number(glCtx.getParameter(glCtx.MAX_TEXTURE_SIZE)) || 4096;
+    } catch {
+      return 4096;
+    }
+  })();
+  const navAny = (typeof navigator !== 'undefined' ? navigator : undefined) as
+    | (Navigator & { deviceMemory?: number })
+    | undefined;
+  const hardwareProfile = detectHardwareProfile({
+    cores: navAny?.hardwareConcurrency,
+    deviceMemoryGb: navAny?.deviceMemory,
+    maxTextureSize: maxTexSize,
+    rendererName: gpuRendererName,
+    isSoftwareGl,
+  });
 
   renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.35));
   renderer.setSize(width, height);
@@ -222,6 +252,10 @@ export function createRendererContext(
   let curW = width;
   let curH = height;
   let curInSpace = false;
+  let adaptiveResFactor = hardwareProfile.ramTier === '4gb' ? 0.88 : 1.0;
+  let adaptiveShadowCadence = hardwareProfile.initialShadowCadence;
+  let shadowFrameCounter = 0;
+  let lastAppliedDpr = -1;
   let activeSettings: GraphicsSettings = getGraphicsPresetDefaults(
     initialQuality === 'custom' ? 'high' : initialQuality,
   );
@@ -229,7 +263,10 @@ export function createRendererContext(
   const applyRenderDimensions = () => {
     const dpr = window.devicePixelRatio || 1;
     const baseDpr = isSoftwareGl ? 1 : Math.min(dpr, 1.5);
-    const effectivePixelRatio = Math.max(0.45, Math.min(2.0, baseDpr * activeSettings.resolutionScale));
+    const scaleFactor = activeSettings.adaptivePerformance ? adaptiveResFactor : 1.0;
+    const rawPixelRatio = baseDpr * activeSettings.resolutionScale * scaleFactor;
+    const effectivePixelRatio = Math.round(Math.max(0.45, Math.min(2.0, rawPixelRatio)) * 100) / 100;
+    lastAppliedDpr = effectivePixelRatio;
     renderer.setPixelRatio(effectivePixelRatio);
     renderer.setSize(curW, curH, false);
     if (composer) {
@@ -241,6 +278,30 @@ export function createRendererContext(
     if (gtaoPass) gtaoPass.setSize(halfW, halfH);
     if (bloomPass) bloomPass.resolution.set(halfW, halfH);
     if (lensingPass) lensingPass.uniforms.uAspect.value = curW / Math.max(1, curH);
+  };
+
+  const applyAdaptiveTuning = (resFactor: number, shadowCadence: number) => {
+    const safeRes = Number.isFinite(resFactor) ? Math.max(0.65, Math.min(1.0, resFactor)) : 1.0;
+    const clampedCadence = Number.isFinite(shadowCadence)
+      ? Math.max(1, Math.min(3, Math.round(shadowCadence)))
+      : 1;
+    const safeCadence: 1 | 2 | 3 = clampedCadence <= 1 ? 1 : clampedCadence >= 3 ? 3 : 2;
+    const prevRes = adaptiveResFactor;
+    adaptiveResFactor = safeRes;
+    adaptiveShadowCadence = safeCadence;
+    if (!isSoftwareGl && renderer.shadowMap.enabled) {
+      renderer.shadowMap.autoUpdate = adaptiveShadowCadence <= 1 || !activeSettings.adaptivePerformance;
+    }
+    const dpr = window.devicePixelRatio || 1;
+    const baseDpr = isSoftwareGl ? 1 : Math.min(dpr, 1.5);
+    const targetDpr =
+      Math.round(
+        Math.max(0.45, Math.min(2.0, baseDpr * activeSettings.resolutionScale * (activeSettings.adaptivePerformance ? safeRes : 1.0))) *
+          100,
+      ) / 100;
+    if (Math.abs(targetDpr - lastAppliedDpr) >= 0.015 || Math.abs(prevRes - safeRes) >= 0.04) {
+      applyRenderDimensions();
+    }
   };
 
   const syncComposerEnabled = () => {
@@ -273,6 +334,8 @@ export function createRendererContext(
     }
 
     renderer.shadowMap.enabled = settings.shadowQuality !== 'off';
+    renderer.shadowMap.autoUpdate =
+      !renderer.shadowMap.enabled || !settings.adaptivePerformance || adaptiveShadowCadence <= 1;
     const wantGtao = settings.ambientOcclusion !== 'off' && Boolean(gtaoPass);
     const wantBloom = settings.bloomIntensity > 0.01 && Boolean(bloomPass);
 
@@ -379,6 +442,12 @@ export function createRendererContext(
   };
 
   const renderFrame = () => {
+    if (!isSoftwareGl && renderer.shadowMap.enabled && !renderer.shadowMap.autoUpdate) {
+      shadowFrameCounter = (shadowFrameCounter + 1) % Math.max(1, adaptiveShadowCadence);
+      if (shadowFrameCounter === 0) {
+        renderer.shadowMap.needsUpdate = true;
+      }
+    }
     if (useComposer && composer) {
       composer.render();
     } else {
@@ -409,8 +478,10 @@ export function createRendererContext(
     bloomPass,
     photoControls,
     isSoftwareGl,
+    hardwareProfile,
     setQuality,
     applyGraphicsSettings,
+    applyAdaptiveTuning,
     setBlackHoleLensing,
     resize,
     renderFrame,

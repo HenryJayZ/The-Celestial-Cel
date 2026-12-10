@@ -55,7 +55,7 @@ export const CheatMenu: React.FC<CheatMenuProps> = ({
   const isTitle = hud.phase === 'title';
   const anchorClass = isTitle
     ? 'fixed top-4 right-4 z-40 flex flex-col items-end'
-    : 'fixed left-3 sm:left-4 top-[146px] z-40 flex flex-col items-start';
+    : 'fixed left-3 sm:left-4 top-[146px] [@media(max-height:540px)]:top-[106px] z-40 flex flex-col items-start';
 
   const currentCap = Math.max(7, hud.upgradeCap || 7);
   const alreadyAtCap =
@@ -97,7 +97,7 @@ export const CheatMenu: React.FC<CheatMenuProps> = ({
       {expanded && (
         <div
           data-cheat-panel="true"
-          className="mt-2 w-[288px] max-h-[calc(100vh-344px)] overflow-y-auto bg-[#0c0816]/95 border border-[#ff244c]/70 cut-corner p-3.5 text-white shadow-[0_14px_44px_rgba(0,0,0,0.85)] space-y-3"
+          className="mt-2 w-[288px] max-h-[calc(100vh-200px)] [@media(max-height:540px)]:max-h-[calc(100vh-148px)] overflow-y-auto bg-[#0c0816]/95 border border-[#ff244c]/70 cut-corner p-3.5 text-white shadow-[0_14px_44px_rgba(0,0,0,0.85)] space-y-3"
         >
           <div className="flex items-center justify-between border-b border-white/10 pb-2">
             <div>

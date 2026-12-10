@@ -1,5 +1,9 @@
 import {
   BossMechanicPhase,
+  CityDistrictId,
+  DailyBountyCategory,
+  DailyBountyState,
+  DailyBountyTask,
   DEFAULT_KEYBINDS,
   DifficultyMode,
   DistrictId,
@@ -859,6 +863,7 @@ export function getGraphicsPresetDefaults(preset: Exclude<QualityPreset, 'custom
       destructionPhysics: 'optimized',
       crowdDensity: 0.45,
       showOrbitLines: true,
+      adaptivePerformance: true,
     };
   }
   if (preset === 'medium') {
@@ -874,6 +879,7 @@ export function getGraphicsPresetDefaults(preset: Exclude<QualityPreset, 'custom
       destructionPhysics: 'optimized',
       crowdDensity: 0.7,
       showOrbitLines: true,
+      adaptivePerformance: true,
     };
   }
   if (preset === 'ultra') {
@@ -889,6 +895,7 @@ export function getGraphicsPresetDefaults(preset: Exclude<QualityPreset, 'custom
       destructionPhysics: 'optimized',
       crowdDensity: 1.0,
       showOrbitLines: true,
+      adaptivePerformance: true,
     };
   }
   if (preset === 'max') {
@@ -904,6 +911,7 @@ export function getGraphicsPresetDefaults(preset: Exclude<QualityPreset, 'custom
       destructionPhysics: 'physics',
       crowdDensity: 1.0,
       showOrbitLines: true,
+      adaptivePerformance: true,
     };
   }
   return {
@@ -918,6 +926,7 @@ export function getGraphicsPresetDefaults(preset: Exclude<QualityPreset, 'custom
     destructionPhysics: 'optimized',
     crowdDensity: 0.85,
     showOrbitLines: true,
+    adaptivePerformance: true,
   };
 }
 
@@ -962,6 +971,8 @@ export function sanitizeGraphicsSettings(
     destructionPhysics: dp,
     crowdDensity: Math.round(clamp(partial?.crowdDensity, 0.35, 1.0, fallback.crowdDensity) * 100) / 100,
     showOrbitLines: typeof partial?.showOrbitLines === 'boolean' ? partial.showOrbitLines : fallback.showOrbitLines,
+    adaptivePerformance:
+      typeof partial?.adaptivePerformance === 'boolean' ? partial.adaptivePerformance : fallback.adaptivePerformance,
   };
 }
 
@@ -1325,7 +1336,187 @@ export const SHADOW_CEL_MISSIONS: VillainMissionDef[] = Array.from({ length: 45 
   };
 });
 
-export function createDefaultSave(): SaveData {
+const DAILY_BOUNTY_DISTRICTS: readonly CityDistrictId[] = [
+  'APEX CORE',
+  'LANTERN WARD',
+  'SOLARIS STRIP',
+  'VERDANT HILLS',
+  'IRONPORT DOCKS',
+];
+
+function hashDateSeed(dateKey: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < dateKey.length; i++) {
+    h ^= dateKey.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+export function getDailyBountyDateKey(date: Date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function generateDailyBounties(dateKey: string): DailyBountyTask[] {
+  const safeKey = typeof dateKey === 'string' && dateKey.trim().length > 0 ? dateKey.trim() : getDailyBountyDateKey();
+  let seed = hashDateSeed(safeKey);
+  const nextRand = (): number => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+
+  // Pick 3 distinct Horizon City districts deterministically for this calendar day
+  const pool = [...DAILY_BOUNTY_DISTRICTS];
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(nextRand() * (i + 1));
+    const tmp = pool[i];
+    pool[i] = pool[j];
+    pool[j] = tmp;
+  }
+
+  const categories: DailyBountyCategory[] = ['buildings', 'vehicles', 'props'];
+  // Rotate task order by day hash while covering all 3 demolition styles
+  const shift = Math.floor(nextRand() * 3);
+  const tasks: DailyBountyTask[] = [];
+  for (let i = 0; i < 3; i++) {
+    const district = pool[i];
+    const cat = categories[(i + shift) % 3];
+    const roll = nextRand();
+    if (cat === 'buildings') {
+      const target = 3 + Math.floor(roll * 4); // 3..6 buildings
+      const rewardCp = 12000 + target * 3500;
+      tasks.push({
+        id: `bounty_${safeKey}_${i}`,
+        district,
+        category: 'buildings',
+        title: `LEVEL ${target} STRUCTURES IN ${district}`,
+        description: `Collapse ${target} buildings anywhere inside ${district} using Hyper Beam, Smash, or Supersonic Flight.`,
+        target,
+        progress: 0,
+        rewardCp,
+        claimed: false,
+      });
+    } else if (cat === 'vehicles') {
+      const target = 5 + Math.floor(roll * 5); // 5..9 vehicles
+      const rewardCp = 10000 + target * 2200;
+      tasks.push({
+        id: `bounty_${safeKey}_${i}`,
+        district,
+        category: 'vehicles',
+        title: `WRECK ${target} VEHICLES IN ${district}`,
+        description: `Detonate ${target} civilian, armored, or police vehicles patrolling ${district}.`,
+        target,
+        progress: 0,
+        rewardCp,
+        claimed: false,
+      });
+    } else {
+      const target = 8 + Math.floor(roll * 7); // 8..14 street props/structures
+      const rewardCp = 9500 + target * 1100;
+      tasks.push({
+        id: `bounty_${safeKey}_${i}`,
+        district,
+        category: 'props',
+        title: `SHATTER ${target} STREET FIXTURES IN ${district}`,
+        description: `Smash ${target} hydrants, carts, glass facades, interior furniture, or cores across ${district}.`,
+        target,
+        progress: 0,
+        rewardCp,
+        claimed: false,
+      });
+    }
+  }
+  return tasks;
+}
+
+export function syncDailyBountiesForDate(
+  current: DailyBountyState | undefined,
+  dateKey: string = getDailyBountyDateKey(),
+): DailyBountyState {
+  const safeKey = typeof dateKey === 'string' && dateKey.trim().length > 0 ? dateKey.trim() : getDailyBountyDateKey();
+  if (current && current.dateKey === safeKey && Array.isArray(current.tasks) && current.tasks.length === 3) {
+    const valid = current.tasks.every(
+      (t) =>
+        t &&
+        typeof t.id === 'string' &&
+        DAILY_BOUNTY_DISTRICTS.includes(t.district) &&
+        (t.category === 'buildings' || t.category === 'vehicles' || t.category === 'props') &&
+        Number.isFinite(t.target) &&
+        t.target >= 1,
+    );
+    if (valid) {
+      return {
+        dateKey: safeKey,
+        tasks: current.tasks.map((t) => ({
+          ...t,
+          progress: Math.max(0, Math.min(t.target, Math.floor(Number.isFinite(t.progress) ? t.progress : 0))),
+          claimed: Boolean(t.claimed),
+        })),
+      };
+    }
+  }
+  return {
+    dateKey: safeKey,
+    tasks: generateDailyBounties(safeKey),
+  };
+}
+
+export function advanceDailyBounties(
+  state: DailyBountyState,
+  district: DistrictId,
+  category: DailyBountyCategory,
+  delta = 1,
+): { state: DailyBountyState; newlyCompleted: DailyBountyTask[] } {
+  const safeDelta = Number.isFinite(delta) ? Math.max(0, Math.floor(delta)) : 0;
+  if (safeDelta <= 0) return { state, newlyCompleted: [] };
+  const newlyCompleted: DailyBountyTask[] = [];
+  let changed = false;
+  const tasks = state.tasks.map((task) => {
+    if (task.claimed || task.district !== district || task.category !== category) {
+      return task;
+    }
+    if (task.progress >= task.target) {
+      return task;
+    }
+    changed = true;
+    const nextProgress = Math.min(task.target, task.progress + safeDelta);
+    const updated = { ...task, progress: nextProgress };
+    if (nextProgress >= task.target) {
+      newlyCompleted.push(updated);
+    }
+    return updated;
+  });
+  return {
+    state: changed ? { ...state, tasks } : state,
+    newlyCompleted,
+  };
+}
+
+export function claimDailyBountyReward(
+  state: DailyBountyState,
+  bountyId: string,
+): { state: DailyBountyState; claimedTask: DailyBountyTask | null; rewardCp: number } {
+  let claimedTask: DailyBountyTask | null = null;
+  let rewardCp = 0;
+  const tasks = state.tasks.map((task) => {
+    if (task.id === bountyId && !task.claimed && task.progress >= task.target) {
+      claimedTask = { ...task, claimed: true };
+      rewardCp = Math.max(0, Math.round(task.rewardCp));
+      return claimedTask;
+    }
+    return task;
+  });
+  return {
+    state: claimedTask ? { ...state, tasks } : state,
+    claimedTask,
+    rewardCp,
+  };
+}
+
+export function createDefaultSave(dateKey: string = getDailyBountyDateKey()): SaveData {
   return {
     bestScore: 0,
     chaosPoints: 800,
@@ -1347,9 +1538,11 @@ export function createDefaultSave(): SaveData {
     cheatUnlocked: false,
     darkCelUnlocked: false,
     darkCelActive: false,
+    allowInfiniteTerrain: false,
     villainArcChapter: 1,
     villainArcProgress: 0,
     villainCompletedMissions: [],
+    dailyBounties: syncDailyBountiesForDate(undefined, dateKey),
     miniTaskBestTimes: {},
     miniTaskBestScores: {},
   };
@@ -1403,11 +1596,13 @@ export function sanitizeLoadedSave(parsed?: Partial<SaveData> | null): SaveData 
     cheatUnlocked: Boolean(parsed.cheatUnlocked),
     darkCelUnlocked: Boolean(parsed.darkCelUnlocked),
     darkCelActive: Boolean(parsed.darkCelUnlocked && parsed.darkCelActive),
+    allowInfiniteTerrain: Boolean(parsed.allowInfiniteTerrain),
     villainArcChapter: vChap,
     villainArcProgress: vProg,
     villainCompletedMissions: Array.isArray(parsed.villainCompletedMissions)
       ? parsed.villainCompletedMissions
       : [],
+    dailyBounties: syncDailyBountiesForDate(parsed.dailyBounties, getDailyBountyDateKey()),
     miniTaskBestTimes:
       parsed.miniTaskBestTimes && typeof parsed.miniTaskBestTimes === 'object'
         ? { ...parsed.miniTaskBestTimes }
@@ -1428,9 +1623,11 @@ export function computeSaveProgressScore(s: SaveData): number {
   const completedCount = Array.isArray(s.completedMissions) ? s.completedMissions.length : 0;
   const villainDone = Array.isArray(s.villainCompletedMissions) ? s.villainCompletedMissions.length : 0;
   const miniCount = s.miniTaskBestScores ? Object.keys(s.miniTaskBestScores).length : 0;
+  const bountyClaimed = s.dailyBounties?.tasks ? s.dailyBounties.tasks.filter((t) => t.claimed).length : 0;
   return (
     completedCount * 1000 +
     villainDone * 1200 +
+    bountyClaimed * 250 +
     Math.max(0, (s.villainArcChapter ?? 1) - 1) * 500 +
     (s.villainArcProgress ?? 0) * 50 +
     (s.darkCelUnlocked ? 5000 : 0) +

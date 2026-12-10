@@ -1273,13 +1273,26 @@ export function createVillainRig(
     superImpactGroup.position.set(0, 1.5, 79);
     superImpactGroup.scale.setScalar(0.001);
     impactLight.intensity = 0.01;
-    renderer.compile(scene, camera);
-    impactLight.intensity = 0;
-    laserImpactGroup.scale.setScalar(1);
-    superSphereGroup.scale.setScalar(1);
-    superBeamGroup.scale.setScalar(1);
-    superImpactGroup.scale.setScalar(1);
-    for (let i = 0; i < targets.length; i++) targets[i].visible = prevVis[i];
+    const restoreTargets = () => {
+      impactLight.intensity = 0;
+      laserImpactGroup.scale.setScalar(1);
+      superSphereGroup.scale.setScalar(1);
+      superBeamGroup.scale.setScalar(1);
+      superImpactGroup.scale.setScalar(1);
+      for (let i = 0; i < targets.length; i++) targets[i].visible = prevVis[i];
+    };
+    const rAny = renderer as THREE.WebGLRenderer & {
+      compileAsync?: (s: THREE.Scene, c: THREE.Camera) => Promise<unknown>;
+    };
+    if (typeof rAny.compileAsync === 'function') {
+      void rAny
+        .compileAsync(scene, camera)
+        .catch(() => undefined)
+        .finally(restoreTargets);
+    } else {
+      renderer.compile(scene, camera);
+      restoreTargets();
+    }
   };
 
   const setWebAnchor = (active: boolean, anchor: THREE.Vector3, swingSide: -1 | 1 = 1) => {

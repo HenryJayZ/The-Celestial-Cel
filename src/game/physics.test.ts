@@ -10,7 +10,9 @@ import {
   SHADOW_CEL_MISSIONS,
   UPGRADE_CAP_STEP,
   advanceCheatCodeBuffer,
+  advanceDailyBounties,
   applyActOfService,
+  claimDailyBountyReward,
   computeAttackDamage,
   computeBlackHoleGravitationalPull,
   computeFlightBuildingSmash,
@@ -24,6 +26,8 @@ import {
   evalBridgeProfile,
   evalProceduralEarthBiome,
   formatKeybindLabel,
+  generateDailyBounties,
+  getDailyBountyDateKey,
   getDifficultyMultipliers,
   getDistrictAt,
   getGraphicsPresetDefaults,
@@ -32,7 +36,9 @@ import {
   getUpgradeCost,
   isBetterSaveCandidate,
   sanitizeGraphicsSettings,
+  sanitizeLoadedSave,
   sanitizeMobileHudLayout,
+  syncDailyBountiesForDate,
 } from './worldMath.ts';
 import {
   computeChargedJump,
@@ -42,6 +48,11 @@ import {
   stepPedestrianAi,
   stepWeatherState,
 } from './mechanics.ts';
+import {
+  createAdaptivePerfState,
+  detectHardwareProfile,
+  stepAdaptivePerfController,
+} from './performanceMath.ts';
 import { computeCumulativeCraterDig } from '../engine/craterSystem.ts';
 import { RapierPhysicsWorld } from '../engine/rapierPhysics.ts';
 
@@ -843,6 +854,138 @@ test('Durable save scoring, mobile HUD layout customizer sanitization, and 45-ch
     assert.ok(vm.title.length > 0 && vm.objective.length > 0);
     assert.ok(vm.targetCount >= 1 && vm.rewardCp > 0);
   }
+
+  // 4. Infinite terrain preference defaults false and remembers forever only when explicitly allowed
+  assert.equal(freshSave.allowInfiniteTerrain, false);
+  const deniedSave = sanitizeLoadedSave({ allowInfiniteTerrain: false });
+  assert.equal(deniedSave.allowInfiniteTerrain, false);
+  const allowedSave = sanitizeLoadedSave({ allowInfiniteTerrain: true });
+  assert.equal(allowedSave.allowInfiniteTerrain, true);
 });
+
+test('PS2 hardware-adaptive performance profile detection, hysteresis controller, and spike rejection', () => {
+  const low4gb = detectHardwareProfile({
+    cores: 4,
+    deviceMemoryGb: 4,
+    maxTextureSize: 4096,
+    isSoftwareGl: false,
+  });
+  assert.equal(low4gb.ramTier, '4gb');
+  assert.equal(low4gb.initialShadowCadence, 3);
+  assert.ok(low4gb.cacheBudgetRatio < 0.8);
+
+  const mid8gb = detectHardwareProfile({
+    cores: 6,
+    deviceMemoryGb: 8,
+    maxTextureSize: 8192,
+    isSoftwareGl: false,
+  });
+  assert.equal(mid8gb.ramTier, '8gb');
+  assert.equal(mid8gb.initialShadowCadence, 2);
+
+  const high16gb = detectHardwareProfile({
+    cores: 16,
+    deviceMemoryGb: 16,
+    maxTextureSize: 16384,
+    isSoftwareGl: false,
+  });
+  assert.equal(high16gb.ramTier, '16gb+');
+  assert.equal(high16gb.initialShadowCadence, 1);
+  assert.ok(high16gb.workerThreads >= 8);
+  assert.ok(high16gb.maxDynamicParticlesScale > 1.0);
+
+  const swGl = detectHardwareProfile({
+    cores: 16,
+    deviceMemoryGb: 16,
+    maxTextureSize: 8192,
+    isSoftwareGl: true,
+  });
+  assert.equal(swGl.ramTier, '4gb');
+  assert.equal(swGl.workerThreads, 1);
+
+  // Adaptive controller hysteresis: ignores >=120ms tab hitches, downscales under sustained slowness, recovers under fast frames
+  const ctrl = createAdaptivePerfState(high16gb);
+  assert.equal(ctrl.resFactor, 1.0);
+  assert.equal(stepAdaptivePerfController(ctrl, 250, true), false);
+  assert.equal(ctrl.resFactor, 1.0);
+
+  let downscaled = false;
+  for (let i = 0; i < 45; i++) {
+    if (stepAdaptivePerfController(ctrl, 30, true)) downscaled = true;
+  }
+  assert.equal(downscaled, true);
+  assert.ok(ctrl.resFactor < 1.0);
+  assert.ok(ctrl.shadowInterval >= 2);
+
+  let recovered = false;
+  for (let i = 0; i < 160; i++) {
+    if (stepAdaptivePerfController(ctrl, 8, true)) recovered = true;
+  }
+  assert.equal(recovered, true);
+  assert.ok(ctrl.resFactor > 0.93);
+
+  // Disabling adaptive performance cleanly resets back to full 1.0 resolution & cadence 1
+  ctrl.resFactor = 0.77;
+  ctrl.shadowInterval = 3;
+  assert.equal(stepAdaptivePerfController(ctrl, 16, false), true);
+  assert.equal(ctrl.resFactor, 1.0);
+  assert.equal(ctrl.shadowInterval, 1);
+
+  const gfxOff = sanitizeGraphicsSettings({ adaptivePerformance: false });
+  assert.equal(gfxOff.adaptivePerformance, false);
+  const gfxDefault = sanitizeGraphicsSettings({});
+  assert.equal(gfxDefault.adaptivePerformance, true);
+});
+
+test('Daily District Demolition Bounties are date-seeded, track matching districts cleanly, claim idempotently, and roll over on new date', () => {
+  const dayKey = getDailyBountyDateKey(new Date(2026, 11, 10));
+  assert.equal(dayKey, '2026-12-10');
+
+  const dayA1 = generateDailyBounties('2026-12-10');
+  const dayA2 = generateDailyBounties('2026-12-10');
+  assert.deepEqual(dayA1, dayA2);
+  assert.equal(dayA1.length, 3);
+  assert.equal(new Set(dayA1.map((t) => t.district)).size, 3);
+  assert.equal(new Set(dayA1.map((t) => t.category)).size, 3);
+
+  let state = syncDailyBountiesForDate(undefined, '2026-12-10');
+  const firstTask = state.tasks[0];
+
+  // Unmatched district or category should NOT advance firstTask
+  const mismatch = advanceDailyBounties(
+    state,
+    firstTask.district === 'APEX CORE' ? 'LANTERN WARD' : 'APEX CORE',
+    firstTask.category,
+    5,
+  );
+  assert.equal(mismatch.state.tasks[0].progress, 0);
+
+  // Reaching target marks task newlyCompleted once
+  const hitRes = advanceDailyBounties(state, firstTask.district, firstTask.category, firstTask.target);
+  state = hitRes.state;
+  assert.equal(hitRes.newlyCompleted.length, 1);
+  assert.equal(state.tasks[0].progress, firstTask.target);
+
+  // Claiming before completion fails gracefully
+  const earlyClaim = claimDailyBountyReward(state, state.tasks[1].id);
+  assert.equal(earlyClaim.claimedTask, null);
+  assert.equal(earlyClaim.rewardCp, 0);
+
+  // Claiming completed bounty grants CP once and is idempotent
+  const claim1 = claimDailyBountyReward(state, firstTask.id);
+  assert.ok(claim1.claimedTask && claim1.claimedTask.claimed);
+  assert.equal(claim1.rewardCp, firstTask.rewardCp);
+  const claim2 = claimDailyBountyReward(claim1.state, firstTask.id);
+  assert.equal(claim2.claimedTask, null);
+  assert.equal(claim2.rewardCp, 0);
+
+  // Persisted save preserves same-day progress and rolls over cleanly on next calendar day
+  const restoredSameDay = sanitizeLoadedSave({ dailyBounties: claim1.state });
+  assert.ok(restoredSameDay.dailyBounties);
+  const nextDay = syncDailyBountiesForDate(restoredSameDay.dailyBounties, '2026-12-11');
+  assert.equal(nextDay.dateKey, '2026-12-11');
+  assert.ok(nextDay.tasks.every((t) => t.progress === 0 && !t.claimed));
+});
+
 
 

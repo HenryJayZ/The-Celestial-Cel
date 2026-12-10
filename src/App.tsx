@@ -20,6 +20,7 @@ import { TitleOverlay } from './components/TitleOverlay';
 import { GameHUD } from './components/GameHUD';
 import { CheatMenu } from './components/CheatMenu';
 import { OfflineIndicator } from './components/PWAInstallBanner';
+import { syncDailyBountiesForDate } from './game/worldMath';
 import {
   ControlsModal,
   EarthEntryModal,
@@ -175,6 +176,11 @@ export default function App() {
 
   const handleStartMiniTask = useCallback((id: MiniTaskId) => {
     engineRef.current?.startMiniTask(id, true);
+    setUiVersion((v) => v + 1);
+  }, []);
+
+  const handleClaimDailyBounty = useCallback((id: string) => {
+    engineRef.current?.claimDailyBounty(id);
     setUiVersion((v) => v + 1);
   }, []);
 
@@ -419,6 +425,7 @@ export default function App() {
 
       <ProceduralEdgeModal
         open={Boolean(hud?.proceduralEdgePromptOpen && hud.phase === 'playing')}
+        context={hud?.proceduralEdgePromptContext}
         onKeepGoing={handleKeepGoingProceduralEarth}
         onReturnToCity={handleReturnToCityFromPrompt}
         onReturnToSpace={handleReturnToSpaceFromPrompt}
@@ -455,10 +462,14 @@ export default function App() {
               completedCount: 0,
             }
           }
+          dailyBounties={
+            hud?.dailyBounties ?? saveData.dailyBounties ?? syncDailyBountiesForDate(undefined)
+          }
           onSelectMission={(id, teleport) => engineRef.current?.selectMission(id, teleport)}
           onSelectVillainMission={handleSelectVillainMission}
           onWarpToSingularityBoss={handleWarpToSingularityBoss}
           onStartMiniTask={handleStartMiniTask}
+          onClaimDailyBounty={handleClaimDailyBounty}
           onTeleportDistrict={handleTeleportDistrict}
           onBuyUpgrade={handleBuyUpgrade}
           onBuyLimitBreak={handleBuyLimitBreak}
@@ -479,6 +490,8 @@ export default function App() {
           muted={hud?.muted ?? false}
           mobileControlsMode={hud?.mobileControlsMode ?? saveData.mobileControlsMode}
           difficulty={hud?.difficulty ?? saveData.difficulty}
+          allowInfiniteTerrain={Boolean(hud?.allowInfiniteTerrain ?? saveData.allowInfiniteTerrain)}
+          hardwareSummary={hud?.hardwareSummary}
           onSetQuality={handleSetQuality}
           onUpdateGraphics={handleUpdateGraphics}
           onSetAtmosphere={handleSetAtmosphere}
@@ -499,6 +512,10 @@ export default function App() {
             setHudLayoutEditorOpen(true);
           }}
           onSetDifficulty={handleSetDifficulty}
+          onSetAllowInfiniteTerrain={(allow) => {
+            engineRef.current?.setAllowInfiniteTerrain(allow);
+            setUiVersion((v) => v + 1);
+          }}
           onClearProps={handleClearProps}
           onClearAllData={handleClearAllData}
           onRemap={handleRemap}

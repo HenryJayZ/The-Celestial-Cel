@@ -3,13 +3,41 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
+  "main": "electron/main.cjs",
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
     "build": "vite build",
     "build:apk": "bash scripts/build-apk.sh",
+    "build:win": "npm run build && electron-builder --win portable",
     "preview": "vite preview",
-    "clean": "rm -rf dist server.js",
+    "clean": "rm -rf dist server.js release-win",
     "lint": "tsc --noEmit"
+  },
+  "build": {
+    "appId": "com.celestialcel.game",
+    "productName": "The Celestial Cel",
+    "directories": {
+      "output": "release-win"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "build/icon.ico"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "portable": {
+      "artifactName": "TheCelestialCel-Portable.exe"
+    }
   },
   "dependencies": {
     "@capacitor/android": "7.6.11",

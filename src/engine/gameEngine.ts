@@ -39,8 +39,10 @@ import {
 } from '../game/mechanics';
 import {
   advanceCheatCodeBuffer,
+  advanceDailyBounties,
   applyActOfService,
   BASE_UPGRADE_CAP,
+  claimDailyBountyReward,
   clearAllPersistentSave,
   computeDefaultMobileHudLayout,
   computeFlightBuildingSmash,
@@ -50,6 +52,7 @@ import {
   computeSuperLaserHealthDrain,
   createDefaultSave,
   formatKeybindLabel,
+  getDailyBountyDateKey,
   getDifficultyMultipliers,
   getDistrictAt,
   getGraphicsPresetDefaults,
@@ -63,8 +66,13 @@ import {
   sanitizeGraphicsSettings,
   sanitizeMobileHudLayout,
   SHADOW_CEL_MISSIONS,
+  syncDailyBountiesForDate,
   UPGRADE_CAP_STEP,
 } from '../game/worldMath';
+import {
+  createAdaptivePerfState,
+  stepAdaptivePerfController,
+} from '../game/performanceMath';
 import { createRendererContext, RendererContext } from './renderer';
 import { createCityTextures, CityTextures } from './textures';
 import { createAtmosphere, AtmosphereSystem } from './atmosphere';
@@ -151,6 +159,7 @@ export interface GameEngineAPI {
   returnToCityFromPrompt: () => void;
   returnToSpaceFromPrompt: () => void;
   returnToOrbitFromPlanet: () => void;
+  setAllowInfiniteTerrain: (allow: boolean) => void;
   setUiBlocked: (blocked: boolean) => void;
   setWantedLevel: (stars: number) => void;
   healFull: () => void;
@@ -159,6 +168,7 @@ export interface GameEngineAPI {
   getSaveData: () => SaveData;
   getMissions: () => MissionDef[];
   getMiniTasks: () => MiniTaskSummary[];
+  claimDailyBounty: (id: string) => boolean;
   setMinimapCanvas: (canvas: HTMLCanvasElement | null) => void;
   clearAllSaveData: () => void;
   dispose: () => void;
@@ -243,6 +253,21 @@ export function createGameEngine(
     save.miniTaskBestScores,
   );
 
+  const perfState = createAdaptivePerfState(rctx.hardwareProfile);
+  const perfRing = new Float32Array(30);
+  let perfRingIdx = 0;
+
+  const applyAdaptiveBudgets = () => {
+    const hw = rctx.hardwareProfile;
+    const enabled = Boolean(save.graphics.adaptivePerformance);
+    const effLod = enabled ? hw.lodDistanceScale * perfState.lodScale : 1.0;
+    const effParticle = enabled ? hw.maxDynamicParticlesScale * perfState.lodScale : 1.0;
+    rctx.applyAdaptiveTuning(enabled ? perfState.resFactor : 1.0, enabled ? perfState.shadowInterval : 1);
+    city.setTextureRenderDistance(save.graphics.textureRenderDistance * effLod);
+    atmosphere.setParticleBudgetScale(effParticle);
+    living.setParticleScale(Math.max(0.32, (0.5 + save.graphics.crowdDensity * 0.75) * effParticle));
+  };
+
   const applyCustomGraphics = (g: GraphicsSettings) => {
     const cosmicSpaceView = inSpace && !planetaryWorld.isActive() && !combat.singularityArenaActive;
     rctx.applyGraphicsSettings(g, cosmicSpaceView);
@@ -264,18 +289,24 @@ export function createGameEngine(
     proceduralEarth.setRenderDistance(g.renderDistance);
     planetaryWorld.setRenderDistance(g.renderDistance);
     destructionFx.setPhysicsMode(g.destructionPhysics);
-    city.setTextureRenderDistance(g.textureRenderDistance);
+    const maxAnisoCap = rctx.hardwareProfile.ramTier === '4gb' ? 4 : rctx.hardwareProfile.ramTier === '8gb' ? 8 : 16;
     textures.setAnisotropy(
-      save.quality === 'max'
-        ? 16
-        : g.textureRenderDistance >= 900
+      Math.min(
+        maxAnisoCap,
+        save.quality === 'max'
           ? 16
-          : save.quality === 'ultra'
-            ? 12
-            : 8,
+          : g.textureRenderDistance >= 900
+            ? 16
+            : save.quality === 'ultra'
+              ? 12
+              : 8,
+      ),
     );
     living.setCrowdDensity(g.crowdDensity);
-    living.setParticleScale(0.5 + g.crowdDensity * 0.75);
+    if (!g.adaptivePerformance) {
+      stepAdaptivePerfController(perfState, 16.67, false);
+    }
+    applyAdaptiveBudgets();
   };
   applyCustomGraphics(save.graphics);
 
@@ -510,6 +541,8 @@ export function createGameEngine(
   let earthEntryChoiceOpen = false;
   let proceduralEdgePromptOpen = false;
   let proceduralEdgePromptDismissed = false;
+  let proceduralEdgePromptContext: 'city_exit' | 'frontier' = 'city_exit';
+  let allowCityReentryOnApproach = false;
   let copInterceptorCd = 5.5;
   let dyingElapsedSec = 0;
   let flightSmashFxCd = 0;
@@ -560,6 +593,39 @@ export function createGameEngine(
     save.villainArcProgress = villainArcProgress;
     save.villainCompletedMissions = Array.from(villainCompletedSet);
     persistSaveData(save);
+  };
+
+  // Daily District Demolition Bounties (deterministic date-seeded across Horizon City's 5 districts)
+  let dailyBountiesState = syncDailyBountiesForDate(save.dailyBounties, getDailyBountyDateKey());
+  save.dailyBounties = dailyBountiesState;
+
+  const ensureCurrentDailyBounties = () => {
+    const todayKey = getDailyBountyDateKey();
+    if (dailyBountiesState.dateKey !== todayKey) {
+      dailyBountiesState = syncDailyBountiesForDate(undefined, todayKey);
+      save.dailyBounties = dailyBountiesState;
+      persistSaveData(save);
+    }
+  };
+
+  const trackDailyBounty = (
+    district: DistrictId,
+    category: import('../game/types').DailyBountyCategory,
+    delta = 1,
+  ) => {
+    if (earthMode !== 'horizon_city' || inSpace || combat.singularityArenaActive) return;
+    ensureCurrentDailyBounties();
+    const res = advanceDailyBounties(dailyBountiesState, district, category, delta);
+    if (res.state !== dailyBountiesState) {
+      dailyBountiesState = res.state;
+      save.dailyBounties = dailyBountiesState;
+      persistSaveData(save);
+      if (res.newlyCompleted.length > 0) {
+        const b = res.newlyCompleted[0];
+        sound.playBioSlam();
+        setBanner(`DAILY BOUNTY READY: ${b.title} (+${b.rewardCp.toLocaleString()} CP)`, 3.2);
+      }
+    }
   };
 
   const withCheatDmg = (base: number) => (cheats.oneHitKill ? Math.max(15000, base * 150) : base);
@@ -830,6 +896,8 @@ export function createGameEngine(
     earthEntryChoiceOpen = false;
     proceduralEdgePromptOpen = false;
     proceduralEdgePromptDismissed = false;
+    proceduralEdgePromptContext = 'city_exit';
+    allowCityReentryOnApproach = false;
     spaceReentryCooldown = 0;
     cosmic.setVisible(false);
     planetaryWorld.exitPlanet();
@@ -878,6 +946,50 @@ export function createGameEngine(
       2.6,
     );
     snapTransitionView();
+  };
+
+  const enterProceduralEarthInPlace = () => {
+    earthMode = 'procedural_earth';
+    proceduralEdgePromptOpen = false;
+    proceduralEdgePromptDismissed = true;
+    allowCityReentryOnApproach = false;
+    city.root.visible = false;
+    living.root.visible = false;
+    for (const e of combat.enemies) e.group.visible = false;
+    proceduralEarth.setActive(true);
+    proceduralEarth.update(0.016, player.x, player.z);
+    const floorY = proceduralEarth.sampleHeight(player.x, player.z);
+    if (player.y < floorY + 0.6) {
+      player.y = floorY + 0.8;
+      player.prevY = player.y;
+      player.renderY = player.y;
+    }
+    applyCustomGraphics(save.graphics);
+    sound.playSonicBoom();
+    villain.triggerWarpFlash(player.x, player.y, player.z);
+    setBanner('INFINITE TERRAIN GENERATED — WAYPOINT LOCKED TO HORIZON CITY!', 2.8);
+    emitHud();
+  };
+
+  const enterHorizonCityInPlace = () => {
+    earthMode = 'horizon_city';
+    proceduralEdgePromptOpen = false;
+    allowCityReentryOnApproach = false;
+    proceduralEarth.setActive(false);
+    city.root.visible = true;
+    living.root.visible = true;
+    for (const e of combat.enemies) e.group.visible = true;
+    const surf = getRoadSurface(player.x, player.z);
+    const minY = (surf.onLand ? surf.y : OCEAN_SURFACE_Y + 0.4) + 0.2;
+    if (player.y < minY) {
+      player.y = minY;
+      player.prevY = player.y;
+      player.renderY = player.y;
+    }
+    applyCustomGraphics(save.graphics);
+    sound.playSonicBoom();
+    setBanner('RETURNED TO HORIZON CITY!', 2.2);
+    emitHud();
   };
 
   const returnToCityMode = () => {
@@ -1244,6 +1356,13 @@ export function createGameEngine(
       sound.playBuildingCollapse();
       destructionFx.spawnExplosion(res.impactX, Math.max(5, res.impactY), res.impactZ, 2.35);
       const collapsedBld = city.buildings.find((b) => b.id === buildingId);
+      trackDailyBounty(
+        collapsedBld
+          ? getDistrictAt(collapsedBld.x, collapsedBld.z)
+          : getDistrictAt(res.impactX, res.impactZ),
+        'buildings',
+        1,
+      );
       if (collapsedBld) {
         destructionFx.spawnBuildingCollapseRubble(
           collapsedBld.x,
@@ -1310,6 +1429,7 @@ export function createGameEngine(
 
     prop.destroyed = true;
     prop.mesh.visible = false;
+    trackDailyBounty(getDistrictAt(prop.x, prop.z), 'props', 1);
     if (prop.colliderId) {
       rapier.removeColliderById(prop.colliderId);
     }
@@ -4166,21 +4286,41 @@ export function createGameEngine(
           player.grounded = false;
         }
 
-        // World outer ocean soft boundary (Horizon City has island bounds; Procedural Earth is boundless!)
-        if (earthMode === 'horizon_city') {
-          player.x = THREE.MathUtils.clamp(player.x, -760, 760);
-          player.z = THREE.MathUtils.clamp(player.z, -740, 720);
-        } else if (
-          earthMode === 'procedural_earth' &&
-          !proceduralEdgePromptDismissed &&
-          !proceduralEdgePromptOpen &&
-          Math.hypot(player.x, player.z) > 2200
-        ) {
-          proceduralEdgePromptOpen = true;
-          clearInputs();
-          document.exitPointerLock?.();
-          emitHud();
-          break;
+        // Sideways Horizon City Exit -> Prompt or Seamless Infinite Procedural Terrain (no invisible wall!)
+        if (earthMode === 'horizon_city' && !combat.singularityArenaActive && !planetaryWorld.isActive()) {
+          if (Math.abs(player.x) > 755 || Math.abs(player.z) > 735) {
+            if (save.allowInfiniteTerrain) {
+              enterProceduralEarthInPlace();
+              break;
+            } else if (!proceduralEdgePromptOpen) {
+              proceduralEdgePromptContext = 'city_exit';
+              proceduralEdgePromptOpen = true;
+              clearInputs();
+              document.exitPointerLock?.();
+              emitHud();
+              break;
+            }
+          }
+        } else if (earthMode === 'procedural_earth' && !combat.singularityArenaActive && !planetaryWorld.isActive()) {
+          if (!allowCityReentryOnApproach && (Math.abs(player.x) > 840 || Math.abs(player.z) > 820)) {
+            allowCityReentryOnApproach = true;
+          } else if (allowCityReentryOnApproach && Math.abs(player.x) < 690 && Math.abs(player.z) < 670) {
+            enterHorizonCityInPlace();
+            break;
+          }
+          if (
+            !save.allowInfiniteTerrain &&
+            !proceduralEdgePromptDismissed &&
+            !proceduralEdgePromptOpen &&
+            Math.hypot(player.x, player.z) > 2200
+          ) {
+            proceduralEdgePromptContext = 'frontier';
+            proceduralEdgePromptOpen = true;
+            clearInputs();
+            document.exitPointerLock?.();
+            emitHud();
+            break;
+          }
         }
         // Seamless Atmosphere -> Space Cosmos breakthrough above Y = 540m (BOTH Normal Cel & Dark Cel!)
         if (player.y >= 540) {
@@ -4701,6 +4841,7 @@ export function createGameEngine(
         },
         (ex, ey, ez, colorHex) => {
           sound.playExplosion();
+          trackDailyBounty(getDistrictAt(ex, ez), 'vehicles', 1);
           destructionFx.spawnExplosion(ex, ey + 0.9, ez, 2.05, 0xff5a24);
           destructionFx.spawnCarExplosionParts(ex, ey + 0.8, ez, colorHex);
           living.spawnShockwave(ex, Math.max(0.2, ey), ez, 16, 0xff5a24);
@@ -5210,7 +5351,25 @@ export function createGameEngine(
 
     const activeM = combat.activeMission;
     const objective = { active: false, x: 0.5, y: 0.5, distance: 0, label: '' };
-    if (activeM && !activeM.completed) {
+    if (earthMode === 'procedural_earth' && !inSpace && !planetaryWorld.isActive()) {
+      const cx = 0;
+      const cy = 36;
+      const cz = 82;
+      blips.push({ x: cx, z: cz, kind: 'objective' });
+      const dist = Math.hypot(cx - player.x, cz - player.z);
+      Scratch.v4.set(cx, cy, cz).project(camera);
+      let sx = (Scratch.v4.x + 1) * 0.5;
+      let sy = (-Scratch.v4.y + 1) * 0.5;
+      if (Scratch.v4.z > 1) {
+        sx = 1 - sx;
+        sy = 0.78;
+      }
+      objective.active = true;
+      objective.x = THREE.MathUtils.clamp(sx, 0.06, 0.94);
+      objective.y = THREE.MathUtils.clamp(sy, 0.12, 0.78);
+      objective.distance = Math.round(dist);
+      objective.label = 'HORIZON CITY';
+    } else if (activeM && !activeM.completed) {
       const boss = combat.enemies.find((e) => e.isBoss && e.missionId === activeM.id && !e.dead);
       const tx = boss ? boss.x : activeM.spawnX;
       const ty = boss ? boss.y + boss.height + 1.5 : 8;
@@ -5461,7 +5620,7 @@ export function createGameEngine(
               return combat.singularityArenaActive || distToBoss < 120 || bossEnt.hp < bossEnt.maxHp ? bInfo : null;
             })(),
       lockOn,
-      objective: inSpace || earthMode === 'procedural_earth' ? { active: false, x: 0.5, y: 0.5, distance: 0, label: '' } : objective,
+      objective: inSpace ? { active: false, x: 0.5, y: 0.5, distance: 0, label: '' } : objective,
       activeMissionId: activeM?.id ?? null,
       activeMissionChapter: activeM?.chapter ?? 1,
       activeMissionTitle: activeM?.title ?? 'FREE ROAM CONQUEST',
@@ -5480,6 +5639,8 @@ export function createGameEngine(
       playerYaw: player.yaw,
       minimapBlips: blips,
       miniTask: activeMiniTask,
+      dailyBounties: dailyBountiesState,
+      hardwareSummary: `${rctx.hardwareProfile.summaryLabel} · RES ${Math.round(perfState.resFactor * 100)}%`,
       cheatUnlocked: Boolean(save.cheatUnlocked),
       cheats: { ...cheats },
       darkCelUnlocked: Boolean(save.darkCelUnlocked),
@@ -5508,6 +5669,8 @@ export function createGameEngine(
       landedPlanetName,
       earthEntryChoiceOpen,
       proceduralEdgePromptOpen,
+      proceduralEdgePromptContext,
+      allowInfiniteTerrain: Boolean(save.allowInfiniteTerrain),
       singularityArenaActive: combat.singularityArenaActive,
       villainArc: {
         active: darkCelActive || Boolean(save.darkCelUnlocked),
@@ -5531,10 +5694,19 @@ export function createGameEngine(
   const tick = () => {
     if (disposed) return;
     const now = performance.now();
-    const rawDt = Math.max(0.001, (now - lastTime) * 0.001);
+    const rawMs = Math.max(1, now - lastTime);
+    const rawDt = rawMs * 0.001;
     lastTime = now;
     const dt = Math.min(rawDt, 0.05);
     elapsed += dt;
+
+    perfRing[perfRingIdx] = rawMs;
+    perfRingIdx = (perfRingIdx + 1) % perfRing.length;
+    if (elapsed > 2.0 && save.graphics.adaptivePerformance) {
+      if (stepAdaptivePerfController(perfState, rawMs, true)) {
+        applyAdaptiveBudgets();
+      }
+    }
 
     // Step Dynamic 3D Weather System (Clear -> Fog -> Rain -> Thunderstorm)
     const cosmicSpaceView = inSpace && !planetaryWorld.isActive() && !combat.singularityArenaActive;
@@ -5719,6 +5891,8 @@ export function createGameEngine(
     for (const id of save.villainCompletedMissions ?? []) {
       villainCompletedSet.add(id);
     }
+    dailyBountiesState = syncDailyBountiesForDate(save.dailyBounties, getDailyBountyDateKey());
+    save.dailyBounties = dailyBountiesState;
     combat.setDifficulty(save.difficulty);
     for (const m of combat.missions) {
       m.completed = save.completedMissions.includes(m.id);
@@ -6434,12 +6608,30 @@ export function createGameEngine(
     keepGoingProceduralEarth: () => {
       proceduralEdgePromptOpen = false;
       proceduralEdgePromptDismissed = true;
-      setBanner('EXPLORING THE INFINITE PROCEDURAL WORLD', 2.0);
-      emitHud();
+      save.allowInfiniteTerrain = true;
+      persistSaveData(save);
+      if (earthMode === 'horizon_city') {
+        enterProceduralEarthInPlace();
+      } else {
+        setBanner('INFINITE PROCEDURAL TERRAIN ENABLED FOREVER', 2.4);
+        emitHud();
+      }
     },
     returnToCityFromPrompt: () => {
       proceduralEdgePromptOpen = false;
-      applyEarthMode('horizon_city', true);
+      // Never save denial; only remember forever when infinite terrain is allowed
+      if (earthMode === 'horizon_city') {
+        player.x = THREE.MathUtils.clamp(player.x, -715, 715);
+        player.z = THREE.MathUtils.clamp(player.z, -695, 675);
+        player.prevX = player.x;
+        player.prevZ = player.z;
+        player.vx *= -0.2;
+        player.vz *= -0.2;
+        setBanner('STAYING INSIDE HORIZON CITY', 1.8);
+        emitHud();
+      } else {
+        applyEarthMode('horizon_city', true);
+      }
     },
     returnToSpaceFromPrompt: () => {
       proceduralEdgePromptOpen = false;
@@ -6447,6 +6639,17 @@ export function createGameEngine(
     },
     returnToOrbitFromPlanet: () => {
       returnToOrbitFromPlanet();
+    },
+    setAllowInfiniteTerrain: (allow) => {
+      save.allowInfiniteTerrain = Boolean(allow);
+      persistSaveData(save);
+      setBanner(
+        save.allowInfiniteTerrain
+          ? 'UNLIMITED PROCEDURAL TERRAIN: ALWAYS ALLOWED'
+          : 'PROCEDURAL TERRAIN BORDER PROMPT RESTORED',
+        2.0,
+      );
+      emitHud();
     },
     setUiBlocked: (blocked) => {
       uiBlocked = blocked;
@@ -6506,6 +6709,19 @@ export function createGameEngine(
     getSaveData: () => save,
     getMissions: () => combat.missions,
     getMiniTasks: () => miniTasks.getSummaries(),
+    claimDailyBounty: (id) => {
+      ensureCurrentDailyBounties();
+      const res = claimDailyBountyReward(dailyBountiesState, id);
+      if (!res.claimedTask || res.rewardCp <= 0) return false;
+      dailyBountiesState = res.state;
+      save.dailyBounties = dailyBountiesState;
+      save.chaosPoints += res.rewardCp;
+      persistSaveData(save);
+      sound.playBioSlam();
+      setBanner(`CLAIMED +${res.rewardCp.toLocaleString()} CP · ${res.claimedTask.title}!`, 2.8);
+      emitHud();
+      return true;
+    },
     setMinimapCanvas: (c) => {
       minimapCanvas = c;
       if (c) emitHud();
@@ -6517,6 +6733,7 @@ export function createGameEngine(
       exitVehicleIfAny();
       const fresh = createDefaultSave();
       Object.assign(save, fresh);
+      dailyBountiesState = syncDailyBountiesForDate(fresh.dailyBounties, getDailyBountyDateKey());
       darkCelActive = false;
       cheats.godMode = false;
       cheats.noCooldowns = false;

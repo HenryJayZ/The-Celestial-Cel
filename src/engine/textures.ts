@@ -98,7 +98,7 @@ function heightToNormalCanvas(srcCanvas: HTMLCanvasElement, strength = 1.35, out
 }
 
 function heightToNormal(heightCanvas: HTMLCanvasElement, maxAniso: number, strength = 1.2): THREE.CanvasTexture {
-  const out = heightToNormalCanvas(heightCanvas, strength, Math.min(256, heightCanvas.width));
+  const out = heightToNormalCanvas(heightCanvas, strength, Math.min(128, heightCanvas.width));
   const tex = new THREE.CanvasTexture(out);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
