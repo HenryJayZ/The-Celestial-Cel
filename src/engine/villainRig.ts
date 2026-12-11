@@ -1,5 +1,7 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { HeroAnimState } from '../game/types';
+import { clampCapeLocalVertex } from '../game/worldMath';
 import { CityTextures } from './textures';
 import { Scratch } from './scratch';
 
@@ -49,6 +51,7 @@ export interface VillainRig {
     swingSide?: -1 | 1;
     isHealing?: boolean;
     telekinesisTarget?: THREE.Vector3 | null;
+    inSpace?: boolean;
   }) => void;
   dispose: () => void;
 }
@@ -114,62 +117,117 @@ export function createVillainRig(
     metalness: 0.12,
   });
 
+  const normalizeStaticPart = (geo: THREE.BufferGeometry): THREE.BufferGeometry => {
+    const out = geo.index ? geo.toNonIndexed() : geo.clone();
+    if (!out.getAttribute('normal')) {
+      out.computeVertexNormals();
+    }
+    const posAttr = out.getAttribute('position');
+    if (!out.getAttribute('uv') && posAttr) {
+      out.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(posAttr.count * 2), 2));
+    }
+    return out;
+  };
+
+  const mergeStaticParts = (parts: THREE.BufferGeometry[]): THREE.BufferGeometry => {
+    if (parts.length === 1) return parts[0];
+    const normalized = parts.map(normalizeStaticPart);
+    const merged = mergeGeometries(normalized, false);
+    for (const g of normalized) g.dispose();
+    for (const g of parts) g.dispose();
+    return merged ?? normalized[0];
+  };
+
   // =========================================================================
-  // 1. SLEEK ATHLETIC TORSO, PEARL BELT & CHILL EMBLEM
+  // 1. SLEEK ATHLETIC TORSO, PEARL BELT & SCULPTED EMBLEM (Sodium-batched)
   // =========================================================================
   const pelvis = new THREE.Group();
   pelvis.position.y = 0.96;
   bodyTilt.add(pelvis);
 
   const torsoProfile = [
-    new THREE.Vector2(0.01, -0.05),
-    new THREE.Vector2(0.175, 0.0),
-    new THREE.Vector2(0.148, 0.15),
-    new THREE.Vector2(0.138, 0.25),
-    new THREE.Vector2(0.185, 0.43),
-    new THREE.Vector2(0.205, 0.56),
-    new THREE.Vector2(0.105, 0.63),
-    new THREE.Vector2(0.01, 0.64),
+    new THREE.Vector2(0.01, -0.06),
+    new THREE.Vector2(0.165, -0.02),
+    new THREE.Vector2(0.184, 0.03),
+    new THREE.Vector2(0.156, 0.14),
+    new THREE.Vector2(0.136, 0.23),
+    new THREE.Vector2(0.152, 0.31),
+    new THREE.Vector2(0.188, 0.43),
+    new THREE.Vector2(0.214, 0.54),
+    new THREE.Vector2(0.168, 0.595),
+    new THREE.Vector2(0.098, 0.635),
+    new THREE.Vector2(0.01, 0.65),
   ];
-  const torsoGeo = new THREE.LatheGeometry(torsoProfile, 16);
+  const torsoGeo = new THREE.LatheGeometry(torsoProfile, 24);
+  torsoGeo.scale(1.04, 1.0, 0.78);
   const torsoMesh = new THREE.Mesh(torsoGeo, suitMat);
-  torsoMesh.scale.set(1.04, 1.0, 0.78);
   torsoMesh.castShadow = !isSoftwareGl;
   pelvis.add(torsoMesh);
 
-  // Sleek deep-plum athletic chest V-panel (chill, non-spiky)
+  // Sleek deep-plum athletic chest V-panel + shoulder deltoid caps merged into 1 static batch
   const chestShape = new THREE.Shape();
-  chestShape.moveTo(0, 0.04);
-  chestShape.lineTo(0.17, 0.16);
-  chestShape.lineTo(0.16, 0.31);
-  chestShape.lineTo(0.06, 0.34);
-  chestShape.lineTo(0, 0.28);
-  chestShape.lineTo(-0.06, 0.34);
-  chestShape.lineTo(-0.16, 0.31);
-  chestShape.lineTo(-0.17, 0.16);
+  chestShape.moveTo(0, 0.03);
+  chestShape.lineTo(0.172, 0.16);
+  chestShape.lineTo(0.162, 0.31);
+  chestShape.lineTo(0.062, 0.345);
+  chestShape.lineTo(0, 0.285);
+  chestShape.lineTo(-0.062, 0.345);
+  chestShape.lineTo(-0.162, 0.31);
+  chestShape.lineTo(-0.172, 0.16);
   chestShape.closePath();
   const chestGeo = new THREE.ExtrudeGeometry(chestShape, {
     depth: 0.045,
     bevelEnabled: true,
-    bevelThickness: 0.014,
-    bevelSize: 0.012,
-    bevelSegments: 2,
+    bevelThickness: 0.016,
+    bevelSize: 0.013,
+    bevelSegments: 3,
   });
   chestGeo.center();
-  const chestPanel = new THREE.Mesh(chestGeo, deepPlumMat);
-  chestPanel.position.set(0, 0.39, 0.12);
-  pelvis.add(chestPanel);
+  chestGeo.translate(0, 0.39, 0.12);
 
-  // Clean Pearl-White + Amethyst star-diamond emblem on chest
-  const crestMesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.052, 0), pearlWhiteMat);
-  crestMesh.scale.set(0.95, 1.25, 0.42);
-  crestMesh.position.set(0, 0.41, 0.162);
-  pelvis.add(crestMesh);
+  const deepPlumParts: THREE.BufferGeometry[] = [chestGeo];
+  for (const side of [-1, 1]) {
+    const cap = new THREE.SphereGeometry(0.09, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.56);
+    cap.rotateZ(-side * 0.45);
+    cap.translate(side * 0.23, 0.53, 0);
+    deepPlumParts.push(cap);
+  }
+  const torsoPlumMesh = new THREE.Mesh(mergeStaticParts(deepPlumParts), deepPlumMat);
+  pelvis.add(torsoPlumMesh);
 
-  const crestCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.026, 0), amethystGlowMat);
-  crestCore.scale.set(0.9, 1.2, 0.5);
-  crestCore.position.set(0, 0.41, 0.178);
-  pelvis.add(crestCore);
+  // Clean Pearl-White crest + contoured belt + collar + cape clasps merged into 1 batch
+  const pearlParts: THREE.BufferGeometry[] = [];
+  const crestGeo = new THREE.OctahedronGeometry(0.054, 1);
+  crestGeo.scale(0.95, 1.25, 0.42);
+  crestGeo.translate(0, 0.41, 0.164);
+  pearlParts.push(crestGeo);
+
+  const beltGeo = new THREE.CylinderGeometry(0.174, 0.186, 0.078, 22);
+  beltGeo.scale(1.04, 1, 0.8);
+  beltGeo.translate(0, 0.04, 0);
+  pearlParts.push(beltGeo);
+
+  const collarGeo = new THREE.TorusGeometry(0.122, 0.026, 10, 22);
+  collarGeo.rotateX(Math.PI / 2 - 0.18);
+  collarGeo.translate(0, 0.585, -0.01);
+  pearlParts.push(collarGeo);
+
+  for (const side of [-1, 1]) {
+    const claspGeo = new THREE.SphereGeometry(0.029, 10, 10);
+    claspGeo.translate(side * 0.12, 0.57, 0.06);
+    pearlParts.push(claspGeo);
+  }
+  const torsoPearlMesh = new THREE.Mesh(mergeStaticParts(pearlParts), pearlWhiteMat);
+  pelvis.add(torsoPearlMesh);
+
+  // Glowing Amethyst crest core + belt buckle merged into 1 batch
+  const crestCoreGeo = new THREE.OctahedronGeometry(0.028, 1);
+  crestCoreGeo.scale(0.9, 1.2, 0.5);
+  crestCoreGeo.translate(0, 0.41, 0.18);
+  const buckleGeo = new THREE.BoxGeometry(0.08, 0.062, 0.044);
+  buckleGeo.translate(0, 0.04, 0.145);
+  const torsoGlowMesh = new THREE.Mesh(mergeStaticParts([crestCoreGeo, buckleGeo]), amethystGlowMat);
+  pelvis.add(torsoGlowMesh);
 
   // Singularity Ending Cutscene Chest Spiral Galaxy & Crisp White Rim Ring
   const heroGalaxyMat = new THREE.ShaderMaterial({
@@ -223,68 +281,49 @@ export function createVillainRig(
   heroSingularityRim.visible = false;
   pelvis.add(heroSingularityRim);
 
-  // Crisp Pearl-White utility belt & amethyst buckle
-  const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.174, 0.184, 0.075, 16), pearlWhiteMat);
-  belt.scale.set(1.04, 1, 0.8);
-  belt.position.set(0, 0.04, 0);
-  pelvis.add(belt);
-  const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.078, 0.06, 0.042), amethystGlowMat);
-  buckle.position.set(0, 0.04, 0.145);
-  pelvis.add(buckle);
-
-  // Smooth athletic shoulder caps (zero giant villain spikes)
-  const capGeo = new THREE.SphereGeometry(0.088, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.55);
-  for (const side of [-1, 1]) {
-    const cap = new THREE.Mesh(capGeo, deepPlumMat);
-    cap.position.set(side * 0.23, 0.53, 0);
-    cap.rotation.z = -side * 0.45;
-    pelvis.add(cap);
-  }
-
-  // Pearl-White collar & twin cape clasps
-  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.122, 0.026, 8, 16), pearlWhiteMat);
-  collar.rotation.x = Math.PI / 2 - 0.18;
-  collar.position.set(0, 0.585, -0.01);
-  pelvis.add(collar);
-  for (const side of [-1, 1]) {
-    const clasp = new THREE.Mesh(new THREE.SphereGeometry(0.028, 8, 8), pearlWhiteMat);
-    clasp.position.set(side * 0.12, 0.57, 0.06);
-    pelvis.add(clasp);
-  }
-
   // =========================================================================
-  // 2. HEAD, CHILL MASK BAND, PONYTAIL HAIR & AMETHYST -> LASER OPTICS
+  // 2. HEAD, CHILL MASK BAND, SCULPTED HAIR & AMETHYST -> LASER OPTICS
   // =========================================================================
   const headGroup = new THREE.Group();
   headGroup.position.set(0, 0.65, 0.01);
   pelvis.add(headGroup);
 
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.066, 0.1, 10), suitMat);
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.068, 0.105, 14), suitMat);
   neck.position.y = 0.02;
   headGroup.add(neck);
 
-  const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.132, 18, 16), skinMat);
-  cranium.scale.set(0.92, 1.08, 0.98);
-  cranium.position.y = 0.145;
+  const headProfile = [
+    new THREE.Vector2(0.008, 0.0),
+    new THREE.Vector2(0.068, 0.02),
+    new THREE.Vector2(0.108, 0.068),
+    new THREE.Vector2(0.128, 0.125),
+    new THREE.Vector2(0.132, 0.175),
+    new THREE.Vector2(0.114, 0.232),
+    new THREE.Vector2(0.068, 0.272),
+    new THREE.Vector2(0.006, 0.286),
+  ];
+  const craniumGeo = new THREE.LatheGeometry(headProfile, 24);
+  craniumGeo.scale(0.92, 1.0, 0.98);
+  const cranium = new THREE.Mesh(craniumGeo, skinMat);
   headGroup.add(cranium);
 
-  // Chill domino eye mask (Deep Plum band with subtle Pearl-White brow line — NO demon horns!)
+  // Chill domino eye mask (Deep Plum band with subtle Pearl-White brow line)
   const maskVisor = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.133, 0.127, 0.068, 16, 1, true, -Math.PI * 0.38, Math.PI * 0.76),
+    new THREE.CylinderGeometry(0.133, 0.127, 0.068, 22, 1, true, -Math.PI * 0.38, Math.PI * 0.76),
     deepPlumMat,
   );
   maskVisor.position.set(0, 0.165, 0.008);
   headGroup.add(maskVisor);
 
   const maskTrim = new THREE.Mesh(
-    new THREE.TorusGeometry(0.128, 0.008, 6, 18, Math.PI * 0.72),
+    new THREE.TorusGeometry(0.128, 0.008, 8, 24, Math.PI * 0.72),
     pearlWhiteMat,
   );
   maskTrim.rotation.set(Math.PI / 2, 0, -Math.PI * 0.36);
   maskTrim.position.set(0, 0.198, 0.01);
   headGroup.add(maskTrim);
 
-  // Glowing vertical slit optics ("I  I" visor line style) that flare fiery crimson during Laser Eyes
+  // Glowing vertical slit optics that flare crimson during Laser Eyes
   const eyeMat = new THREE.MeshStandardMaterial({
     color: 0xe9d5ff,
     emissive: 0xc084fc,
@@ -300,9 +339,9 @@ export function createVillainRig(
   rightEyeMesh.position.set(0.044, 0.166, 0.124);
   headGroup.add(rightEyeMesh);
 
-  // Sleek hairstyle with high swinging ponytail
+  // Sleek layered hairstyle + batched swinging ponytail strands
   const hairCap = new THREE.Mesh(
-    new THREE.SphereGeometry(0.142, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.64),
+    new THREE.SphereGeometry(0.142, 22, 16, 0, Math.PI * 2, 0, Math.PI * 0.64),
     hairMat,
   );
   hairCap.position.set(0, 0.162, -0.01);
@@ -311,60 +350,79 @@ export function createVillainRig(
   const hairTail = new THREE.Group();
   hairTail.position.set(0, 0.14, -0.115);
   headGroup.add(hairTail);
-  const hairTie = new THREE.Mesh(new THREE.TorusGeometry(0.038, 0.012, 6, 12), pearlWhiteMat);
+  const hairTie = new THREE.Mesh(new THREE.TorusGeometry(0.038, 0.012, 8, 16), pearlWhiteMat);
   hairTail.add(hairTie);
-  for (let i = -1; i <= 1; i++) {
-    const strand = new THREE.Mesh(new THREE.ConeGeometry(0.052, 0.38, 8), hairMat);
-    strand.position.set(i * 0.042, -0.16, -0.025);
-    strand.rotation.x = Math.PI + 0.16;
-    hairTail.add(strand);
+  const strandParts: THREE.BufferGeometry[] = [];
+  for (let i = -2; i <= 2; i++) {
+    const strand = new THREE.ConeGeometry(i === 0 ? 0.056 : 0.042, i === 0 ? 0.42 : 0.36, 10);
+    strand.rotateX(Math.PI + 0.16);
+    strand.translate(i * 0.026, -0.16 - (i === 0 ? 0.02 : 0), -0.024 - Math.abs(i) * 0.008);
+    strandParts.push(strand);
   }
+  const hairTailMesh = new THREE.Mesh(mergeStaticParts(strandParts), hairMat);
+  hairTail.add(hairTailMesh);
 
   // =========================================================================
-  // 3. ARTICULATED ARMS, CRISP PEARL-WHITE GAUNTLETS & VISIBLE SCULPTED HANDS
+  // 3. ARTICULATED SCULPTED ARMS, PEARL-WHITE GAUNTLETS & HANDS (Sodium-batched)
   // =========================================================================
+  const upperArmProfile = [
+    new THREE.Vector2(0.006, 0.0),
+    new THREE.Vector2(0.046, 0.02),
+    new THREE.Vector2(0.053, 0.09),
+    new THREE.Vector2(0.064, 0.2),
+    new THREE.Vector2(0.068, 0.25),
+    new THREE.Vector2(0.054, 0.285),
+    new THREE.Vector2(0.006, 0.295),
+  ];
+  const upperArmGeo = new THREE.LatheGeometry(upperArmProfile, 14);
+  upperArmGeo.translate(0, -0.285, 0);
+
+  const forearmProfile = [
+    new THREE.Vector2(0.006, 0.0),
+    new THREE.Vector2(0.041, 0.018),
+    new THREE.Vector2(0.052, 0.12),
+    new THREE.Vector2(0.058, 0.235),
+    new THREE.Vector2(0.054, 0.268),
+    new THREE.Vector2(0.006, 0.28),
+  ];
+  const forearmGeo = new THREE.LatheGeometry(forearmProfile, 14);
+  forearmGeo.translate(0, -0.275, 0);
+
   const makeArm = (side: -1 | 1) => {
     const shoulder = new THREE.Group();
     shoulder.position.set(side * 0.245, 0.51, 0);
     pelvis.add(shoulder);
 
-    const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.055, 0.23, 6, 10), suitMat);
-    upper.position.y = -0.145;
+    const upper = new THREE.Mesh(upperArmGeo, suitMat);
     shoulder.add(upper);
 
     const elbow = new THREE.Group();
     elbow.position.y = -0.285;
     shoulder.add(elbow);
 
-    // Sleek Pearl-White athletic gauntlet forearm (high-contrast & always legible!)
-    const forearm = new THREE.Mesh(new THREE.CapsuleGeometry(0.052, 0.21, 6, 10), pearlWhiteMat);
-    forearm.position.y = -0.135;
+    const forearm = new THREE.Mesh(forearmGeo, pearlWhiteMat);
     elbow.add(forearm);
 
-    // Amethyst wrist web-emitter cuff
-    const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.054, 0.014, 6, 14), amethystGlowMat);
+    const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.054, 0.014, 8, 16), amethystGlowMat);
     cuff.rotation.x = Math.PI / 2;
     cuff.position.y = -0.23;
     elbow.add(cuff);
 
-    // Sculpted visible hand group (palm + fingers + thumb) — web line anchors directly here!
     const hand = new THREE.Group();
     hand.position.set(0, -0.285, 0);
     elbow.add(hand);
 
-    const palm = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.088, 0.048), pearlWhiteMat);
-    palm.position.set(0, -0.015, 0.004);
-    hand.add(palm);
+    const palmGeo = new THREE.BoxGeometry(0.07, 0.088, 0.048);
+    palmGeo.translate(0, -0.015, 0.004);
+    const fingersGeo = new THREE.CapsuleGeometry(0.028, 0.042, 6, 10);
+    fingersGeo.rotateZ(Math.PI / 2);
+    fingersGeo.translate(0, -0.06, 0.016);
+    const thumbGeo = new THREE.CapsuleGeometry(0.018, 0.038, 6, 8);
+    thumbGeo.rotateZ(side * 0.55);
+    thumbGeo.translate(-side * 0.04, -0.02, 0.024);
 
-    const fingers = new THREE.Mesh(new THREE.CapsuleGeometry(0.028, 0.042, 4, 8), pearlWhiteMat);
-    fingers.rotation.z = Math.PI / 2;
-    fingers.position.set(0, -0.06, 0.016);
-    hand.add(fingers);
-
-    const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.018, 0.038, 4, 6), pearlWhiteMat);
-    thumb.position.set(-side * 0.04, -0.02, 0.024);
-    thumb.rotation.z = side * 0.55;
-    hand.add(thumb);
+    const handMesh = new THREE.Mesh(mergeStaticParts([palmGeo, fingersGeo, thumbGeo]), pearlWhiteMat);
+    hand.add(handMesh);
 
     return { shoulder, elbow, hand };
   };
@@ -372,37 +430,66 @@ export function createVillainRig(
   const leftArm = makeArm(-1);
   const rightArm = makeArm(1);
 
+  const thighProfile = [
+    new THREE.Vector2(0.008, 0.0),
+    new THREE.Vector2(0.062, 0.03),
+    new THREE.Vector2(0.072, 0.16),
+    new THREE.Vector2(0.086, 0.31),
+    new THREE.Vector2(0.088, 0.4),
+    new THREE.Vector2(0.068, 0.44),
+    new THREE.Vector2(0.008, 0.45),
+  ];
+  const thighGeo = new THREE.LatheGeometry(thighProfile, 16);
+  thighGeo.translate(0, -0.44, 0);
+
+  const bootParts: THREE.BufferGeometry[] = [];
+  const kneecapGeo = new THREE.SphereGeometry(0.058, 14, 12);
+  kneecapGeo.scale(0.95, 1.05, 0.68);
+  kneecapGeo.translate(0, 0.01, 0.056);
+  bootParts.push(kneecapGeo);
+
+  const bootProfile = [
+    new THREE.Vector2(0.008, 0.0),
+    new THREE.Vector2(0.056, 0.02),
+    new THREE.Vector2(0.054, 0.12),
+    new THREE.Vector2(0.069, 0.28),
+    new THREE.Vector2(0.074, 0.39),
+    new THREE.Vector2(0.078, 0.42),
+    new THREE.Vector2(0.008, 0.425),
+  ];
+  const bootLatheGeo = new THREE.LatheGeometry(bootProfile, 16);
+  bootLatheGeo.translate(0, -0.43, 0);
+  bootParts.push(bootLatheGeo);
+  const mergedBootGeo = mergeStaticParts(bootParts);
+
+  const soleGeo = new THREE.BoxGeometry(0.106, 0.074, 0.225);
+  soleGeo.translate(0, -0.44, 0.045);
+  const toeGeo = new THREE.SphereGeometry(0.055, 12, 10);
+  toeGeo.scale(0.96, 0.65, 1.15);
+  toeGeo.translate(0, -0.435, 0.135);
+  const mergedFootGeo = mergeStaticParts([soleGeo, toeGeo]);
+
   const makeLeg = (side: -1 | 1) => {
     const hip = new THREE.Group();
     hip.position.set(side * 0.112, -0.02, 0);
     pelvis.add(hip);
 
-    const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.078, 0.32, 6, 10), suitMat);
-    thigh.position.y = -0.21;
+    const thigh = new THREE.Mesh(thighGeo, suitMat);
     hip.add(thigh);
 
     const knee = new THREE.Group();
     knee.position.y = -0.44;
     hip.add(knee);
 
-    // Crisp Pearl-White knee guard
-    const kneecap = new THREE.Mesh(new THREE.SphereGeometry(0.056, 10, 10), pearlWhiteMat);
-    kneecap.scale.set(0.95, 1.05, 0.65);
-    kneecap.position.set(0, 0.01, 0.056);
-    knee.add(kneecap);
-
-    // Sleek Pearl-White hero boots with violet trim
-    const boot = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.056, 0.42, 12), pearlWhiteMat);
-    boot.position.y = -0.22;
+    const boot = new THREE.Mesh(mergedBootGeo, pearlWhiteMat);
     knee.add(boot);
 
-    const bootTrim = new THREE.Mesh(new THREE.TorusGeometry(0.068, 0.013, 6, 12), amethystGlowMat);
+    const bootTrim = new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.013, 8, 16), amethystGlowMat);
     bootTrim.rotation.x = Math.PI / 2;
     bootTrim.position.y = -0.04;
     knee.add(bootTrim);
 
-    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.106, 0.078, 0.22), deepPlumMat);
-    foot.position.set(0, -0.44, 0.045);
+    const foot = new THREE.Mesh(mergedFootGeo, deepPlumMat);
     knee.add(foot);
 
     // Boot thruster flame (soft violet-magenta glow during flight/super-jump)
@@ -1326,6 +1413,9 @@ export function createVillainRig(
     { local: new THREE.Vector3(0, 0.56, 0.02), r: 0.28, world: new THREE.Vector3() },
   ];
 
+  const capeInvMat = new THREE.Matrix4();
+  const capeLocal = new THREE.Vector3();
+
   const updateAnimation: VillainRig['updateAnimation'] = (p) => {
     const { dt, elapsed, animState, speed, vx, vy, vz, yaw, pitch, floorY, grounded } = p;
     const smooth = 1 - Math.exp(-15 * dt);
@@ -2158,8 +2248,9 @@ export function createVillainRig(
     }
 
     // =========================================================================
-    // SLEEK COLLISION-PROOF VERLET CLOTH CAPE (Flows backward cleanly; never a tube!)
+    // SLEEK COLLISION-PROOF VERLET CLOTH CAPE (Zero-gravity safe in Deep Space!)
     // =========================================================================
+    const isInSpace = Boolean(p.inSpace);
     root.updateMatrixWorld(true);
     const bodyMatrix = bodyTilt.matrixWorld;
 
@@ -2188,6 +2279,7 @@ export function createVillainRig(
 
     const stepDt = Math.min(dt, 0.022);
     const windStrength = 5.2 + Math.min(24, speed * 0.72 + Math.abs(vy) * 0.45);
+    const capeGravityY = isInSpace ? 0 : -12.5;
 
     for (let r = 0; r < CAPE_ROWS; r++) {
       for (let c = 0; c < CAPE_COLS; c++) {
@@ -2208,10 +2300,10 @@ export function createVillainRig(
 
         const flutter = Math.sin(elapsed * 6.5 + r * 0.8 + c * 1.1) * 1.3;
         cur.x += dx + (Scratch.v3.x * windStrength - vx * 0.14 + flutter * 0.22) * stepDt * stepDt;
-        cur.y += dy + (-12.5 + Scratch.v3.y * windStrength - THREE.MathUtils.clamp(vy * 0.08, -1.2, 1.2)) * stepDt * stepDt;
+        cur.y += dy + (capeGravityY + Scratch.v3.y * windStrength - THREE.MathUtils.clamp(vy * 0.08, -1.2, 1.2)) * stepDt * stepDt;
         cur.z += dz + (Scratch.v3.z * windStrength - vz * 0.14 + flutter * 0.22) * stepDt * stepDt;
 
-        if (cur.y < floorY + 0.12) cur.y = floorY + 0.12;
+        if (!isInSpace && cur.y < floorY + 0.12) cur.y = floorY + 0.12;
       }
     }
 
@@ -2275,6 +2367,27 @@ export function createVillainRig(
             }
           }
         }
+      }
+    }
+
+    // Clamp cape vertices strictly inside Cel's local rear hemisphere so high-speed flight never stretches
+    capeInvMat.copy(bodyMatrix).invert();
+    for (let r = 1; r < CAPE_ROWS; r++) {
+      for (let c = 0; c < CAPE_COLS; c++) {
+        const idx = r * CAPE_COLS + c;
+        capeLocal.copy(capePos[idx]).applyMatrix4(capeInvMat);
+        const clamped = clampCapeLocalVertex(
+          capeLocal.x,
+          capeLocal.y,
+          capeLocal.z,
+          0,
+          1.52,
+          -0.17,
+          CAPE_H * 1.18,
+          -0.14,
+        );
+        capeLocal.set(clamped.x, clamped.y, clamped.z).applyMatrix4(bodyMatrix);
+        capePos[idx].copy(capeLocal);
       }
     }
 

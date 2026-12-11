@@ -165,21 +165,33 @@ export function createProceduralEarth(
   const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5c3d28, roughness: 0.9 });
   const pineLeafMat = new THREE.MeshStandardMaterial({ color: 0x1f5f35, roughness: 0.84 });
   const oakLeafMat = new THREE.MeshStandardMaterial({ color: 0x3b8a3f, roughness: 0.82 });
+  const bushLeafMat = new THREE.MeshStandardMaterial({ color: 0x2e753b, roughness: 0.86 });
   const palmLeafMat = new THREE.MeshStandardMaterial({ color: 0x519e3c, roughness: 0.78 });
   const boulderMat = new THREE.MeshStandardMaterial({ color: 0x676f7e, roughness: 0.92, metalness: 0.04 });
+  const lampPoleMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.45, metalness: 0.65 });
+  const lampBulbMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+  const crosswalkMat = new THREE.MeshBasicMaterial({ color: 0xe2e8f0 });
 
-  // Shared tree & boulder geometries
+  // Shared tree, bush, streetlight & boulder geometries
   const treeTrunkGeo = new THREE.CylinderGeometry(0.26, 0.42, 3.2, 6);
   treeTrunkGeo.translate(0, 1.6, 0);
   const pineCrownGeo = new THREE.ConeGeometry(2.15, 5.4, 7);
   pineCrownGeo.translate(0, 5.2, 0);
   const oakCrownGeo = new THREE.DodecahedronGeometry(2.35, 1);
   oakCrownGeo.translate(0, 4.7, 0);
+  const bushCrownGeo = new THREE.DodecahedronGeometry(1.15, 1);
+  bushCrownGeo.translate(0, 0.72, 0);
   const palmFrondGeo = new THREE.ConeGeometry(2.5, 1.8, 6);
   palmFrondGeo.translate(0, 4.2, 0);
   const boulderGeo = new THREE.DodecahedronGeometry(1.15, 0);
+  const lampPoleGeo = new THREE.CylinderGeometry(0.11, 0.16, 6.2, 6);
+  lampPoleGeo.translate(0, 3.1, 0);
+  const lampHeadGeo = new THREE.BoxGeometry(0.95, 0.22, 0.45);
+  lampHeadGeo.translate(0.38, 6.15, 0);
+  const crosswalkStripeGeo = new THREE.PlaneGeometry(0.75, 2.8);
+  crosswalkStripeGeo.rotateX(-Math.PI / 2);
 
-  // Shared ambient traffic & citizen geometries
+  // Shared ambient traffic & citizen geometries + pooled palette materials (Sodium-style zero redundant shader builds)
   const carChassisGeo = new THREE.BoxGeometry(1.9, 0.72, 4.1);
   const carCabinGeo = new THREE.BoxGeometry(1.62, 0.56, 2.05);
   const carGlassMat = new THREE.MeshStandardMaterial({ color: 0x7dd3fc, roughness: 0.18, metalness: 0.4 });
@@ -191,6 +203,12 @@ export function createProceduralEarth(
 
   const CAR_PALETTE = [0xef4444, 0x3b82f6, 0xf59e0b, 0x10b981, 0xe2e8f0, 0xa855f7];
   const SHIRT_PALETTE = [0xf43f5e, 0x0ea5e9, 0xeab308, 0x14b8a6, 0xf8fafc, 0xc084fc];
+  const carMatPool = CAR_PALETTE.map(
+    (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.28, metalness: 0.55 }),
+  );
+  const shirtMatPool = SHIRT_PALETTE.map(
+    (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.75 }),
+  );
 
   const biomePalette: Record<ProceduralEarthBiome, THREE.Color> = {
     ocean: new THREE.Color(0x0f3b68),
@@ -228,6 +246,7 @@ export function createProceduralEarth(
 
     const pineTransforms: Array<{ x: number; y: number; z: number; scale: number }> = [];
     const oakTransforms: Array<{ x: number; y: number; z: number; scale: number }> = [];
+    const bushTransforms: Array<{ x: number; y: number; z: number; scale: number }> = [];
     const palmTransforms: Array<{ x: number; y: number; z: number; scale: number }> = [];
     const boulderTransforms: Array<{ x: number; y: number; z: number; scale: number; rot: number }> = [];
 
@@ -268,7 +287,22 @@ export function createProceduralEarth(
             } else {
               pineTransforms.push({ x: wx + jx, y: th.height, z: wz + jz, scale });
             }
+            if (chunkHash(cx, cz, i * 5 + 9) > 0.35) {
+              bushTransforms.push({
+                x: wx + jx + 1.8,
+                y: th.height,
+                z: wz + jz - 1.5,
+                scale: 0.72 + chunkHash(cx, cz, i * 7 + 4) * 0.65,
+              });
+            }
           }
+        } else if ((sample.biome === 'forest' || sample.biome === 'plains') && i % 7 === 0) {
+          bushTransforms.push({
+            x: wx,
+            y: sample.height,
+            z: wz,
+            scale: 0.7 + chunkHash(cx, cz, i * 9 + 1) * 0.75,
+          });
         } else if ((sample.biome === 'desert' || sample.biome === 'beach') && i % 16 === 0) {
           const jx = (chunkHash(cx, cz, i * 3 + 4) - 0.5) * 4.0;
           const jz = (chunkHash(cx, cz, i * 3 + 5) - 0.5) * 4.0;
@@ -322,12 +356,30 @@ export function createProceduralEarth(
       }
       trunks.instanceMatrix.needsUpdate = true;
       crowns.instanceMatrix.needsUpdate = true;
+      trunks.computeBoundingSphere();
+      crowns.computeBoundingSphere();
       group.add(trunks, crowns);
     };
 
     addTreeBatch(pineTransforms, pineCrownGeo, pineLeafMat);
     addTreeBatch(oakTransforms, oakCrownGeo, oakLeafMat);
     addTreeBatch(palmTransforms, palmFrondGeo, palmLeafMat);
+
+    if (bushTransforms.length > 0) {
+      const bushes = new THREE.InstancedMesh(bushCrownGeo, bushLeafMat, bushTransforms.length);
+      const dum = new THREE.Object3D();
+      for (let i = 0; i < bushTransforms.length; i++) {
+        const b = bushTransforms[i];
+        dum.position.set(b.x, b.y, b.z);
+        dum.rotation.set(0, b.x * 0.51 + b.z * 0.27, 0);
+        dum.scale.set(b.scale * 1.15, b.scale * 0.85, b.scale);
+        dum.updateMatrix();
+        bushes.setMatrixAt(i, dum.matrix);
+      }
+      bushes.instanceMatrix.needsUpdate = true;
+      bushes.computeBoundingSphere();
+      group.add(bushes);
+    }
 
     if (boulderTransforms.length > 0) {
       const rocks = new THREE.InstancedMesh(boulderGeo, boulderMat, boulderTransforms.length);
@@ -341,6 +393,7 @@ export function createProceduralEarth(
         rocks.setMatrixAt(i, dum.matrix);
       }
       rocks.instanceMatrix.needsUpdate = true;
+      rocks.computeBoundingSphere();
       group.add(rocks);
     }
 
@@ -405,11 +458,42 @@ export function createProceduralEarth(
           group.add(bMesh);
 
           if (!isFarRing && bh > 44) {
-            const crownGeo = new THREE.BoxGeometry(bw * 0.92, 0.85, bd * 0.92);
+            const setbackH = Math.round(bh * 0.22);
+            const setbackGeo = new THREE.BoxGeometry(bw * 0.62, setbackH, bd * 0.62);
+            disposables.push(setbackGeo);
+            const setback = new THREE.Mesh(setbackGeo, chosenMat);
+            setback.position.set(blockCenterX, baseY + bh + setbackH * 0.5, blockCenterZ);
+            group.add(setback);
+
+            const crownGeo = new THREE.BoxGeometry(bw * 0.66, 0.72, bd * 0.66);
             disposables.push(crownGeo);
             const crown = new THREE.Mesh(crownGeo, neonCrownMat);
-            crown.position.set(blockCenterX, baseY + bh + 0.42, blockCenterZ);
+            crown.position.set(blockCenterX, baseY + bh + setbackH + 0.36, blockCenterZ);
             group.add(crown);
+          } else if (!isFarRing && bh > 28) {
+            const crownGeo = new THREE.BoxGeometry(bw * 0.92, 0.65, bd * 0.92);
+            disposables.push(crownGeo);
+            const crown = new THREE.Mesh(crownGeo, neonCrownMat);
+            crown.position.set(blockCenterX, baseY + bh + 0.32, blockCenterZ);
+            group.add(crown);
+          }
+
+          if (!isFarRing) {
+            // Corner streetlight + sidewalk intersection zebra dashes
+            const lampY = 3.96;
+            const lampX = blockCenterX - 16.4;
+            const lampZ = blockCenterZ - 16.4;
+            const pole = new THREE.Mesh(lampPoleGeo, lampPoleMat);
+            pole.position.set(lampX, lampY, lampZ);
+            const bulb = new THREE.Mesh(lampHeadGeo, lampBulbMat);
+            bulb.position.set(lampX, lampY, lampZ);
+            group.add(pole, bulb);
+
+            for (let si = -1; si <= 1; si++) {
+              const stripe = new THREE.Mesh(crosswalkStripeGeo, crosswalkMat);
+              stripe.position.set(gx * cellSize + 5.25 + si * 2.1, 3.66, gz * cellSize + 10.6);
+              group.add(stripe);
+            }
           }
 
           const bid = `pe_b_${gx}_${gz}`;
@@ -454,13 +538,7 @@ export function createProceduralEarth(
             const dir: 1 | -1 = chunkHash(gx, gz, 107) > 0.5 ? 1 : -1;
             const laneRoad = gx * cellSize + 5.25;
             const crossRoad = gz * cellSize + 5.25;
-            const carColor = CAR_PALETTE[Math.floor(chunkHash(gx, gz, 108) * CAR_PALETTE.length)];
-            const carMat = new THREE.MeshStandardMaterial({
-              color: carColor,
-              roughness: 0.28,
-              metalness: 0.55,
-            });
-            ownedMats.push(carMat);
+            const carMat = carMatPool[Math.floor(chunkHash(gx, gz, 108) * carMatPool.length) % carMatPool.length];
 
             const carGroup = new THREE.Group();
             const chassis = new THREE.Mesh(carChassisGeo, carMat);
@@ -495,9 +573,8 @@ export function createProceduralEarth(
           if (!isFarRing && chunkHash(gx, gz, 111) > 0.35) {
             const pedCount = isSoftwareGl ? 1 : 2;
             for (let pi = 0; pi < pedCount; pi++) {
-              const shirtColor = SHIRT_PALETTE[Math.floor(chunkHash(gx, gz, 115 + pi) * SHIRT_PALETTE.length)];
-              const shirtMat = new THREE.MeshStandardMaterial({ color: shirtColor, roughness: 0.75 });
-              ownedMats.push(shirtMat);
+              const shirtMat =
+                shirtMatPool[Math.floor(chunkHash(gx, gz, 115 + pi) * shirtMatPool.length) % shirtMatPool.length];
 
               const pGroup = new THREE.Group();
               const torso = new THREE.Mesh(pedTorsoGeo, shirtMat);
@@ -623,15 +700,16 @@ export function createProceduralEarth(
     }
     if (pending.length > 0) {
       pending.sort((a, b) => a.distSq - b.distSq);
-      let outerBudget = 6;
+      const tStart = performance.now();
+      let outerBudget = 4;
       for (let i = 0; i < pending.length; i++) {
         const item = pending[i];
         if (item.ringDist <= 1) {
           chunks.set(item.key, buildChunk(item.cx, item.cz, false));
-        } else if (outerBudget > 0) {
+        } else if (outerBudget > 0 && performance.now() - tStart < 4.0) {
           chunks.set(item.key, buildChunk(item.cx, item.cz, item.ringDist > 2));
           outerBudget--;
-        } else {
+        } else if (item.ringDist > 1) {
           break;
         }
       }
@@ -701,13 +779,21 @@ export function createProceduralEarth(
       trunkMat.dispose();
       pineLeafMat.dispose();
       oakLeafMat.dispose();
+      bushLeafMat.dispose();
       palmLeafMat.dispose();
       boulderMat.dispose();
+      lampPoleMat.dispose();
+      lampBulbMat.dispose();
+      crosswalkMat.dispose();
       treeTrunkGeo.dispose();
       pineCrownGeo.dispose();
       oakCrownGeo.dispose();
+      bushCrownGeo.dispose();
       palmFrondGeo.dispose();
       boulderGeo.dispose();
+      lampPoleGeo.dispose();
+      lampHeadGeo.dispose();
+      crosswalkStripeGeo.dispose();
       carChassisGeo.dispose();
       carCabinGeo.dispose();
       carGlassMat.dispose();
@@ -716,6 +802,8 @@ export function createProceduralEarth(
       pedLegGeo.dispose();
       skinMat.dispose();
       trouserMat.dispose();
+      for (const m of carMatPool) m.dispose();
+      for (const m of shirtMatPool) m.dispose();
     },
   };
 }

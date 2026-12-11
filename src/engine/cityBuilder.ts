@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { SpatialHashGrid } from '../game/spatialGrid';
 import {
   BRIDGES,
@@ -11,6 +12,25 @@ import {
 import { CityTextures } from './textures';
 import { buildOldTownDistrict } from './oldTownDistrict';
 import { patchMaterialWithCraterClip } from './craterSystem';
+
+function mergeStaticGeometries(parts: THREE.BufferGeometry[]): THREE.BufferGeometry | null {
+  if (parts.length === 0) return null;
+  const normalized: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const src = parts[i];
+    const g = src.index ? src.toNonIndexed() : src.clone();
+    src.dispose();
+    if (!g.attributes.normal) g.computeVertexNormals();
+    if (!g.attributes.uv) {
+      const count = g.attributes.position.count;
+      g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(count * 2), 2));
+    }
+    normalized.push(g);
+  }
+  const merged = mergeGeometries(normalized, false);
+  for (let i = 0; i < normalized.length; i++) normalized[i].dispose();
+  return merged;
+}
 
 export interface BuildingSection {
   id: string;
@@ -628,6 +648,20 @@ export function buildCityWorld(
   // Photorealistic NYC Architectural Facade Material Bank (6 authentic metropolitan skyscraper styles:
   // Curtain-Wall Glass, Beaux-Arts Limestone, SoHo Cast-Iron Brick, Midtown Steel-Granite,
   // Art Deco Fluted Terracotta, and Hudson Smoked-Glass — NEVER flat color stripes!)
+  const archSpecklePattern = (() => {
+    const pc = document.createElement('canvas');
+    pc.width = 64;
+    pc.height = 64;
+    const pg = pc.getContext('2d')!;
+    for (let i = 0; i < 90; i++) {
+      const gx = (i * 73) % 64;
+      const gy = (i * 137) % 64;
+      pg.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.045)' : 'rgba(0,0,0,0.055)';
+      pg.fillRect(gx, gy, 3 + (i % 4), 2);
+    }
+    return pg.createPattern(pc, 'repeat');
+  })();
+
   const makeArchitecturalFloorMat = (opts: {
     wallHex: string;
     mortarHex: string;
@@ -658,16 +692,14 @@ export function buildCityWorld(
     g.fillStyle = baseGrad;
     g.fillRect(0, 0, W, H);
 
-    // Subtle ashlar stone / masonry course lines + surface grain
+    // Subtle ashlar stone / masonry course lines + tiled surface grain
     g.fillStyle = 'rgba(0,0,0,0.08)';
     for (let y = 0; y < H; y += 16) {
       g.fillRect(0, y, W, 1);
     }
-    for (let i = 0; i < 650; i++) {
-      const gx = ((i * 73 + opts.seed * 31) % W);
-      const gy = ((i * 137 + opts.seed * 19) % H);
-      g.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.045)' : 'rgba(0,0,0,0.055)';
-      g.fillRect(gx, gy, 3 + (i % 5), 2);
+    if (archSpecklePattern) {
+      g.fillStyle = archSpecklePattern;
+      g.fillRect(0, 0, W, H);
     }
 
     // Deep sculpted floor cornice ledge + underside AO shadow
@@ -993,12 +1025,17 @@ export function buildCityWorld(
   pierDeck.position.set(666, 1.35, 36);
   pierDeck.receiveShadow = true;
   root.add(pierDeck);
+  const pierPilingGeos: THREE.BufferGeometry[] = [];
   for (let px = 644; px <= 692; px += 8) {
     for (const pz of [31.5, 40.5]) {
-      const piling = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.42, 7.5, 7), seawallMat);
-      piling.position.set(px, -2.4, pz);
-      root.add(piling);
+      const pGeo = new THREE.CylinderGeometry(0.35, 0.42, 7.5, 7);
+      pGeo.translate(px, -2.4, pz);
+      pierPilingGeos.push(pGeo);
     }
+  }
+  const mergedPilings = mergeStaticGeometries(pierPilingGeos);
+  if (mergedPilings) {
+    root.add(new THREE.Mesh(mergedPilings, seawallMat));
   }
 
   // Organic Coastal Cliff Boulders around island corners so coastlines look natural, NEVER boxy!
@@ -1018,6 +1055,8 @@ export function buildCityWorld(
     dummy.updateMatrix();
     boulderInst.setMatrixAt(i, dummy.matrix);
   });
+  boulderInst.instanceMatrix.needsUpdate = true;
+  boulderInst.computeBoundingSphere();
   root.add(boulderInst);
 
   // =========================================================================
@@ -1272,23 +1311,40 @@ export function buildCityWorld(
     }
     bushInstA.count = ia;
     bushInstB.count = ib;
+    bushInstA.instanceMatrix.needsUpdate = true;
+    bushInstB.instanceMatrix.needsUpdate = true;
+    bushInstA.computeBoundingSphere();
+    bushInstB.computeBoundingSphere();
     bushInstA.receiveShadow = true;
     bushInstB.receiveShadow = true;
     root.add(bushInstA, bushInstB);
   }
 
-  // Render monumental waterfront seawall segments + architectural cap ledges
-  for (const ws of wallSegments) {
-    const wallMesh = new THREE.Mesh(new THREE.BoxGeometry(ws.w, ws.h, ws.d), fortressWallMat);
-    wallMesh.position.set(ws.x, ws.y, ws.z);
-    wallMesh.rotation.y = ws.rotY;
-    wallMesh.receiveShadow = true;
-    root.add(wallMesh);
+  // Batch-merge all monumental waterfront seawall segments + architectural cap ledges (2 draw calls total!)
+  if (wallSegments.length > 0) {
+    const wallGeos: THREE.BufferGeometry[] = [];
+    const copingGeos: THREE.BufferGeometry[] = [];
+    for (const ws of wallSegments) {
+      const wg = new THREE.BoxGeometry(ws.w, ws.h, ws.d);
+      wg.rotateY(ws.rotY);
+      wg.translate(ws.x, ws.y, ws.z);
+      wallGeos.push(wg);
 
-    const coping = new THREE.Mesh(new THREE.BoxGeometry(ws.w + 0.4, 0.42, ws.d + 0.55), seawallMat);
-    coping.position.set(ws.x, ws.y + ws.h * 0.5 + 0.18, ws.z);
-    coping.rotation.y = ws.rotY;
-    root.add(coping);
+      const cg = new THREE.BoxGeometry(ws.w + 0.4, 0.42, ws.d + 0.55);
+      cg.rotateY(ws.rotY);
+      cg.translate(ws.x, ws.y + ws.h * 0.5 + 0.18, ws.z);
+      copingGeos.push(cg);
+    }
+    const mergedWalls = mergeStaticGeometries(wallGeos);
+    if (mergedWalls) {
+      const m = new THREE.Mesh(mergedWalls, fortressWallMat);
+      m.receiveShadow = true;
+      root.add(m);
+    }
+    const mergedCopings = mergeStaticGeometries(copingGeos);
+    if (mergedCopings) {
+      root.add(new THREE.Mesh(mergedCopings, seawallMat));
+    }
   }
 
   // =========================================================================
@@ -1423,12 +1479,9 @@ export function buildCityWorld(
   const jCtx = juncCanvas.getContext('2d')!;
   jCtx.fillStyle = '#252830';
   jCtx.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 650; i++) {
-    const gx = (i * 71) % 256;
-    const gy = (i * 119) % 256;
-    const v = 30 + ((i * 23) % 24);
-    jCtx.fillStyle = `rgb(${v},${v + 2},${v + 6})`;
-    jCtx.fillRect(gx, gy, 3, 3);
+  if (archSpecklePattern) {
+    jCtx.fillStyle = archSpecklePattern;
+    jCtx.fillRect(0, 0, 256, 256);
   }
   jCtx.strokeStyle = 'rgba(12, 14, 19, 0.34)';
   jCtx.lineWidth = 14;

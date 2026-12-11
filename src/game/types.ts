@@ -12,6 +12,8 @@ export type DestructionPhysicsMode = 'optimized' | 'physics';
 
 export type MobileControlsMode = 'auto' | 'on' | 'off';
 
+export type ScreenOrientationMode = 'auto' | 'landscape' | 'portrait';
+
 export type MobileMovementMode = 'dpad' | 'joystick_locked' | 'joystick_unlocked';
 
 export type MobileButtonId =
@@ -59,7 +61,18 @@ export interface SpacePlanetLabel {
   distance: number;
   integrity: number;
   sliced: boolean;
-  category: 'star' | 'planet' | 'gas' | 'moon' | 'blackhole';
+  isLandable?: boolean;
+  category: 'star' | 'planet' | 'gas' | 'moon' | 'blackhole' | 'galaxy';
+}
+
+export interface PlanetaryOpticsSpec {
+  fisheyeStrength: number;     // Upward atmospheric light refraction (Venus/Titan thick atmospheres)
+  hazeColorHex: string;        // Spectral scatter hue
+  hazeDensity: number;         // Atmospheric veil intensity (0..0.65)
+  heatShimmer: number;         // Thermal convection distortion (0..1)
+  pulsarStrobeHz: number;      // Lighthouse radiation pulse Hz (0..12)
+  chromaticAberration: number; // Dispersion / photon-sphere aberration (0..1)
+  sunExposureBoost: number;    // Proximity photosphere exposure offset
 }
 
 export interface SpaceWaypoint {
@@ -96,7 +109,7 @@ export interface GraphicsSettings {
   destructionPhysics: DestructionPhysicsMode;
   crowdDensity: number;           // 0.35 .. 1.0
   showOrbitLines: boolean;        // Toggle Keplerian planetary/lunar/galactic orbit rings in space
-  adaptivePerformance: boolean;   // PS2-style dynamic resolution, LOD budget & shadow cadence engine
+  adaptivePerformance: boolean;   // Hardware-adaptive dynamic resolution, LOD budget & shadow cadence engine
 }
 
 export type PedestrianAiState =
@@ -211,6 +224,7 @@ export interface KeyBindings {
   lockOn: string;
   cameraView: string;
   photoMode: string;
+  warp: string;
 }
 
 export const DEFAULT_KEYBINDS: KeyBindings = {
@@ -233,6 +247,7 @@ export const DEFAULT_KEYBINDS: KeyBindings = {
   lockOn: 'Tab',
   cameraView: 'KeyV',
   photoMode: 'KeyU',
+  warp: 'KeyX',
 };
 
 export interface UpgradeState {
@@ -357,6 +372,8 @@ export interface SaveData {
   graphics: GraphicsSettings;
   mobileControlsMode: MobileControlsMode;
   mobileHudLayout?: MobileHudLayout;
+  screenOrientation?: ScreenOrientationMode;
+  mobileWizardCompleted?: boolean;
   difficulty: DifficultyMode;
   cheatUnlocked: boolean;
   darkCelUnlocked: boolean;
@@ -461,7 +478,13 @@ export interface HudSnapshot {
   quality: QualityPreset;
   graphics: GraphicsSettings;
   mobileControlsMode: MobileControlsMode;
+  mobileInputActive: boolean;
   mobileHudLayout: MobileHudLayout;
+  screenOrientation: ScreenOrientationMode;
+  mobileWizardCompleted: boolean;
+  fps: number;
+  isGrounded: boolean;
+  destroyedBodyIds: string[];
   difficulty: DifficultyMode;
   keybinds: KeyBindings;
   cheatUnlocked: boolean;

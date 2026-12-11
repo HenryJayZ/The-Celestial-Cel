@@ -1,6 +1,13 @@
 import * as THREE from 'three';
-import { SpacePlanetLabel, SpaceWaypoint } from '../game/types';
-import { computeBlackHoleGravitationalPull, computePlanetCutResistance } from '../game/worldMath';
+import { PlanetaryOpticsSpec, SpacePlanetLabel, SpaceWaypoint } from '../game/types';
+import {
+  computeBlackHoleGravitationalPull,
+  computePlanetCutResistance,
+  computeStarProximityGlare,
+  COSMIC_SECTOR_SIZE,
+  generateInfiniteCosmicSector,
+  InfiniteCosmicBodySeed,
+} from '../game/worldMath';
 import { BlackHoleLensScreenHole } from './renderer';
 
 export interface CosmicBody {
@@ -125,6 +132,13 @@ export interface TargetedStarInfo {
   name: string;
   pos: THREE.Vector3;
   distance: number;
+  category?: SpaceWaypoint['category'];
+}
+
+export interface CosmicDestructionEvent {
+  kind: 'slice' | 'shatter';
+  body: CosmicBody;
+  starDestroyed: boolean;
 }
 
 export interface CosmicSandbox {
@@ -133,21 +147,27 @@ export interface CosmicSandbox {
   setVisible: (visible: boolean) => void;
   setShowOrbitLines: (visible: boolean) => void;
   setMaxViewDistance: (dist: number) => void;
+  setOptimizedDestruction: (enabled: boolean) => void;
+  setOnDestructionEvent: (cb: ((ev: CosmicDestructionEvent) => void) | null) => void;
   getEarthSpawnPoint: () => THREE.Vector3;
   getBodyById: (id: string) => CosmicBody | null;
   getWaypoints: (playerPos: THREE.Vector3) => SpaceWaypoint[];
   getWaypointPosition: (id: string) => THREE.Vector3 | null;
   activateStarSystem: (starId: string) => string | null;
   findTargetedStar: (origin: THREE.Vector3, dir: THREE.Vector3) => TargetedStarInfo | null;
+  findTargetedWarpTarget: (origin: THREE.Vector3, dir: THREE.Vector3) => TargetedStarInfo | null;
   getBlackHoleScreenLensing: (camera: THREE.PerspectiveCamera) => BlackHoleLensScreenHole[];
+  updateStarBloomGlare: (playerPos: THREE.Vector3, bloomIntensity: number) => { bloomBoost: number; exposureBoost: number };
+  getSpaceOptics: (playerPos: THREE.Vector3, elapsed: number) => PlanetaryOpticsSpec | null;
   sampleGravityAndCollision: (px: number, py: number, pz: number) => SpaceGravitySample;
-  raycastBodies: (origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number) => CosmicRaycastHit | null;
+  raycastBodies: (origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number, radiusScale?: number) => CosmicRaycastHit | null;
   carvePlanetPolygon: (
     body: CosmicBody,
     hitWorld: THREE.Vector3,
     power: number,
     isDarkCel: boolean,
     beamDirWorld?: THREE.Vector3,
+    isSuperBeam?: boolean,
   ) => { sliced: boolean; shattered: boolean; message?: string };
   slicePlanetInHalf: (
     body: CosmicBody,
@@ -161,6 +181,7 @@ export interface CosmicSandbox {
   telekinesisHoldBody: (body: CosmicBody, targetWorld: THREE.Vector3, dt: number) => void;
   telekinesisThrowBody: (body: CosmicBody, throwVel: THREE.Vector3) => void;
   restoreAllPlanets: () => void;
+  getDestroyedBodyIds: () => string[];
   getProjectedLabels: (camera: THREE.Camera, width: number, height: number, playerPos: THREE.Vector3) => SpacePlanetLabel[];
   update: (dt: number, elapsed: number, playerPos?: THREE.Vector3) => void;
   dispose: () => void;
@@ -449,6 +470,7 @@ function createSolarShaderMaterial(
       uTime: { value: 0 },
       uCoreCol: { value: new THREE.Color(coreCol) },
       uFlareCol: { value: new THREE.Color(flareCol) },
+      uGlareBoost: { value: 0 },
     },
     vertexShader: `
       varying vec3 vPos;
@@ -463,6 +485,7 @@ function createSolarShaderMaterial(
       uniform float uTime;
       uniform vec3 uCoreCol;
       uniform vec3 uFlareCol;
+      uniform float uGlareBoost;
       varying vec3 vPos;
       varying vec3 vNormalW;
       void main() {
@@ -472,7 +495,7 @@ function createSolarShaderMaterial(
         float boil = clamp((g1 * 0.6 + g2 * 0.4) * 0.5 + 0.5, 0.0, 1.0);
         vec3 col = mix(uFlareCol, uCoreCol, boil);
         col = mix(col, vec3(1.0), smoothstep(0.72, 0.97, boil) * 0.55);
-        gl_FragColor = vec4(col * 1.45, 1.0);
+        gl_FragColor = vec4(col * (1.45 + uGlareBoost * 1.15), 1.0);
       }
     `,
   });
@@ -603,6 +626,17 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
 
   let maxViewDistance = 120000;
   let showOrbitLines = true;
+  let optimizedDestruction = false;
+  let onDestructionEvent: ((ev: CosmicDestructionEvent) => void) | null = null;
+  const shatteredIds = new Set<string>();
+
+  interface LoadedSectorEntry {
+    bodies: CosmicBody[];
+    dust?: THREE.Points;
+    starMats: THREE.ShaderMaterial[];
+  }
+  const loadedSectors = new Map<string, LoadedSectorEntry>();
+  let lastSectorCheckKey = '';
 
   const debrisGeo = new THREE.DodecahedronGeometry(1, 0);
   const shockGeo = new THREE.RingGeometry(0.82, 1.0, 32);
@@ -1302,7 +1336,7 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
       spinRate: 0.02,
       tex: earthTex,
       baseColorHex: 0x3b82f6,
-      canDestroy: false,
+      canDestroy: true,
       atmoColor: 0x38bdf8,
       orbitA: 3650,
       orbitEcc: 0.017,
@@ -2123,9 +2157,6 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
     isDarkCel: boolean,
   ): { sliced: boolean; shattered: boolean; message?: string } => {
     if (!body.canDestroy || body.shattered) {
-      if (body.isEarth) {
-        return { sliced: false, shattered: false, message: 'EARTH PROTECTED — DESCEND TO RE-ENTER EARTH' };
-      }
       return { sliced: false, shattered: false };
     }
     if (body.sliced) {
@@ -2181,10 +2212,13 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
       return halfGroup;
     };
 
-    const cutNormal = cutNormalWorld.clone().normalize();
-    if (cutNormal.lengthSq() < 0.01) cutNormal.set(0, 1, 0);
+    body.group.updateWorldMatrix(true, false);
+    const invWorldQ = new THREE.Quaternion().setFromRotationMatrix(body.group.matrixWorld).invert();
+    const worldCutNormal = cutNormalWorld.clone().normalize();
+    if (worldCutNormal.lengthSq() < 0.01) worldCutNormal.set(0, 1, 0);
+    const localCutNormal = worldCutNormal.clone().applyQuaternion(invWorldQ).normalize();
 
-    const alignQuat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), cutNormal);
+    const alignQuat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), localCutNormal);
 
     const halfA = buildHalf(0);
     const halfB = buildHalf(Math.PI);
@@ -2195,17 +2229,20 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
     body.halfB = halfB;
 
     const sepSpeed = (isDarkCel ? 16 : 9) + r * 0.08;
-    body.halfVelA = cutNormal.clone().multiplyScalar(sepSpeed);
-    body.halfVelB = cutNormal.clone().multiplyScalar(-sepSpeed);
+    body.halfVelA = localCutNormal.clone().multiplyScalar(sepSpeed);
+    body.halfVelB = localCutNormal.clone().multiplyScalar(-sepSpeed);
 
     spawnShockRing(body.pos, r * 3.8, isDarkCel ? 0xff1e56 : 0x38bdf8, 1.8);
     spawnShockRing(body.pos, r * 2.5, 0xffae42, 1.3);
-    spawnPolygonChunks(body.pos, cutNormal, isSoftwareGl ? 18 : 34, Math.max(2.2, r * 0.09), body.baseColor, 48);
+    spawnPolygonChunks(body.pos, worldCutNormal, isSoftwareGl ? 18 : 34, Math.max(2.2, r * 0.09), body.baseColor, 48);
+    onDestructionEvent?.({ kind: 'slice', body, starDestroyed: body.kind === 'star' });
 
     return {
       sliced: true,
       shattered: false,
-      message: `${body.name} CLEAVED ALONG CUT PLANE — GRAVITATIONAL IMPLOSION IMMINENT!`,
+      message: optimizedDestruction
+        ? `${body.name} CLEAVED ALONG CUT PLANE — GRAVITATIONAL IMPLOSION IMMINENT!`
+        : `${body.name} CLEAVED CLEANLY ALONG LASER CUT PLANE!`,
     };
   };
 
@@ -2214,6 +2251,7 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
     body.shattered = true;
     body.sliced = true;
     body.integrity = 0;
+    shatteredIds.add(body.id);
     body.group.visible = false;
     spawnShockRing(body.pos, body.radius * 5.2, 0xff2b6a, 2.2);
     spawnShockRing(body.pos, body.radius * 3.4, 0xfef08a, 1.5);
@@ -2225,31 +2263,42 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
       body.baseColor,
       78,
     );
+    onDestructionEvent?.({ kind: 'shatter', body, starDestroyed: body.kind === 'star' });
   };
 
   // =========================================================================
   // MASS-SCALED LASER CARVING & DYNAMIC SWEEP-PLANE SLICING
   // =========================================================================
+  const _csUp = new THREE.Vector3(0, 1, 0);
+  const _csZero = new THREE.Vector3(0, 0, 0);
+  const _csV1 = new THREE.Vector3();
+  const _csV2 = new THREE.Vector3();
+  const _csV3 = new THREE.Vector3();
+  const _csV4 = new THREE.Vector3();
+  const _csV5 = new THREE.Vector3();
+  const _csV6 = new THREE.Vector3();
+
   const carvePlanetPolygon = (
     body: CosmicBody,
     hitWorld: THREE.Vector3,
     power: number,
     isDarkCel: boolean,
     beamDirWorld?: THREE.Vector3,
+    isSuperBeam = false,
   ): { sliced: boolean; shattered: boolean; message?: string } => {
     if (!body.canDestroy || body.shattered) {
-      if (body.isEarth) {
-        return { sliced: false, shattered: false, message: 'EARTH PROTECTED — FLY DOWN TO ENTER EARTH' };
-      }
       return { sliced: false, shattered: false };
     }
 
     const resist = computePlanetCutResistance(body.radius, body.mass);
+    const superPowerMult = isSuperBeam ? 2.6 : 1.0;
 
-    // Prevent mid-beam premature detonation: let sliced halves undergo gravitational implosion unless finished off!
     if (body.sliced) {
-      if (body.sliceProgress > 0.35) {
-        body.integrity = Math.max(0, body.integrity - power * (isDarkCel ? 1.5 : 0.7) * resist.damageDampFactor);
+      if (isSuperBeam || body.sliceProgress > 0.35) {
+        body.integrity = Math.max(
+          0,
+          body.integrity - power * superPowerMult * (isDarkCel ? 1.55 : 0.85) * resist.damageDampFactor,
+        );
         if (body.integrity <= 0) {
           shatterPlanet(body);
           return { sliced: true, shattered: true, message: `${body.name} SUPERNOVA DETONATED!` };
@@ -2258,44 +2307,51 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
       return { sliced: true, shattered: false };
     }
 
-    const localHit = body.group.worldToLocal(hitWorld.clone());
-    const localNorm = localHit.clone().normalize();
-    const worldNorm = hitWorld.clone().sub(body.pos).normalize();
+    const localHit = _csV1.copy(hitWorld);
+    body.group.worldToLocal(localHit);
+    const localNorm = _csV2.copy(localHit).normalize();
+    const worldNorm = _csV3.copy(hitWorld).sub(body.pos).normalize();
 
     if (body.lastHitWorld) {
-      const stepWorld = hitWorld.clone().sub(body.lastHitWorld);
+      const stepWorld = _csV4.copy(hitWorld).sub(body.lastHitWorld);
       const stepLen = stepWorld.length();
       if (stepLen > 0.4 && stepLen < body.radius * 1.4) {
-        body.cutSweepAccum += stepLen;
+        body.cutSweepAccum += stepLen * (isSuperBeam ? 1.65 : 1.0);
         if (!body.lastSweepDir) {
           body.lastSweepDir = stepWorld.clone().normalize();
         } else {
-          body.lastSweepDir.lerp(stepWorld.normalize(), 0.35).normalize();
+          body.lastSweepDir.lerp(stepWorld.divideScalar(stepLen), 0.35).normalize();
         }
       }
+    } else if (isSuperBeam) {
+      // Sustained Super ALT beam accumulates thermal shear along body equator/beam sweep
+      body.cutSweepAccum += Math.max(8, body.radius * 0.16);
     }
-    body.lastHitLocal = localHit.clone();
-    body.lastHitWorld = hitWorld.clone();
+    if (!body.lastHitLocal) body.lastHitLocal = localHit.clone();
+    else body.lastHitLocal.copy(localHit);
+    if (!body.lastHitWorld) body.lastHitWorld = hitWorld.clone();
+    else body.lastHitWorld.copy(hitWorld);
 
     if (body.mesh && body.mesh.geometry.attributes.position && body.mesh.geometry.attributes.color) {
       const posAttr = body.mesh.geometry.attributes.position as THREE.BufferAttribute;
       const colAttr = body.mesh.geometry.attributes.color as THREE.BufferAttribute;
-      const carveRadius = body.radius * (isDarkCel ? 0.24 : 0.18);
-      const carveDepth = body.radius * (isDarkCel ? 0.12 : 0.075);
+      const carveRadius = body.radius * (isDarkCel ? 0.24 : 0.18) * (isSuperBeam ? 1.55 : 1.0);
+      const carveDepth = body.radius * (isDarkCel ? 0.12 : 0.075) * (isSuperBeam ? 1.65 : 1.0);
       const sides = 6;
 
-      const vTmp = new THREE.Vector3();
-      const tangentA = new THREE.Vector3(0, 1, 0).cross(localNorm);
+      const vTmp = _csV4;
+      const rel = _csV5;
+      const tangentA = _csV6.copy(_csUp).cross(localNorm);
       if (tangentA.lengthSq() < 0.01) tangentA.set(1, 0, 0).cross(localNorm);
       tangentA.normalize();
-      const tangentB = localNorm.clone().cross(tangentA).normalize();
+      const tangentB = new THREE.Vector3().crossVectors(localNorm, tangentA).normalize();
 
       for (let i = 0; i < posAttr.count; i++) {
         vTmp.fromBufferAttribute(posAttr, i);
         const dist = vTmp.distanceTo(localHit);
         if (dist < carveRadius) {
           const u = 1 - dist / carveRadius;
-          const rel = vTmp.clone().sub(localHit);
+          rel.copy(vTmp).sub(localHit);
           const ang = Math.atan2(rel.dot(tangentB), rel.dot(tangentA));
           const polyMask = 0.72 + 0.28 * Math.cos(ang * sides);
           const indent = carveDepth * u * u * polyMask;
@@ -2304,12 +2360,12 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
           vTmp.setLength(newLen);
           posAttr.setXYZ(i, vTmp.x, vTmp.y, vTmp.z);
 
-          const heat = Math.min(1, u * 1.35);
+          const heat = Math.min(1, u * (isSuperBeam ? 1.85 : 1.35));
           colAttr.setXYZ(
             i,
-            THREE.MathUtils.lerp(colAttr.getX(i), 1.5, heat),
-            THREE.MathUtils.lerp(colAttr.getY(i), 0.38, heat),
-            THREE.MathUtils.lerp(colAttr.getZ(i), 0.12, heat),
+            THREE.MathUtils.lerp(colAttr.getX(i), isSuperBeam ? 1.8 : 1.5, heat),
+            THREE.MathUtils.lerp(colAttr.getY(i), isSuperBeam ? 0.45 : 0.38, heat),
+            THREE.MathUtils.lerp(colAttr.getZ(i), isSuperBeam ? 0.25 : 0.12, heat),
           );
         }
       }
@@ -2318,12 +2374,22 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
       body.mesh.geometry.computeVertexNormals();
     }
 
-    body.integrity = Math.max(15, body.integrity - power * (isDarkCel ? 1.1 : 0.55) * resist.damageDampFactor);
-    spawnPolygonChunks(hitWorld, worldNorm, isSoftwareGl ? 4 : 8, Math.max(1.4, body.radius * 0.045), body.baseColor, 34);
+    const minIntegrityFloor = isSuperBeam ? 0 : 15;
+    body.integrity = Math.max(
+      minIntegrityFloor,
+      body.integrity - power * superPowerMult * (isDarkCel ? 1.15 : 0.6) * resist.damageDampFactor,
+    );
+    spawnPolygonChunks(
+      hitWorld,
+      worldNorm,
+      isSoftwareGl ? (isSuperBeam ? 6 : 4) : (isSuperBeam ? 12 : 8),
+      Math.max(1.4, body.radius * (isSuperBeam ? 0.065 : 0.045)),
+      body.baseColor,
+      isSuperBeam ? 48 : 34,
+    );
 
-    // Require genuine laser sweep across the planet surface to slice cleanly along cut plane!
-    const sweepNeeded = resist.requiredSweepDistance * (isDarkCel ? 0.72 : 1.0);
-    if (body.cutSweepAccum >= sweepNeeded) {
+    const sweepNeeded = resist.requiredSweepDistance * (isDarkCel ? 0.72 : 1.0) * (isSuperBeam ? 0.52 : 1.0);
+    if (body.cutSweepAccum >= sweepNeeded || (isSuperBeam && body.integrity <= 0)) {
       let cutNormal: THREE.Vector3;
       const beam = beamDirWorld ? beamDirWorld.clone().normalize() : worldNorm.clone().negate();
       if (body.lastSweepDir && body.lastSweepDir.lengthSq() > 0.05) {
@@ -2334,7 +2400,12 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
       if (cutNormal.lengthSq() < 0.01) {
         cutNormal.set(1, 0, 0).cross(beam);
       }
-      return slicePlanetInHalf(body, cutNormal.normalize(), isDarkCel);
+      const slicedRes = slicePlanetInHalf(body, cutNormal.normalize(), isDarkCel || isSuperBeam);
+      if (isSuperBeam && body.integrity <= 0 && !slicedRes.shattered) {
+        shatterPlanet(body);
+        return { sliced: true, shattered: true, message: `${body.name} VAPORIZED BY SUPER BEAM!` };
+      }
+      return slicedRes;
     }
 
     return { sliced: false, shattered: false };
@@ -2429,7 +2500,198 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
     });
   };
 
+  const unloadSectorEntry = (entry: LoadedSectorEntry) => {
+    for (const b of entry.bodies) {
+      root.remove(b.group);
+      if (b.orbitLine) {
+        orbitLinesGroup.remove(b.orbitLine);
+        b.orbitLine.geometry.dispose();
+        (b.orbitLine.material as THREE.Material).dispose();
+      }
+      const idx = bodies.indexOf(b);
+      if (idx >= 0) bodies.splice(idx, 1);
+    }
+    if (entry.dust) {
+      root.remove(entry.dust);
+      entry.dust.geometry.dispose();
+      (entry.dust.material as THREE.Material).dispose();
+    }
+    for (const m of entry.starMats) m.dispose();
+  };
+
+  const resolveSeedTex = (kind: InfiniteCosmicBodySeed['texKind']): THREE.Texture => {
+    switch (kind) {
+      case 'mercury': return mercuryTex;
+      case 'venus': return venusTex;
+      case 'mars': return marsTex;
+      case 'jupiter': return venusTex;
+      case 'saturn': return titanTex;
+      case 'uranus': return uranusTex;
+      case 'neptune': return neptuneTex;
+      case 'moon': return moonTex;
+      case 'io': return ioTex;
+      case 'europa': return europaTex;
+      case 'titan': return titanTex;
+      case 'pluto': return plutoTex;
+      case 'pyros': return pyrosTex;
+      case 'cryo': return cryoTex;
+      default: return earthTex;
+    }
+  };
+
+  const spawnSectorIfNeeded = (sx: number, sy: number, sz: number) => {
+    const key = `${sx},${sy},${sz}`;
+    if (loadedSectors.has(key)) return;
+    const sec = generateInfiniteCosmicSector(sx, sy, sz);
+    if (sec.bodies.length === 0) {
+      loadedSectors.set(key, { bodies: [], starMats: [] });
+      return;
+    }
+
+    const spawnedBodies: CosmicBody[] = [];
+    const starMats: THREE.ShaderMaterial[] = [];
+    let primaryParentId: string | undefined;
+    let dust: THREE.Points | undefined;
+
+    for (const seed of sec.bodies) {
+      if (shatteredIds.has(seed.id)) continue;
+      const wx = sec.centerX + seed.offsetX;
+      const wy = sec.centerY + seed.offsetY;
+      const wz = sec.centerZ + seed.offsetZ;
+
+      if (seed.category === 'star' || seed.category === 'galaxy') {
+        const coreHex = new THREE.Color(seed.starColor ?? '#fff1c1').getHex();
+        const flareHex = new THREE.Color(seed.starCoronaColor ?? '#ff7043').getHex();
+        const starMat = createSolarShaderMaterial(coreHex, flareHex);
+        starMats.push(starMat);
+        const body = addStarBody({
+          id: seed.id,
+          name: seed.name,
+          subtitle:
+            seed.texKind === 'pulsar'
+              ? 'MILLISECOND PULSAR · MAGNETOSPHERE STROBE'
+              : seed.category === 'galaxy'
+                ? 'EXTRAGALACTIC SPIRAL CLUSTER'
+                : 'NASA EXOPLANET ARCHIVE · PROCEDURAL STAR',
+          pos: [wx, wy, wz],
+          radius: seed.radius,
+          mass: seed.mass,
+          mat: starMat,
+          coronaHex: flareHex,
+          baseHex: coreHex,
+          categoryTag: seed.category === 'galaxy' ? 'galaxy' : 'star',
+        });
+        if (!primaryParentId) primaryParentId = body.id;
+        spawnedBodies.push(body);
+
+        if (seed.category === 'galaxy') {
+          const ptsCount = isSoftwareGl ? 320 : 840;
+          const pArr = new Float32Array(ptsCount * 3);
+          const cArr = new Float32Array(ptsCount * 3);
+          const cTmp = new THREE.Color();
+          for (let i = 0; i < ptsCount; i++) {
+            const arm = i % 2;
+            const r = seed.radius * 0.7 + Math.pow((i + 1) / ptsCount, 0.85) * seed.radius * 4.5;
+            const a = arm * Math.PI + r * 0.00055 + ((i * 37) % 100) * 0.007;
+            pArr[i * 3] = wx + Math.cos(a) * r;
+            pArr[i * 3 + 1] = wy + (Math.sin(i * 1.9) * 0.5) * Math.max(180, seed.radius * 0.45);
+            pArr[i * 3 + 2] = wz + Math.sin(a) * r;
+            cTmp.setHex(r < seed.radius * 2 ? coreHex : flareHex);
+            cArr[i * 3] = cTmp.r;
+            cArr[i * 3 + 1] = cTmp.g;
+            cArr[i * 3 + 2] = cTmp.b;
+          }
+          const pGeo = new THREE.BufferGeometry();
+          pGeo.setAttribute('position', new THREE.BufferAttribute(pArr, 3));
+          pGeo.setAttribute('color', new THREE.BufferAttribute(cArr, 3));
+          dust = new THREE.Points(
+            pGeo,
+            new THREE.PointsMaterial({
+              size: 190,
+              vertexColors: true,
+              transparent: true,
+              opacity: 0.72,
+              depthWrite: false,
+              sizeAttenuation: true,
+            }),
+          );
+          dust.frustumCulled = false;
+          root.add(dust);
+        }
+      } else {
+        const ringColorHex = seed.ringColor ? new THREE.Color(seed.ringColor).getHex() : undefined;
+        const body = addRockyOrPlanet({
+          id: seed.id,
+          name: seed.name,
+          subtitle: 'DEEP-SPACE EXOPLANET ARCHIVE · LANDABLE & CARVABLE',
+          kind: seed.category === 'gas' ? 'gas' : 'rocky',
+          categoryTag: seed.category === 'moon' ? 'moon' : seed.category === 'gas' ? 'gas' : 'planet',
+          isEarth: false,
+          canLand: seed.isLandable,
+          pos: [wx, wy, wz],
+          radius: seed.radius,
+          mass: seed.mass,
+          spinRate: 0.024,
+          tex: seed.texKind === 'jupiter' ? undefined : resolveSeedTex(seed.texKind),
+          mat: seed.texKind === 'jupiter' ? jupiterMat : seed.texKind === 'saturn' ? saturnMat : undefined,
+          baseColorHex: ringColorHex ?? 0x38bdf8,
+          canDestroy: true,
+          atmoColor: ringColorHex ?? (seed.texKind === 'pyros' ? 0xff5722 : 0x38bdf8),
+          parentId: seed.orbitRadius > 0 ? primaryParentId : undefined,
+          orbitA: seed.orbitRadius > 0 ? seed.orbitRadius : 0,
+          orbitEcc: 0.03,
+          orbitIncl: 0.04,
+          orbitAngle: seed.orbitPhase,
+          orbitSpeed: seed.orbitSpeed,
+          orbitColor: ringColorHex ?? 0x38bdf8,
+          ringTex: seed.ringColor ? (seed.texKind === 'saturn' ? saturnRingTex : uranusRingTex) : undefined,
+          ringInner: seed.ringColor ? seed.radius * 1.38 : undefined,
+          ringOuter: seed.ringColor ? seed.radius * 2.25 : undefined,
+        });
+        spawnedBodies.push(body);
+      }
+    }
+
+    loadedSectors.set(key, { bodies: spawnedBodies, dust, starMats });
+  };
+
+  const updateInfiniteSectors = (playerPos: THREE.Vector3) => {
+    const half = COSMIC_SECTOR_SIZE * 0.5;
+    const csx = Math.floor((playerPos.x + half) / COSMIC_SECTOR_SIZE);
+    const csy = Math.floor((playerPos.y + half) / COSMIC_SECTOR_SIZE);
+    const csz = Math.floor((playerPos.z + half) / COSMIC_SECTOR_SIZE);
+    const key = `${csx},${csy},${csz}`;
+    if (key === lastSectorCheckKey) return;
+    lastSectorCheckKey = key;
+
+    for (const [k, entry] of loadedSectors.entries()) {
+      const parts = k.split(',').map((n) => Number.parseInt(n, 10));
+      if (
+        Math.abs(parts[0] - csx) > 2 ||
+        Math.abs(parts[1] - csy) > 2 ||
+        Math.abs(parts[2] - csz) > 2
+      ) {
+        unloadSectorEntry(entry);
+        loadedSectors.delete(k);
+      }
+    }
+
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dz = -1; dz <= 1; dz++) {
+          spawnSectorIfNeeded(csx + dx, csy + dy, csz + dz);
+        }
+      }
+    }
+  };
+
   const restoreAllPlanets = () => {
+    shatteredIds.clear();
+    lastSectorCheckKey = '';
+    for (const entry of loadedSectors.values()) {
+      unloadSectorEntry(entry);
+    }
+    loadedSectors.clear();
     for (const d of debris) {
       root.remove(d.mesh);
       (d.mesh.material as THREE.Material).dispose();
@@ -2535,14 +2797,20 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
     };
   };
 
-  const raycastBodies = (origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number): CosmicRaycastHit | null => {
-    const unitDir = dir.clone().normalize();
+  const raycastBodies = (
+    origin: THREE.Vector3,
+    dir: THREE.Vector3,
+    maxDist: number,
+    radiusScale = 1,
+  ): CosmicRaycastHit | null => {
+    const unitDir = _csV1.copy(dir).normalize();
     let bestHit: CosmicRaycastHit | null = null;
     for (const b of bodies) {
       if (b.shattered) continue;
-      const oc = origin.clone().sub(b.pos);
+      const effR = b.radius * radiusScale;
+      const oc = _csV2.copy(origin).sub(b.pos);
       const bCoef = oc.dot(unitDir);
-      const cCoef = oc.dot(oc) - b.radius * b.radius;
+      const cCoef = oc.dot(oc) - effR * effR;
       const disc = bCoef * bCoef - cCoef;
       if (disc < 0) continue;
       const t = -bCoef - Math.sqrt(disc);
@@ -2555,28 +2823,132 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
     return bestHit;
   };
 
-  const findTargetedStar = (origin: THREE.Vector3, dir: THREE.Vector3): TargetedStarInfo | null => {
-    const u = dir.clone().normalize();
+  const findTargetedWarpTarget = (origin: THREE.Vector3, dir: THREE.Vector3): TargetedStarInfo | null => {
+    const u = _csV1.copy(dir).normalize();
     let best: TargetedStarInfo | null = null;
-    let bestCos = 0.996;
+    let bestCos = 0.985;
+    for (const b of bodies) {
+      if (b.shattered) continue;
+      const toBody = _csV2.copy(b.pos).sub(origin);
+      const dist = toBody.length();
+      if (dist < b.radius + 180 || dist > maxViewDistance * 2.5) continue;
+      const cos = toBody.divideScalar(dist).dot(u);
+      if (cos > bestCos) {
+        bestCos = cos;
+        const cat: SpaceWaypoint['category'] =
+          b.categoryTag ?? (b.kind === 'blackhole' ? 'blackhole' : b.kind === 'star' ? 'star' : b.kind === 'gas' ? 'gas' : 'planet');
+        best = {
+          id: b.id,
+          name: b.name,
+          pos: b.pos.clone(),
+          distance: Math.max(0, Math.round(dist - b.radius)),
+          category: cat,
+        };
+      }
+    }
     for (const st of interactiveStars) {
       if (st.spawnedPlanets) continue;
-      const toStar = st.pos.clone().sub(origin);
+      const toStar = _csV2.copy(st.pos).sub(origin);
       const dist = toStar.length();
-      if (dist < 500 || dist > maxViewDistance) continue;
+      if (dist < 450 || dist > maxViewDistance * 2.5) continue;
       const cos = toStar.divideScalar(dist).dot(u);
       if (cos > bestCos) {
         bestCos = cos;
-        best = { id: st.id, name: st.name, pos: st.pos.clone(), distance: Math.round(dist) };
+        best = { id: st.id, name: st.name, pos: st.pos.clone(), distance: Math.round(dist), category: 'star' };
       }
     }
     return best;
   };
 
+  const findTargetedStar = (origin: THREE.Vector3, dir: THREE.Vector3): TargetedStarInfo | null =>
+    findTargetedWarpTarget(origin, dir);
+
+  const updateStarBloomGlare = (
+    playerPos: THREE.Vector3,
+    bloomIntensity: number,
+  ): { bloomBoost: number; exposureBoost: number } => {
+    let bestGlare = 0;
+    let bestBloomBoost = 0;
+    let bestExposureBoost = 0;
+
+    if (bloomIntensity > 0.01) {
+      for (const b of bodies) {
+        if (b.shattered || b.kind !== 'star') continue;
+        const distSurf = Math.max(0, b.pos.distanceTo(playerPos) - b.radius);
+        const res = computeStarProximityGlare(distSurf, b.radius, bloomIntensity);
+        if (res.glareFactor > bestGlare) bestGlare = res.glareFactor;
+        if (res.bloomStrengthBoost > bestBloomBoost) bestBloomBoost = res.bloomStrengthBoost;
+        if (res.exposureBoost > bestExposureBoost) bestExposureBoost = res.exposureBoost;
+      }
+      for (const st of interactiveStars) {
+        if (st.spawnedPlanets) continue;
+        const distSurf = Math.max(0, st.pos.distanceTo(playerPos) - 240);
+        const res = computeStarProximityGlare(distSurf, 240, bloomIntensity);
+        if (res.glareFactor > bestGlare) bestGlare = res.glareFactor;
+        if (res.bloomStrengthBoost > bestBloomBoost) bestBloomBoost = res.bloomStrengthBoost;
+        if (res.exposureBoost > bestExposureBoost) bestExposureBoost = res.exposureBoost;
+      }
+    }
+
+    solarMat.uniforms.uGlareBoost.value = bestGlare;
+    blueStarMat.uniforms.uGlareBoost.value = bestGlare;
+    goldStarMat.uniforms.uGlareBoost.value = bestGlare;
+    for (const entry of loadedSectors.values()) {
+      for (const sm of entry.starMats) {
+        if (sm.uniforms.uGlareBoost) sm.uniforms.uGlareBoost.value = bestGlare;
+      }
+    }
+    return { bloomBoost: bestBloomBoost, exposureBoost: bestExposureBoost };
+  };
+
+  const getSpaceOptics = (playerPos: THREE.Vector3, elapsed: number): PlanetaryOpticsSpec | null => {
+    let bestPulsarProx = 0;
+    let bestStarHeat = 0;
+    for (const b of bodies) {
+      if (b.shattered) continue;
+      if (b.kind !== 'star') continue;
+      const dist = b.pos.distanceTo(playerPos) - b.radius;
+      const isPulsar = b.name.includes('PULSAR');
+      if (isPulsar) {
+        const reach = b.radius * 7 + 1800;
+        if (dist < reach) {
+          bestPulsarProx = Math.max(bestPulsarProx, 1 - Math.max(0, dist) / reach);
+        }
+      } else {
+        const reach = b.radius * 2.4 + 420;
+        if (dist < reach) {
+          bestStarHeat = Math.max(bestStarHeat, 1 - Math.max(0, dist) / reach);
+        }
+      }
+    }
+    if (bestPulsarProx > 0.02) {
+      const pulse = Math.pow(Math.max(0, Math.sin(elapsed * 26.0)), 8.0) * bestPulsarProx;
+      return {
+        fisheye: 0.14 * bestPulsarProx,
+        hazeColor: '#a855f7',
+        hazeDensity: 0.12 * bestPulsarProx,
+        heatShimmer: 0.18 * bestPulsarProx,
+        chromatic: 0.48 * bestPulsarProx,
+        pulsarStrobe: pulse * 0.72,
+      };
+    }
+    if (bestStarHeat > 0.04) {
+      return {
+        fisheye: 0,
+        hazeColor: '#fb923c',
+        hazeDensity: 0.14 * bestStarHeat,
+        heatShimmer: 0.34 * bestStarHeat,
+        chromatic: 0.1 * bestStarHeat,
+        pulsarStrobe: 0,
+      };
+    }
+    return null;
+  };
+
   const getBlackHoleScreenLensing = (camera: THREE.PerspectiveCamera): BlackHoleLensScreenHole[] => {
     if (!root.visible) return [];
     const results: BlackHoleLensScreenHole[] = [];
-    const tmp = new THREE.Vector3();
+    const tmp = _csV1;
     const fovRad = THREE.MathUtils.degToRad(camera.fov);
     const tanHalf = Math.max(0.1, Math.tan(fovRad * 0.5));
 
@@ -2686,15 +3058,17 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
       if (sx < 40 || sx > width - 40 || sy < 50 || sy > height - 80) continue;
       const dist = Math.max(0, Math.round(distCenter - b.radius));
       const category: SpacePlanetLabel['category'] =
-        b.kind === 'star'
-          ? 'star'
-          : b.kind === 'blackhole'
-            ? 'blackhole'
-            : b.kind === 'gas'
-              ? 'gas'
-              : b.categoryTag === 'moon'
-                ? 'moon'
-                : 'planet';
+        b.categoryTag === 'galaxy'
+          ? 'galaxy'
+          : b.kind === 'star'
+            ? 'star'
+            : b.kind === 'blackhole'
+              ? 'blackhole'
+              : b.kind === 'gas'
+                ? 'gas'
+                : b.categoryTag === 'moon'
+                  ? 'moon'
+                  : 'planet';
       labels.push({
         id: b.id,
         name: b.name,
@@ -2704,6 +3078,7 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
         integrity: Math.round(b.integrity),
         sliced: b.sliced,
         category,
+        isLandable: b.canLand,
       });
     }
     return labels;
@@ -2747,7 +3122,7 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
       if (b.orbitA > 0 && !b.tkDetached) {
         b.orbitAngle += b.orbitSpeed * dt;
         const parent = b.parentId ? getBodyById(b.parentId) : null;
-        const center = parent ? parent.pos : new THREE.Vector3(0, 0, 0);
+        const center = parent ? parent.pos : _csZero;
         if (b.orbitLine && parent) {
           b.orbitLine.position.copy(parent.pos);
         }
@@ -2766,11 +3141,11 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
           if (other === b || other.shattered) continue;
           const dist = b.pos.distanceTo(other.pos);
           if (dist < b.radius + other.radius * 0.92) {
-            const mid = b.pos.clone().lerp(other.pos, 0.5);
+            const mid = _csV1.copy(b.pos).lerp(other.pos, 0.5);
             spawnShockRing(mid, (b.radius + other.radius) * 1.35, 0xff4d6d, 1.4);
             if (other.canDestroy) {
               if (!other.sliced) {
-                const cutNorm = b.vel.clone().cross(new THREE.Vector3(0, 1, 0)).normalize();
+                const cutNorm = _csV2.copy(b.vel).cross(_csUp).normalize();
                 if (cutNorm.lengthSq() < 0.01) cutNorm.set(0, 1, 0);
                 slicePlanetInHalf(other, cutNorm, true);
               } else {
@@ -2789,34 +3164,54 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
 
       if (b.sliced && b.halfA && b.halfB && b.halfVelA && b.halfVelB) {
         b.sliceProgress = Math.min(1, b.sliceProgress + dt * 0.24);
-        if (b.sliceProgress < 0.42) {
-          const drag = Math.exp(-0.22 * dt);
+        if (optimizedDestruction) {
+          if (b.sliceProgress < 0.42) {
+            const drag = Math.exp(-0.22 * dt);
+            b.halfVelA.multiplyScalar(drag);
+            b.halfVelB.multiplyScalar(drag);
+          } else {
+            if (b.implodeTimer < 0) {
+              b.implodeTimer = 2.4;
+              spawnShockRing(b.pos, b.radius * 2.8, 0xfef08a, 1.1);
+            }
+            b.implodeTimer -= dt;
+            const pullStr = (b.radius * 0.65 + 48) * dt;
+            const toCenterA = _csV1.copy(b.halfA.position).negate();
+            const toCenterB = _csV2.copy(b.halfB.position).negate();
+            if (toCenterA.lengthSq() > 0.01) b.halfVelA.addScaledVector(toCenterA.normalize(), pullStr);
+            if (toCenterB.lengthSq() > 0.01) b.halfVelB.addScaledVector(toCenterB.normalize(), pullStr);
+
+            if (!b.imploded && (b.implodeTimer <= 0 || b.halfA.position.distanceToSquared(b.halfB.position) < Math.pow(b.radius * 0.35, 2))) {
+              b.imploded = true;
+              shatterPlanet(b);
+            }
+          }
+          b.halfA.position.addScaledVector(b.halfVelA, dt);
+          b.halfB.position.addScaledVector(b.halfVelB, dt);
+        } else {
+          // Persistent split mode: cleaved halves drift cleanly apart and stay suspended permanently!
+          const maxOffset = b.radius * 1.45;
+          const drag = Math.exp(-0.65 * dt);
           b.halfVelA.multiplyScalar(drag);
           b.halfVelB.multiplyScalar(drag);
-        } else {
-          // Post-cut gravitational implosion phase: both halves accelerate back toward mutual core before supernova shatter!
-          if (b.implodeTimer < 0) {
-            b.implodeTimer = 2.4;
-            spawnShockRing(b.pos, b.radius * 2.8, 0xfef08a, 1.1);
-          }
-          b.implodeTimer -= dt;
-          const pullStr = (b.radius * 0.65 + 48) * dt;
-          const toCenterA = b.halfA.position.clone().negate();
-          const toCenterB = b.halfB.position.clone().negate();
-          if (toCenterA.lengthSq() > 0.01) b.halfVelA.addScaledVector(toCenterA.normalize(), pullStr);
-          if (toCenterB.lengthSq() > 0.01) b.halfVelB.addScaledVector(toCenterB.normalize(), pullStr);
-
-          if (!b.imploded && (b.implodeTimer <= 0 || b.halfA.position.distanceToSquared(b.halfB.position) < Math.pow(b.radius * 0.35, 2))) {
-            b.imploded = true;
-            shatterPlanet(b);
+          if (b.halfA.position.length() < maxOffset) {
+            b.halfA.position.addScaledVector(b.halfVelA, dt);
+            b.halfB.position.addScaledVector(b.halfVelB, dt);
           }
         }
-        b.halfA.position.addScaledVector(b.halfVelA, dt);
-        b.halfB.position.addScaledVector(b.halfVelB, dt);
-        b.halfA.rotation.x += 0.08 * dt;
-        b.halfA.rotation.y += 0.12 * dt;
-        b.halfB.rotation.x -= 0.09 * dt;
-        b.halfB.rotation.z += 0.1 * dt;
+        b.halfA.rotation.x += 0.045 * dt;
+        b.halfA.rotation.y += 0.075 * dt;
+        b.halfB.rotation.x -= 0.05 * dt;
+        b.halfB.rotation.z += 0.065 * dt;
+      }
+    }
+
+    if (playerPos) {
+      updateInfiniteSectors(playerPos);
+    }
+    for (const entry of loadedSectors.values()) {
+      for (const sm of entry.starMats) {
+        if (sm.uniforms.uTime) sm.uniforms.uTime.value = elapsed;
       }
     }
 
@@ -2889,7 +3284,7 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
         const dist = b.pos.distanceTo(mh.pos);
         if (dist < b.radius + 95) {
           if (!b.sliced) {
-            const cutNorm = mh.pos.clone().sub(b.pos).cross(new THREE.Vector3(0, 1, 0)).normalize();
+            const cutNorm = _csV1.copy(mh.pos).sub(b.pos).cross(_csUp).normalize();
             slicePlanetInHalf(b, cutNorm, true);
           } else if (dist < b.radius + 50) {
             shatterPlanet(b);
@@ -2912,10 +3307,10 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
         const dz = b.pos.z - rm.pos.z;
         const dist = Math.hypot(dx, dy, dz) || 1;
         if (dist < b.radius + rm.radius) {
-          const hitPt = rm.pos.clone();
+          const hitPt = _csV1.copy(rm.pos);
           if (b.canDestroy) {
             if (!b.sliced && rm.radius >= 12) {
-              const cutNorm = rm.vel.clone().cross(new THREE.Vector3(0, 1, 0)).normalize();
+              const cutNorm = _csV2.copy(rm.vel).cross(_csUp).normalize();
               slicePlanetInHalf(b, cutNorm, true);
             } else {
               carvePlanetPolygon(b, hitPt, 42, true);
@@ -2997,13 +3392,22 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
     setMaxViewDistance: (dist: number) => {
       maxViewDistance = Math.max(10000, dist);
     },
+    setOptimizedDestruction: (enabled: boolean) => {
+      optimizedDestruction = enabled;
+    },
+    setOnDestructionEvent: (cb: ((ev: CosmicDestructionEvent) => void) | null) => {
+      onDestructionEvent = cb;
+    },
     getEarthSpawnPoint,
     getBodyById,
     getWaypoints,
     getWaypointPosition,
     activateStarSystem,
     findTargetedStar,
+    findTargetedWarpTarget,
     getBlackHoleScreenLensing,
+    updateStarBloomGlare,
+    getSpaceOptics,
     sampleGravityAndCollision,
     raycastBodies,
     carvePlanetPolygon,
@@ -3015,6 +3419,7 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
     telekinesisHoldBody,
     telekinesisThrowBody,
     restoreAllPlanets,
+    getDestroyedBodyIds: () => Array.from(shatteredIds),
     getProjectedLabels,
     update,
     dispose: () => {

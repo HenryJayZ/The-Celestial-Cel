@@ -14,6 +14,7 @@ import {
   MobileControlsMode,
   QualityPreset,
   SaveData,
+  ScreenOrientationMode,
   UpgradeState,
   WeatherType,
 } from '../game/types';
@@ -22,6 +23,7 @@ import {
   computeSpaceRenderDistance,
   formatKeybindLabel,
   getUpgradeCost,
+  isMissionImpossibleDueToDestroyedPlanets,
   LIMIT_BREAK_COST,
   SHADOW_CEL_MISSIONS,
   UPGRADE_CAP_STEP,
@@ -69,7 +71,7 @@ export const PauseOutcomeModal: React.FC<PauseOutcomeModalProps> = ({
         {/* 3 Tabular Stat Tiles */}
         <div className="grid grid-cols-3 gap-2.5 mb-6">
           <div className="villain-panel cut-corner-sm p-3">
-            <div className="font-mono-hud text-[10px] text-[#b8a9d1]">CEL POINTS</div>
+            <div className="font-mono-hud text-[10px] text-[#b8a9d1]">CEL COINS (CC)</div>
             <div className="font-display font-extrabold text-2xl text-white font-mono-hud">
               {hud.chaosPoints.toLocaleString()}
             </div>
@@ -95,7 +97,7 @@ export const PauseOutcomeModal: React.FC<PauseOutcomeModalProps> = ({
                 type="button"
                 data-ui-interactive="true"
                 onClick={onResume}
-                className="cut-corner bg-[#ff244c] hover:bg-[#ff3d61] text-white font-display font-extrabold italic text-xl tracking-[0.14em] py-3 cursor-pointer"
+                className="cel-btn cut-corner bg-[#ff244c] hover:bg-[#ff3d61] text-white font-display font-extrabold italic text-xl tracking-[0.14em] py-3 cursor-pointer"
               >
                 RESUME REIGN
               </button>
@@ -104,7 +106,7 @@ export const PauseOutcomeModal: React.FC<PauseOutcomeModalProps> = ({
                 data-pause-settings="true"
                 data-ui-interactive="true"
                 onClick={onOpenSettings}
-                className="cut-corner-sm bg-[#23183d] hover:bg-[#332258] border border-[#c084fc]/55 text-white font-display font-bold text-lg tracking-[0.14em] py-2.5 cursor-pointer"
+                className="cel-btn cut-corner-sm bg-[#23183d] hover:bg-[#332258] border border-[#c084fc]/55 text-white font-display font-bold text-lg tracking-[0.14em] py-2.5 cursor-pointer"
               >
                 SETTINGS & CONTROLS
               </button>
@@ -113,7 +115,7 @@ export const PauseOutcomeModal: React.FC<PauseOutcomeModalProps> = ({
                   type="button"
                   data-ui-interactive="true"
                   onClick={onOpenMissions}
-                  className="villain-panel cut-corner-sm hover:border-[#c084fc] text-[#ece6f6] font-display font-bold tracking-[0.12em] py-2.5 cursor-pointer"
+                  className="cel-btn villain-panel cut-corner-sm hover:border-[#c084fc] text-[#ece6f6] font-display font-bold tracking-[0.12em] py-2.5 cursor-pointer"
                 >
                   MISSIONS
                 </button>
@@ -121,7 +123,7 @@ export const PauseOutcomeModal: React.FC<PauseOutcomeModalProps> = ({
                   type="button"
                   data-ui-interactive="true"
                   onClick={onTitle}
-                  className="villain-panel cut-corner-sm hover:border-[#c084fc] text-[#ece6f6] font-display font-bold tracking-[0.12em] py-2.5 cursor-pointer"
+                  className="cel-btn villain-panel cut-corner-sm hover:border-[#c084fc] text-[#ece6f6] font-display font-bold tracking-[0.12em] py-2.5 cursor-pointer"
                 >
                   TITLE SCREEN
                 </button>
@@ -137,7 +139,7 @@ export const PauseOutcomeModal: React.FC<PauseOutcomeModalProps> = ({
                 data-checkpoint-btn="true"
                 data-ui-interactive="true"
                 onClick={onRespawnCheckpoint}
-                className="cut-corner bg-[#ff244c] hover:bg-[#ff3d61] text-white font-display font-extrabold italic text-xl tracking-[0.14em] py-3 cursor-pointer shadow-[0_0_24px_rgba(255,36,76,0.45)]"
+                className="cel-btn cut-corner bg-[#ff244c] hover:bg-[#ff3d61] text-white font-display font-extrabold italic text-xl tracking-[0.14em] py-3 cursor-pointer shadow-[0_0_24px_rgba(255,36,76,0.45)]"
               >
                 CHECKPOINT
               </button>
@@ -145,7 +147,7 @@ export const PauseOutcomeModal: React.FC<PauseOutcomeModalProps> = ({
                 type="button"
                 data-ui-interactive="true"
                 onClick={onTitle}
-                className="villain-panel cut-corner-sm hover:border-[#c084fc] text-[#ece6f6] font-display font-bold text-lg tracking-[0.14em] py-2.5 cursor-pointer"
+                className="cel-btn villain-panel cut-corner-sm hover:border-[#c084fc] text-[#ece6f6] font-display font-bold text-lg tracking-[0.14em] py-2.5 cursor-pointer"
               >
                 TITLE SCREEN
               </button>
@@ -159,7 +161,7 @@ export const PauseOutcomeModal: React.FC<PauseOutcomeModalProps> = ({
                 data-start="true"
                 data-ui-interactive="true"
                 onClick={onRespawnCheckpoint}
-                className="cut-corner bg-[#ff244c] hover:bg-[#ff3d61] text-white font-display font-extrabold italic text-xl tracking-[0.14em] py-3 cursor-pointer"
+                className="cel-btn cut-corner bg-[#ff244c] hover:bg-[#ff3d61] text-white font-display font-extrabold italic text-xl tracking-[0.14em] py-3 cursor-pointer"
               >
                 FREE ROAM CITY
               </button>
@@ -167,12 +169,13 @@ export const PauseOutcomeModal: React.FC<PauseOutcomeModalProps> = ({
                 type="button"
                 data-ui-interactive="true"
                 onClick={onTitle}
-                className="villain-panel cut-corner-sm hover:border-[#c084fc] text-[#ece6f6] font-display font-bold text-lg tracking-[0.14em] py-2.5 cursor-pointer"
+                className="cel-btn villain-panel cut-corner-sm hover:border-[#c084fc] text-[#ece6f6] font-display font-bold text-lg tracking-[0.14em] py-2.5 cursor-pointer"
               >
                 TITLE SCREEN
               </button>
             </>
           )}
+          </div>
         </div>
       </div>
     </div>
@@ -188,6 +191,8 @@ interface MissionsUpgradesModalProps {
   save: SaveData;
   villainArc: HudSnapshot['villainArc'];
   dailyBounties: DailyBountyState;
+  destroyedBodyIds: string[];
+  onRestorePlanets: () => void;
   onSelectMission: (id: string, teleport?: boolean) => void;
   onSelectVillainMission: (chapter: number) => void;
   onWarpToSingularityBoss: () => void;
@@ -216,6 +221,8 @@ export const MissionsUpgradesModal: React.FC<MissionsUpgradesModalProps> = ({
   save,
   villainArc,
   dailyBounties,
+  destroyedBodyIds,
+  onRestorePlanets,
   onSelectMission,
   onSelectVillainMission,
   onWarpToSingularityBoss,
@@ -235,6 +242,7 @@ export const MissionsUpgradesModal: React.FC<MissionsUpgradesModalProps> = ({
     (t) => !t.claimed && t.progress >= t.target,
   ).length;
   const claimedBountiesCount = dailyBounties.tasks.filter((t) => t.claimed).length;
+  const earthDestroyed = isMissionImpossibleDueToDestroyedPlanets(destroyedBodyIds, 'earth');
 
   const actFilters: ReadonlyArray<{ id: 0 | 1 | 2 | 3 | 4 | 5; label: string }> = [
     { id: 0, label: `ALL (${missions.length})` },
@@ -263,57 +271,80 @@ export const MissionsUpgradesModal: React.FC<MissionsUpgradesModalProps> = ({
     { key: 'bioDevastation', name: 'WHIP, SMASH & THORNS', desc: '+25% Whip, Smash & Thorns power per tier' },
   ];
 
+  const renderImpossibleStamp = () => (
+    <span
+      data-mission-impossible="true"
+      className="inline-block border-2 border-[#ff244c] bg-[#2a040d]/95 px-2 py-0.5 font-display font-extrabold italic text-xs tracking-[0.2em] text-[#ff244c] uppercase -rotate-6 shadow-[0_0_12px_rgba(255,36,76,0.45)]"
+    >
+      IMPOSSIBLE
+    </span>
+  );
+
   return (
     <div
       data-modal-backdrop="missions"
       onClick={onClose}
-      className="fixed inset-0 z-40 flex items-center justify-center bg-black/78 p-4"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-black/78 p-3 sm:p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="villain-panel cut-corner w-full max-w-4xl max-h-[88vh] flex flex-col overflow-hidden p-5 sm:p-6"
+        className="villain-panel cut-corner w-full max-w-5xl max-h-[92vh] sm:max-h-[88vh] flex flex-col overflow-hidden p-4 sm:p-6 [@media(max-height:500px)]:p-3"
       >
-        {/* Pinned Top Header with Always-Visible Top-Right CLOSE Button */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3 mb-4 shrink-0">
+        {/* Pinned Top Header with Always-Visible Top-Right DONE Button */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5 mb-3 shrink-0">
           <div>
             <div className="font-mono-hud text-[10px] tracking-[0.22em] text-[#ff8fa3]">
-              THE CELESTIAL CEL · 5-ISLAND COMMAND CENTER
+              THE CELESTIAL CEL · COMMAND CENTER
             </div>
-            <h2 className="font-display font-extrabold italic text-2xl sm:text-3xl tracking-[0.08em] text-white">
-              STORY CONQUESTS, SIDE QUESTS &amp; POWERS
+            <h2 className="font-display font-extrabold italic text-xl sm:text-3xl tracking-[0.08em] text-white">
+              MISSIONS, BOUNTIES &amp; POWERS
             </h2>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
+            {destroyedBodyIds.length > 0 && (
+              <button
+                type="button"
+                data-restore-cosmos-modal="true"
+                data-ui-interactive="true"
+                onClick={onRestorePlanets}
+                className="cel-btn cut-corner-sm bg-[#0891b2] hover:bg-[#06b6d4] px-3 py-1.5 font-mono-hud text-[11px] font-bold text-white uppercase cursor-pointer"
+              >
+                RESTORE COSMOS
+              </button>
+            )}
             <div className="villain-panel-crimson cut-corner-sm px-3 py-1.5 font-mono-hud text-xs font-bold text-[#fde68a]">
-              {save.chaosPoints.toLocaleString()} CEL POINTS (CP)
+              {save.chaosPoints.toLocaleString()} CC
             </div>
             <button
               type="button"
               data-ui-interactive="true"
               onClick={onClose}
-              className="cut-corner-sm bg-[#ff244c] hover:bg-[#ff3d61] px-4 py-1.5 font-mono-hud text-xs font-bold text-white cursor-pointer"
+              className="cel-btn cut-corner-sm bg-[#ff244c] hover:bg-[#ff3d61] px-4 py-1.5 font-mono-hud text-xs font-bold text-white cursor-pointer"
             >
               DONE
             </button>
           </div>
         </div>
 
-        {/* Clean 4-Tab Switcher */}
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-3 shrink-0" role="tablist">
-          <div className="flex flex-wrap items-center gap-2">
+        {/* Left Sidebar + Right Content Panel */}
+        <div className="flex flex-col sm:flex-row flex-1 min-h-0 gap-3 sm:gap-4">
+          <div
+            className="sm:w-48 md:w-52 shrink-0 flex flex-row sm:flex-col gap-1.5 overflow-x-auto sm:overflow-y-auto border-b sm:border-b-0 sm:border-r border-white/10 pb-2 sm:pb-0 sm:pr-3"
+            role="tablist"
+          >
             <button
               type="button"
               role="tab"
               aria-selected={tab === 'story'}
               data-ui-interactive="true"
               onClick={() => setTab('story')}
-              className={`cut-corner-sm px-3.5 py-2 font-mono-hud text-xs font-bold tracking-wider cursor-pointer ${
+              className={`cel-btn cut-corner-sm px-3 py-2 font-mono-hud text-[11px] font-bold tracking-wider text-left whitespace-nowrap sm:whitespace-normal cursor-pointer shrink-0 ${
                 tab === 'story'
                   ? 'bg-[#ff244c] text-white'
                   : 'bg-[#171229] text-[#c7bddb] hover:text-white border border-white/10'
               }`}
             >
-              STORY CAMPAIGN ({missions.length})
+              STORY ({missions.length})
             </button>
             <button
               type="button"
@@ -322,7 +353,7 @@ export const MissionsUpgradesModal: React.FC<MissionsUpgradesModalProps> = ({
               data-villain-arc-tab="true"
               data-ui-interactive="true"
               onClick={() => setTab('villain')}
-              className={`cut-corner-sm px-3.5 py-2 font-mono-hud text-xs font-bold tracking-wider cursor-pointer ${
+              className={`cel-btn cut-corner-sm px-3 py-2 font-mono-hud text-[11px] font-bold tracking-wider text-left whitespace-nowrap sm:whitespace-normal cursor-pointer shrink-0 ${
                 tab === 'villain'
                   ? 'bg-gradient-to-r from-[#be123c] to-[#7e22ce] text-white shadow-[0_0_16px_rgba(190,18,60,0.45)]'
                   : 'bg-[#171229] text-[#fda4af] hover:text-white border border-[#ff244c]/30'
@@ -337,16 +368,16 @@ export const MissionsUpgradesModal: React.FC<MissionsUpgradesModalProps> = ({
               data-daily-bounties-tab="true"
               data-ui-interactive="true"
               onClick={() => setTab('bounties')}
-              className={`cut-corner-sm px-3.5 py-2 font-mono-hud text-xs font-bold tracking-wider cursor-pointer flex items-center gap-1.5 ${
+              className={`cel-btn cut-corner-sm px-3 py-2 font-mono-hud text-[11px] font-bold tracking-wider text-left whitespace-nowrap sm:whitespace-normal cursor-pointer flex items-center justify-between gap-1.5 shrink-0 ${
                 tab === 'bounties'
                   ? 'bg-[#d97706] text-white shadow-[0_0_16px_rgba(217,119,6,0.45)]'
                   : 'bg-[#171229] text-[#fde68a] hover:text-white border border-[#f59e0b]/35'
               }`}
             >
-              <span>DAILY BOUNTIES ({claimedBountiesCount}/{dailyBounties.tasks.length})</span>
+              <span>BOUNTIES ({claimedBountiesCount}/{dailyBounties.tasks.length})</span>
               {readyBountiesCount > 0 && (
                 <span className="bg-[#ff244c] text-white px-1.5 py-0.5 text-[9px] leading-none font-bold">
-                  {readyBountiesCount} READY
+                  {readyBountiesCount}
                 </span>
               )}
             </button>
@@ -356,7 +387,7 @@ export const MissionsUpgradesModal: React.FC<MissionsUpgradesModalProps> = ({
               aria-selected={tab === 'quests'}
               data-ui-interactive="true"
               onClick={() => setTab('quests')}
-              className={`cut-corner-sm px-3.5 py-2 font-mono-hud text-xs font-bold tracking-wider cursor-pointer ${
+              className={`cel-btn cut-corner-sm px-3 py-2 font-mono-hud text-[11px] font-bold tracking-wider text-left whitespace-nowrap sm:whitespace-normal cursor-pointer shrink-0 ${
                 tab === 'quests'
                   ? 'bg-[#0891b2] text-white'
                   : 'bg-[#171229] text-[#c7bddb] hover:text-white border border-white/10'
@@ -370,489 +401,556 @@ export const MissionsUpgradesModal: React.FC<MissionsUpgradesModalProps> = ({
               aria-selected={tab === 'upgrades'}
               data-ui-interactive="true"
               onClick={() => setTab('upgrades')}
-              className={`cut-corner-sm px-3.5 py-2 font-mono-hud text-xs font-bold tracking-wider cursor-pointer ${
+              className={`cel-btn cut-corner-sm px-3 py-2 font-mono-hud text-[11px] font-bold tracking-wider text-left whitespace-nowrap sm:whitespace-normal cursor-pointer shrink-0 ${
                 tab === 'upgrades'
                   ? 'bg-[#9333ea] text-white'
                   : 'bg-[#171229] text-[#c7bddb] hover:text-white border border-white/10'
               }`}
             >
-              POWERS & FAST TRAVEL
+              POWERS &amp; TRAVEL
             </button>
-          </div>
-          <div className="font-mono-hud text-[11px] font-bold tracking-wider text-[#c084fc]">
-            {tab === 'villain'
-              ? `${villainArc.completedCount}/${villainArc.totalChapters} DARK CHAPTERS`
-              : tab === 'bounties'
-                ? `${claimedBountiesCount}/${dailyBounties.tasks.length} CLAIMED · ${dailyBounties.dateKey}`
-                : `${completedCount}/${missions.length} CONQUERED`}
-          </div>
-        </div>
 
-        {/* Act Filter Bar for 50-Chapter Campaign */}
-        {tab === 'story' && (
-          <div className="flex flex-wrap items-center gap-1.5 mb-3 shrink-0">
-            {actFilters.map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                data-ui-interactive="true"
-                onClick={() => setActFilter(f.id)}
-                className={`cut-corner-sm px-2.5 py-1 font-mono-hud text-[10px] font-bold tracking-wider cursor-pointer transition-colors ${
-                  actFilter === f.id
-                    ? 'bg-[#c084fc] text-[#090612]'
-                    : 'bg-[#151026] text-[#c7bddb] hover:text-white border border-white/10'
-                }`}
-              >
-                {f.label}
-              </button>
-            ))}
+            <div className="hidden sm:block mt-auto pt-3 border-t border-white/10 font-mono-hud text-[10px] font-bold tracking-wider text-[#c084fc] space-y-1">
+              <div>{completedCount}/{missions.length} CONQUERED</div>
+              <div>{villainArc.completedCount}/{villainArc.totalChapters} DARK CH.</div>
+              <div className="text-[#fde68a]">{save.chaosPoints.toLocaleString()} CEL COINS</div>
+            </div>
           </div>
-        )}
 
-        {/* Scrollable Tab Body */}
-        <div className="overflow-y-auto pr-1 flex-1">
-          {tab === 'story' && (
-            <div className="grid md:grid-cols-2 gap-3">
-              {visibleMissions.map((m) => {
-                const isActive = m.id === activeMissionId;
-                return (
-                  <div
-                    key={m.id}
-                    className={`cut-corner-sm p-3.5 border flex flex-col justify-between ${
-                      isActive
-                        ? 'bg-[#2a0c1b] border-[#ff3b5c]'
-                        : 'bg-[#120e21] border-white/10'
+          <div className="flex-1 min-w-0 flex flex-col min-h-0 overflow-hidden">
+            {/* Act Filter Bar for 55-Chapter Campaign */}
+            {tab === 'story' && (
+              <div className="flex flex-wrap items-center gap-1.5 mb-2.5 shrink-0">
+                {actFilters.map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    data-ui-interactive="true"
+                    onClick={() => setActFilter(f.id)}
+                    className={`cel-btn cut-corner-sm px-2.5 py-1 font-mono-hud text-[10px] font-bold tracking-wider cursor-pointer ${
+                      actFilter === f.id
+                        ? 'bg-[#c084fc] text-[#090612]'
+                        : 'bg-[#151026] text-[#c7bddb] hover:text-white border border-white/10'
                     }`}
                   >
-                    <div>
-                      <div className="flex items-center justify-between gap-2 mb-1">
-                        <span className="font-mono-hud text-[10px] tracking-[0.16em] text-[#c084fc] uppercase">
-                          CHAPTER {m.chapter} · {m.district}
-                        </span>
-                        <span className="font-mono-hud text-[10px] font-bold text-[#fde68a]">
-                          {m.completed ? 'CONQUERED' : `+${m.rewardScore.toLocaleString()} PTS`}
-                        </span>
-                      </div>
-                      <div className="font-display font-bold text-xl text-white leading-tight">
-                        {m.title}
-                      </div>
-                      <p className="text-[11px] italic text-[#d8c9f0] mt-1 leading-relaxed">
-                        {m.storyLog}
-                      </p>
-                      <div className="mt-2 bg-black/45 border border-[#ff5c7c]/35 px-2.5 py-1 font-mono-hud text-[10px] text-[#ff9bb0]">
-                        INTEL: {m.weaknessHint}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2 mt-3">
-                      <button
-                        type="button"
-                        data-ui-interactive="true"
-                        onClick={() => {
-                          onSelectMission(m.id, false);
-                          onClose();
-                        }}
-                        className="cut-corner-sm bg-[#2b1e42] hover:bg-[#3c2a5c] text-white font-mono-hud text-[10px] font-bold tracking-wider px-3 py-1.5 cursor-pointer"
-                      >
-                        {isActive ? 'TRACKING BEACON' : 'SET WAYPOINT'}
-                      </button>
-                      <button
-                        type="button"
-                        data-ui-interactive="true"
-                        onClick={() => {
-                          onSelectMission(m.id, true);
-                          onClose();
-                        }}
-                        className="cut-corner-sm bg-[#ff244c] hover:bg-[#ff3d61] text-white font-mono-hud text-[10px] font-bold tracking-wider px-3.5 py-1.5 cursor-pointer"
-                      >
-                        WARP & FIGHT {m.bossName}
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {tab === 'villain' && (
-            <div className="space-y-3">
-              {/* Active Dark Cel Arc Header Banner + Ch.45 Singularity Boss Direct Launch */}
-              <div className="cut-corner-sm bg-gradient-to-r from-[#28091b] via-[#1c0c2e] to-[#0f162e] border border-[#ff244c]/60 p-4 flex flex-wrap items-center justify-between gap-3">
-                <div className="min-w-0 flex-1">
-                  <div className="font-mono-hud text-[10px] tracking-[0.2em] text-[#ff8fa3] uppercase">
-                    DARK CEL · POST-ASCENSION CAMPAIGN (CH. {villainArc.chapter} / {villainArc.totalChapters})
-                  </div>
-                  <div className="font-display font-extrabold italic text-xl sm:text-2xl text-white">
-                    {villainArc.title}
-                  </div>
-                  <p className="text-xs text-[#e9d5ff] mt-0.5">{villainArc.objective}</p>
-                  <div className="mt-2 flex items-center gap-2 max-w-md">
-                    <div className="flex-1 h-2 bg-black/75 overflow-hidden border border-white/15">
-                      <div
-                        className="h-full bg-gradient-to-r from-[#ff244c] to-[#c084fc]"
-                        style={{
-                          width: `${Math.min(100, (villainArc.progress / Math.max(1, villainArc.target)) * 100)}%`,
-                        }}
-                      />
-                    </div>
-                    <span className="font-mono-hud text-[10px] font-bold text-[#fde68a]">
-                      {villainArc.progress}/{villainArc.target}
-                    </span>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  data-warp-singularity="true"
-                  data-ui-interactive="true"
-                  onClick={() => {
-                    onWarpToSingularityBoss();
-                    onClose();
-                  }}
-                  className="cut-corner-sm bg-gradient-to-r from-[#be123c] to-[#7e22ce] hover:brightness-115 border border-[#fda4af]/60 px-4 py-2.5 font-mono-hud text-[11px] font-bold tracking-[0.14em] text-white uppercase cursor-pointer shrink-0 shadow-[0_0_20px_rgba(190,18,60,0.45)]"
-                >
-                  CH.45: ENTER SINGULARITY FINALE
-                </button>
+                    {f.label}
+                  </button>
+                ))}
               </div>
+            )}
 
-              <div className="grid md:grid-cols-2 gap-3">
-                {SHADOW_CEL_MISSIONS.map((vm) => {
-                  const isCurrent = villainArc.chapter === vm.chapter;
-                  const isDone = (save.villainCompletedMissions ?? []).includes(vm.id);
-                  const isFinale = vm.kind === 'singularity_boss';
-                  return (
-                    <div
-                      key={vm.id}
-                      className={`cut-corner-sm p-3.5 border flex flex-col justify-between ${
-                        isFinale
-                          ? 'bg-[#2a071b] border-[#ff244c]/80'
-                          : isCurrent
-                            ? 'bg-[#211033] border-[#c084fc]'
-                            : 'bg-[#120e21] border-white/10'
-                      }`}
-                    >
-                      <div>
-                        <div className="flex items-center justify-between gap-2 mb-1">
-                          <span className="font-mono-hud text-[10px] tracking-[0.16em] text-[#ff8fa3] uppercase">
-                            {isFinale ? 'GRAND FINALE · CH.45' : `DARK CHAPTER ${vm.chapter}`}
-                          </span>
-                          <span className="font-mono-hud text-[10px] font-bold text-[#fde68a]">
-                            {isDone ? 'CONQUERED' : `+${vm.rewardCp.toLocaleString()} CP`}
-                          </span>
-                        </div>
-                        <div className="font-display font-bold text-lg sm:text-xl text-white leading-tight">
-                          {vm.title}
-                        </div>
-                        <p className="text-[11px] text-[#d8c9f0] mt-1 leading-relaxed">{vm.objective}</p>
-                      </div>
-                      <div className="flex items-center justify-between gap-2 mt-3">
-                        <span className="font-mono-hud text-[9.5px] text-[#a5b4fc] uppercase">
-                          {vm.kind.replace('_', ' ')}
-                        </span>
-                        <button
-                          type="button"
-                          data-villain-chapter={vm.chapter}
-                          data-ui-interactive="true"
-                          onClick={() => {
-                            onSelectVillainMission(vm.chapter);
-                            onClose();
-                          }}
-                          className={`cut-corner-sm px-3.5 py-1.5 font-mono-hud text-[10px] font-bold tracking-wider uppercase cursor-pointer ${
-                            isFinale
-                              ? 'bg-[#ff244c] hover:bg-[#ff3d61] text-white'
-                              : isCurrent
-                                ? 'bg-[#a855f7] text-white'
-                                : 'bg-[#2b1e42] hover:bg-[#3c2a5c] text-white'
-                          }`}
-                        >
-                          {isFinale ? 'CHALLENGE SINGULARITY' : isCurrent ? 'ACTIVE CHAPTER' : 'LAUNCH CHAPTER'}
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {tab === 'bounties' && (
-            <div className="space-y-3" data-daily-bounties-panel="true">
-              <div className="cut-corner-sm bg-gradient-to-r from-[#241608] via-[#1c1026] to-[#12162e] border border-[#f59e0b]/45 p-4 flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <div className="font-mono-hud text-[10px] tracking-[0.2em] text-[#fde68a] uppercase">
-                    HORIZON CITY DEMOLITION SYNDICATE · {dailyBounties.dateKey}
-                  </div>
-                  <div className="font-display font-extrabold italic text-xl sm:text-2xl text-white">
-                    DAILY DISTRICT DEMOLITION BOUNTIES
-                  </div>
-                  <p className="text-xs text-[#d8c9f0] mt-0.5">
-                    Smash target buildings, street props, or vehicles in the assigned Horizon City district to claim bonus Cel Points (CP).
-                  </p>
-                </div>
-                <div className="font-mono-hud text-[11px] font-bold tracking-wider text-[#fde68a]">
-                  {claimedBountiesCount}/{dailyBounties.tasks.length} CONTRACTS COMPLETED
-                </div>
-              </div>
-
-              <div className="grid md:grid-cols-3 gap-3">
-                {dailyBounties.tasks.map((b) => {
-                  const isReady = !b.claimed && b.progress >= b.target;
-                  const pct = Math.min(100, (b.progress / Math.max(1, b.target)) * 100);
-                  return (
-                    <div
-                      key={b.id}
-                      data-bounty-card={b.id}
-                      className={`cut-corner-sm p-4 border flex flex-col justify-between ${
-                        b.claimed
-                          ? 'bg-[#0e1a18] border-[#10b981]/45'
-                          : isReady
-                            ? 'bg-[#2a170b] border-[#f59e0b]'
-                            : 'bg-[#120e21] border-white/10'
-                      }`}
-                    >
-                      <div>
-                        <div className="flex items-start justify-between gap-2 mb-1.5">
-                          <span className="font-mono-hud text-[9.5px] tracking-[0.12em] text-[#7dd3fc] uppercase">
-                            {b.district} · {b.category.toUpperCase()}
-                          </span>
-                          <span className="font-mono-hud text-[10px] font-bold text-[#fde68a] shrink-0 whitespace-nowrap">
-                            +{b.rewardCp.toLocaleString()} CP
-                          </span>
-                        </div>
-                        <div className="font-display font-bold text-xl text-white leading-tight">
-                          {b.title}
-                        </div>
-                        <p className="text-xs text-[#bfb5d4] mt-1 leading-relaxed">
-                          {b.description}
-                        </p>
-                        <div className="mt-3 flex items-center gap-2">
-                          <div className="flex-1 h-2 bg-black/75 overflow-hidden border border-white/15">
-                            <div
-                              className={`h-full transition-all duration-150 ${
-                                b.claimed
-                                  ? 'bg-[#10b981]'
-                                  : isReady
-                                    ? 'bg-[#fbbf24]'
-                                    : 'bg-gradient-to-r from-[#ff244c] to-[#f59e0b]'
-                              }`}
-                              style={{ width: `${pct}%` }}
-                            />
-                          </div>
-                          <span className="font-mono-hud text-[10px] font-bold text-white">
-                            {b.progress}/{b.target}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-2 mt-4">
-                        <button
-                          type="button"
-                          data-bounty-warp={b.id}
-                          data-ui-interactive="true"
-                          onClick={() => {
-                            onTeleportDistrict(b.district);
-                            onClose();
-                          }}
-                          className="cut-corner-sm bg-[#2b1e42] hover:bg-[#3c2a5c] text-white font-mono-hud text-[10px] font-bold tracking-wider px-3 py-1.5 cursor-pointer"
-                        >
-                          WARP TO DISTRICT
-                        </button>
-                        {b.claimed ? (
-                          <span
-                            data-bounty-claimed={b.id}
-                            className="cut-corner-sm bg-[#10b981]/20 border border-[#10b981]/50 px-3 py-1.5 font-mono-hud text-[10px] font-bold tracking-wider text-[#6ee7b7] uppercase"
-                          >
-                            CLAIMED
-                          </span>
-                        ) : isReady ? (
-                          <button
-                            type="button"
-                            data-claim-bounty={b.id}
-                            data-ui-interactive="true"
-                            onClick={() => onClaimDailyBounty(b.id)}
-                            className="cut-corner-sm bg-gradient-to-r from-[#d97706] to-[#f59e0b] hover:brightness-110 text-white font-mono-hud text-[10px] font-bold tracking-wider px-3 py-1.5 cursor-pointer"
-                          >
-                            CLAIM +{b.rewardCp.toLocaleString()} CP
-                          </button>
-                        ) : (
-                          <span className="font-mono-hud text-[10px] font-bold text-[#9c91b2] uppercase">
-                            {Math.max(0, b.target - b.progress)} LEFT
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {tab === 'quests' && (
-            <div className="grid md:grid-cols-2 gap-3">
-              {miniTasks.map((t) => {
-                const isActive = t.id === activeMiniTaskId;
-                return (
-                  <div
-                    key={t.id}
-                    className={`cut-corner-sm p-3.5 border flex flex-col justify-between ${
-                      isActive
-                        ? 'bg-[#0a2333] border-[#22d3ee]'
-                        : 'bg-[#120e21] border-white/10'
-                    }`}
-                  >
-                    <div>
-                      <div className="flex items-center justify-between gap-2 mb-1">
-                        <span className="font-mono-hud text-[10px] tracking-[0.16em] text-[#67e8f9] uppercase">
-                          {t.district} · {t.kind.toUpperCase()}
-                        </span>
-                        <span className="font-mono-hud text-[10px] text-[#fde68a]">
-                          {t.bestTimeSec !== null
-                            ? `BEST ${t.bestTimeSec.toFixed(1)}s`
-                            : 'UNPLAYED'}
-                        </span>
-                      </div>
-                      <div className="font-display font-bold text-xl text-white leading-tight">
-                        {t.title}
-                      </div>
-                      <p className="text-xs text-[#bfb5d4] mt-1 leading-relaxed">{t.description}</p>
-                    </div>
-                    <div className="flex items-center justify-between gap-2 mt-3">
-                      <span className="font-mono-hud text-[10px] text-[#a5b4fc]">
-                        {t.bestScore > 0 ? `HIGH SCORE: ${t.bestScore.toLocaleString()}` : 'REPLAYABLE · -1 STAR'}
-                      </span>
-                      <button
-                        type="button"
-                        data-ui-interactive="true"
-                        onClick={() => {
-                          onStartMiniTask(t.id);
-                          onClose();
-                        }}
-                        className="cut-corner-sm bg-[#0891b2] hover:bg-[#06b6d4] text-white font-mono-hud text-[11px] font-bold tracking-wider px-3.5 py-1.5 cursor-pointer"
-                      >
-                        {isActive ? 'RESTART QUEST' : 'LAUNCH QUEST'}
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {tab === 'upgrades' && (
-            <div className="grid md:grid-cols-2 gap-5">
-              <div>
-                <h3 className="font-mono-hud text-xs tracking-[0.2em] text-[#c4b5fd] uppercase mb-3">
-                  EVOLVE APEX POWERS
-                </h3>
-                <div className="flex flex-col gap-2.5">
-                  {upgradeDefs.map((u) => {
-                    const lvl = save.upgrades[u.key];
-                    const cost = getUpgradeCost(lvl);
-                    const maxed = lvl >= upgradeCap;
-                    const canAfford = save.chaosPoints >= cost;
-                    const fillPct = Math.min(100, (lvl / Math.max(1, upgradeCap)) * 100);
+            {/* Scrollable Tab Body */}
+            <div className="overflow-y-auto pr-1 flex-1">
+              {tab === 'story' && (
+                <div className="grid md:grid-cols-2 gap-3">
+                  {visibleMissions.map((m) => {
+                    const isActive = m.id === activeMissionId;
+                    const impossible = !m.completed && earthDestroyed;
                     return (
-                      <div key={u.key} className="bg-[#120e21] border border-white/10 cut-corner-sm p-3.5">
-                        <div className="flex items-center justify-between mb-1">
-                          <span className="font-display font-bold text-lg tracking-wider text-white">
-                            {u.name}
-                          </span>
-                          <span className="font-mono-hud text-xs text-[#c084fc]">
-                            TIER {lvl}/{upgradeCap}
-                          </span>
-                        </div>
-                        <p className="text-xs text-[#b5aac9] mb-2.5">{u.desc}</p>
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex-1 max-w-[160px] h-2 bg-white/15 overflow-hidden">
-                            <div
-                              className="h-full bg-gradient-to-r from-[#a855f7] to-[#ff244c] transition-all duration-150"
-                              style={{ width: `${fillPct}%` }}
-                            />
+                      <div
+                        key={m.id}
+                        className={`relative cut-corner-sm p-3.5 border flex flex-col justify-between ${
+                          impossible
+                            ? 'bg-[#1b080e] border-[#ff244c]/70'
+                            : isActive
+                              ? 'bg-[#2a0c1b] border-[#ff3b5c]'
+                              : 'bg-[#120e21] border-white/10'
+                        }`}
+                      >
+                        <div>
+                          <div className="flex items-center justify-between gap-2 mb-1">
+                            <span className="font-mono-hud text-[10px] tracking-[0.16em] text-[#c084fc] uppercase">
+                              CHAPTER {m.chapter} · {m.district}
+                            </span>
+                            <div className="flex items-center gap-2">
+                              {impossible && renderImpossibleStamp()}
+                              <span className="font-mono-hud text-[10px] font-bold text-[#fde68a]">
+                                {m.completed ? 'CONQUERED' : `+${m.rewardScore.toLocaleString()} CC`}
+                              </span>
+                            </div>
                           </div>
-                          <button
-                            type="button"
-                            disabled={maxed || !canAfford}
-                            data-ui-interactive="true"
-                            onClick={() => onBuyUpgrade(u.key)}
-                            className={`cut-corner-sm px-3 py-1 font-mono-hud text-[11px] font-bold tracking-wider ${
-                              maxed
-                                ? 'bg-white/10 text-[#9c91b2] cursor-default'
-                                : canAfford
-                                  ? 'bg-[#a855f7] hover:bg-[#b96eff] text-white cursor-pointer'
-                                  : 'bg-white/10 text-[#867c9c] cursor-not-allowed'
-                            }`}
-                          >
-                            {maxed ? 'CAP REACHED' : `EVOLVE (${cost.toLocaleString()} CP)`}
-                          </button>
+                          <div className="font-display font-bold text-xl text-white leading-tight">
+                            {m.title}
+                          </div>
+                          <p className="text-[11px] italic text-[#d8c9f0] mt-1 leading-relaxed">
+                            {m.storyLog}
+                          </p>
+                          <div className="mt-2 bg-black/45 border border-[#ff5c7c]/35 px-2.5 py-1 font-mono-hud text-[10px] text-[#ff9bb0]">
+                            INTEL: {m.weaknessHint}
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 mt-3">
+                          {impossible ? (
+                            <button
+                              type="button"
+                              data-ui-interactive="true"
+                              onClick={onRestorePlanets}
+                              className="cel-btn cut-corner-sm bg-[#0891b2] hover:bg-[#06b6d4] text-white font-mono-hud text-[10px] font-bold tracking-wider px-3.5 py-1.5 cursor-pointer"
+                            >
+                              RESTORE EARTH TO PLAY
+                            </button>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                data-ui-interactive="true"
+                                onClick={() => {
+                                  onSelectMission(m.id, false);
+                                  onClose();
+                                }}
+                                className="cel-btn cut-corner-sm bg-[#2b1e42] hover:bg-[#3c2a5c] text-white font-mono-hud text-[10px] font-bold tracking-wider px-3 py-1.5 cursor-pointer"
+                              >
+                                {isActive ? 'TRACKING BEACON' : 'SET WAYPOINT'}
+                              </button>
+                              <button
+                                type="button"
+                                data-ui-interactive="true"
+                                onClick={() => {
+                                  onSelectMission(m.id, true);
+                                  onClose();
+                                }}
+                                className="cel-btn cut-corner-sm bg-[#ff244c] hover:bg-[#ff3d61] text-white font-mono-hud text-[10px] font-bold tracking-wider px-3.5 py-1.5 cursor-pointer"
+                              >
+                                WARP &amp; FIGHT {m.bossName}
+                              </button>
+                            </>
+                          )}
                         </div>
                       </div>
                     );
                   })}
+                </div>
+              )}
 
-                  {/* Infinite Limit Break (+7 Max Tier Cap for 150,000 Cel Points!) */}
-                  <div className="bg-[#1e0b24] border border-[#fbbf24]/55 cut-corner-sm p-3.5">
-                    <div className="flex items-center justify-between gap-2 mb-1">
-                      <span className="font-display font-extrabold italic text-lg tracking-wider text-[#fde68a]">
-                        LIMIT BREAK (+{UPGRADE_CAP_STEP} TIER CAP)
-                      </span>
-                      <span className="font-mono-hud text-[10px] font-bold text-[#ff8fa3]">
-                        CAP: {upgradeCap} → {upgradeCap + UPGRADE_CAP_STEP}
-                      </span>
+              {tab === 'villain' && (
+                <div className="space-y-3">
+                  {/* Active Dark Cel Arc Header Banner + Ch.45 Singularity Boss Direct Launch */}
+                  <div className="cut-corner-sm bg-gradient-to-r from-[#28091b] via-[#1c0c2e] to-[#0f162e] border border-[#ff244c]/60 p-4 flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <div className="font-mono-hud text-[10px] tracking-[0.2em] text-[#ff8fa3] uppercase">
+                        DARK CEL · POST-ASCENSION CAMPAIGN (CH. {villainArc.chapter} / {villainArc.totalChapters})
+                      </div>
+                      <div className="font-display font-extrabold italic text-xl sm:text-2xl text-white">
+                        {villainArc.title}
+                      </div>
+                      <p className="text-xs text-[#e9d5ff] mt-0.5">{villainArc.objective}</p>
+                      <div className="mt-2 flex items-center gap-2 max-w-md">
+                        <div className="flex-1 h-2 bg-black/75 overflow-hidden border border-white/15">
+                          <div
+                            className="h-full bg-gradient-to-r from-[#ff244c] to-[#c084fc]"
+                            style={{
+                              width: `${Math.min(100, (villainArc.progress / Math.max(1, villainArc.target)) * 100)}%`,
+                            }}
+                          />
+                        </div>
+                        <span className="font-mono-hud text-[10px] font-bold text-[#fde68a]">
+                          {villainArc.progress}/{villainArc.target}
+                        </span>
+                      </div>
                     </div>
-                    <p className="text-[11px] text-[#e9d5ff] mb-2.5">
-                      Permanently unlock +{UPGRADE_CAP_STEP} extra tiers for EVERY power track — repeatable forever for infinite Cel scaling!
-                    </p>
                     <button
                       type="button"
-                      disabled={!canAffordLimitBreak}
-                      data-limit-break-btn="true"
+                      data-warp-singularity="true"
                       data-ui-interactive="true"
-                      onClick={onBuyLimitBreak}
-                      className={`w-full cut-corner-sm py-2 font-mono-hud text-[11px] font-bold tracking-[0.12em] uppercase ${
-                        canAffordLimitBreak
-                          ? 'bg-gradient-to-r from-[#d97706] via-[#f59e0b] to-[#ff244c] text-white cursor-pointer hover:brightness-110'
-                          : 'bg-white/10 text-[#8e84a3] cursor-not-allowed'
-                      }`}
+                      onClick={() => {
+                        onWarpToSingularityBoss();
+                        onClose();
+                      }}
+                      className="cel-btn cut-corner-sm bg-gradient-to-r from-[#be123c] to-[#7e22ce] border border-[#fda4af]/60 px-4 py-2.5 font-mono-hud text-[11px] font-bold tracking-[0.14em] text-white uppercase cursor-pointer shrink-0 shadow-[0_0_20px_rgba(190,18,60,0.45)]"
                     >
-                      UNLOCK +{UPGRADE_CAP_STEP} TIERS · {LIMIT_BREAK_COST.toLocaleString()} CEL POINTS (CP)
+                      CH.45: ENTER SINGULARITY FINALE
                     </button>
                   </div>
-                </div>
-              </div>
 
-              <div>
-                <h3 className="font-mono-hud text-xs tracking-[0.2em] text-[#c4b5fd] uppercase mb-3">
-                  5-ISLAND FAST TRAVEL
-                </h3>
-                <div className="flex flex-col gap-2.5">
-                  {DISTRICTS.map((d) => (
-                    <div
-                      key={d.id}
-                      className="bg-[#120e21] border border-white/10 cut-corner-sm p-3.5 flex items-center justify-between gap-3"
-                    >
-                      <div>
-                        <div className="font-display font-bold text-lg tracking-wider text-white">
-                          {d.id}
+                  <div className="grid md:grid-cols-2 gap-3">
+                    {SHADOW_CEL_MISSIONS.map((vm) => {
+                      const isCurrent = villainArc.chapter === vm.chapter;
+                      const isDone = (save.villainCompletedMissions ?? []).includes(vm.id);
+                      const isFinale = vm.kind === 'singularity_boss';
+                      const earthBound =
+                        vm.kind === 'destroy_buildings' ||
+                        vm.kind === 'defeat_enemies' ||
+                        vm.kind === 'super_beam_kills';
+                      const targetRef = earthBound ? 'earth' : vm.targetPlanetId ?? '__space__';
+                      const impossible =
+                        !isDone &&
+                        isMissionImpossibleDueToDestroyedPlanets(destroyedBodyIds, targetRef);
+                      return (
+                        <div
+                          key={vm.id}
+                          className={`cut-corner-sm p-3.5 border flex flex-col justify-between ${
+                            impossible
+                              ? 'bg-[#1b080e] border-[#ff244c]/75'
+                              : isFinale
+                                ? 'bg-[#2a071b] border-[#ff244c]/80'
+                                : isCurrent
+                                  ? 'bg-[#211033] border-[#c084fc]'
+                                  : 'bg-[#120e21] border-white/10'
+                          }`}
+                        >
+                          <div>
+                            <div className="flex items-center justify-between gap-2 mb-1">
+                              <span className="font-mono-hud text-[10px] tracking-[0.16em] text-[#ff8fa3] uppercase">
+                                {isFinale ? 'GRAND FINALE · CH.45' : `DARK CHAPTER ${vm.chapter}`}
+                              </span>
+                              <div className="flex items-center gap-2">
+                                {impossible && renderImpossibleStamp()}
+                                <span className="font-mono-hud text-[10px] font-bold text-[#fde68a]">
+                                  {isDone ? 'CONQUERED' : `+${vm.rewardCp.toLocaleString()} CC`}
+                                </span>
+                              </div>
+                            </div>
+                            <div className="font-display font-bold text-lg sm:text-xl text-white leading-tight">
+                              {vm.title}
+                            </div>
+                            <p className="text-[11px] text-[#d8c9f0] mt-1 leading-relaxed">{vm.objective}</p>
+                          </div>
+                          <div className="flex items-center justify-between gap-2 mt-3">
+                            <span className="font-mono-hud text-[9.5px] text-[#a5b4fc] uppercase">
+                              {vm.kind.replace('_', ' ')}
+                            </span>
+                            {impossible ? (
+                              <button
+                                type="button"
+                                data-ui-interactive="true"
+                                onClick={onRestorePlanets}
+                                className="cel-btn cut-corner-sm bg-[#0891b2] hover:bg-[#06b6d4] px-3 py-1.5 font-mono-hud text-[10px] font-bold tracking-wider text-white uppercase cursor-pointer"
+                              >
+                                RESTORE PLANET
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                data-villain-chapter={vm.chapter}
+                                data-ui-interactive="true"
+                                onClick={() => {
+                                  onSelectVillainMission(vm.chapter);
+                                  onClose();
+                                }}
+                                className={`cel-btn cut-corner-sm px-3.5 py-1.5 font-mono-hud text-[10px] font-bold tracking-wider uppercase cursor-pointer ${
+                                  isFinale
+                                    ? 'bg-[#ff244c] hover:bg-[#ff3d61] text-white'
+                                    : isCurrent
+                                      ? 'bg-[#a855f7] text-white'
+                                      : 'bg-[#2b1e42] hover:bg-[#3c2a5c] text-white'
+                                }`}
+                              >
+                                {isFinale ? 'CHALLENGE SINGULARITY' : isCurrent ? 'ACTIVE CHAPTER' : 'LAUNCH CHAPTER'}
+                              </button>
+                            )}
+                          </div>
                         </div>
-                        <div className="font-mono-hud text-[10px] text-[#b5aac9] uppercase">
-                          {d.tag}
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {tab === 'bounties' && (
+                <div className="space-y-3" data-daily-bounties-panel="true">
+                  <div className="cut-corner-sm bg-gradient-to-r from-[#241608] via-[#1c1026] to-[#12162e] border border-[#f59e0b]/45 p-4 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="font-mono-hud text-[10px] tracking-[0.2em] text-[#fde68a] uppercase">
+                        HORIZON CITY DEMOLITION SYNDICATE · {dailyBounties.dateKey}
+                      </div>
+                      <div className="font-display font-extrabold italic text-xl sm:text-2xl text-white">
+                        DAILY DISTRICT DEMOLITION BOUNTIES
+                      </div>
+                      <p className="text-xs text-[#d8c9f0] mt-0.5">
+                        Smash target buildings, street props, or vehicles in the assigned Horizon City district to claim bonus Cel Coins (CC).
+                      </p>
+                    </div>
+                    <div className="font-mono-hud text-[11px] font-bold tracking-wider text-[#fde68a]">
+                      {claimedBountiesCount}/{dailyBounties.tasks.length} CONTRACTS COMPLETED
+                    </div>
+                  </div>
+
+                  <div className="grid md:grid-cols-3 gap-3">
+                    {dailyBounties.tasks.map((b) => {
+                      const isReady = !b.claimed && b.progress >= b.target;
+                      const pct = Math.min(100, (b.progress / Math.max(1, b.target)) * 100);
+                      const impossible = !b.claimed && !isReady && earthDestroyed;
+                      return (
+                        <div
+                          key={b.id}
+                          data-bounty-card={b.id}
+                          className={`cut-corner-sm p-4 border flex flex-col justify-between ${
+                            impossible
+                              ? 'bg-[#1b080e] border-[#ff244c]/75'
+                              : b.claimed
+                                ? 'bg-[#0e1a18] border-[#10b981]/45'
+                                : isReady
+                                  ? 'bg-[#2a170b] border-[#f59e0b]'
+                                  : 'bg-[#120e21] border-white/10'
+                          }`}
+                        >
+                          <div>
+                            <div className="flex items-start justify-between gap-2 mb-1.5">
+                              <span className="font-mono-hud text-[9.5px] tracking-[0.12em] text-[#7dd3fc] uppercase">
+                                {b.district} · {b.category.toUpperCase()}
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                {impossible && renderImpossibleStamp()}
+                                <span className="font-mono-hud text-[10px] font-bold text-[#fde68a] shrink-0 whitespace-nowrap">
+                                  +{b.rewardCp.toLocaleString()} CC
+                                </span>
+                              </div>
+                            </div>
+                            <div className="font-display font-bold text-xl text-white leading-tight">
+                              {b.title}
+                            </div>
+                            <p className="text-xs text-[#bfb5d4] mt-1 leading-relaxed">
+                              {b.description}
+                            </p>
+                            <div className="mt-3 flex items-center gap-2">
+                              <div className="flex-1 h-2 bg-black/75 overflow-hidden border border-white/15">
+                                <div
+                                  className={`h-full transition-all duration-150 ${
+                                    b.claimed
+                                      ? 'bg-[#10b981]'
+                                      : isReady
+                                        ? 'bg-[#fbbf24]'
+                                        : 'bg-gradient-to-r from-[#ff244c] to-[#f59e0b]'
+                                  }`}
+                                  style={{ width: `${pct}%` }}
+                                />
+                              </div>
+                              <span className="font-mono-hud text-[10px] font-bold text-white">
+                                {b.progress}/{b.target}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 mt-4">
+                            <button
+                              type="button"
+                              data-bounty-warp={b.id}
+                              data-ui-interactive="true"
+                              onClick={() => {
+                                onTeleportDistrict(b.district);
+                                onClose();
+                              }}
+                              className="cel-btn cut-corner-sm bg-[#2b1e42] hover:bg-[#3c2a5c] text-white font-mono-hud text-[10px] font-bold tracking-wider px-3 py-1.5 cursor-pointer"
+                            >
+                              WARP TO DISTRICT
+                            </button>
+                            {b.claimed ? (
+                              <span
+                                data-bounty-claimed={b.id}
+                                className="cut-corner-sm bg-[#10b981]/20 border border-[#10b981]/50 px-3 py-1.5 font-mono-hud text-[10px] font-bold tracking-wider text-[#6ee7b7] uppercase"
+                              >
+                                CLAIMED
+                              </span>
+                            ) : isReady ? (
+                              <button
+                                type="button"
+                                data-claim-bounty={b.id}
+                                data-ui-interactive="true"
+                                onClick={() => onClaimDailyBounty(b.id)}
+                                className="cel-btn cut-corner-sm bg-gradient-to-r from-[#d97706] to-[#f59e0b] text-white font-mono-hud text-[10px] font-bold tracking-wider px-3 py-1.5 cursor-pointer"
+                              >
+                                CLAIM +{b.rewardCp.toLocaleString()} CC
+                              </button>
+                            ) : (
+                              <span className="font-mono-hud text-[10px] font-bold text-[#9c91b2] uppercase">
+                                {Math.max(0, b.target - b.progress)} LEFT
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {tab === 'quests' && (
+                <div className="grid md:grid-cols-2 gap-3">
+                  {miniTasks.map((t) => {
+                    const isActive = t.id === activeMiniTaskId;
+                    const impossible = earthDestroyed;
+                    return (
+                      <div
+                        key={t.id}
+                        className={`cut-corner-sm p-3.5 border flex flex-col justify-between ${
+                          impossible
+                            ? 'bg-[#1b080e] border-[#ff244c]/75'
+                            : isActive
+                              ? 'bg-[#0a2333] border-[#22d3ee]'
+                              : 'bg-[#120e21] border-white/10'
+                        }`}
+                      >
+                        <div>
+                          <div className="flex items-center justify-between gap-2 mb-1">
+                            <span className="font-mono-hud text-[10px] tracking-[0.16em] text-[#67e8f9] uppercase">
+                              {t.district} · {t.kind.toUpperCase()}
+                            </span>
+                            <div className="flex items-center gap-2">
+                              {impossible && renderImpossibleStamp()}
+                              <span className="font-mono-hud text-[10px] text-[#fde68a]">
+                                {t.bestTimeSec !== null
+                                  ? `BEST ${t.bestTimeSec.toFixed(1)}s`
+                                  : 'UNPLAYED'}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="font-display font-bold text-xl text-white leading-tight">
+                            {t.title}
+                          </div>
+                          <p className="text-xs text-[#bfb5d4] mt-1 leading-relaxed">{t.description}</p>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 mt-3">
+                          <span className="font-mono-hud text-[10px] text-[#a5b4fc]">
+                            {t.bestScore > 0 ? `HIGH SCORE: ${t.bestScore.toLocaleString()}` : 'REPLAYABLE · -1 STAR'}
+                          </span>
+                          {impossible ? (
+                            <button
+                              type="button"
+                              data-ui-interactive="true"
+                              onClick={onRestorePlanets}
+                              className="cel-btn cut-corner-sm bg-[#0891b2] hover:bg-[#06b6d4] text-white font-mono-hud text-[10px] font-bold tracking-wider px-3 py-1.5 cursor-pointer"
+                            >
+                              RESTORE EARTH
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              data-ui-interactive="true"
+                              onClick={() => {
+                                onStartMiniTask(t.id);
+                                onClose();
+                              }}
+                              className="cel-btn cut-corner-sm bg-[#0891b2] hover:bg-[#06b6d4] text-white font-mono-hud text-[11px] font-bold tracking-wider px-3.5 py-1.5 cursor-pointer"
+                            >
+                              {isActive ? 'RESTART QUEST' : 'LAUNCH QUEST'}
+                            </button>
+                          )}
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        data-ui-interactive="true"
-                        onClick={() => {
-                          onTeleportDistrict(d.id);
-                          onClose();
-                        }}
-                        className="cut-corner-sm bg-[#2b1e42] hover:bg-[#a855f7] text-white font-mono-hud text-[11px] font-bold tracking-wider px-3.5 py-1.5 cursor-pointer"
-                      >
-                        FAST TRAVEL
-                      </button>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
-              </div>
+              )}
+
+              {tab === 'upgrades' && (
+                <div className="grid md:grid-cols-2 gap-5">
+                  <div>
+                    <h3 className="font-mono-hud text-xs tracking-[0.2em] text-[#c4b5fd] uppercase mb-3">
+                      EVOLVE APEX POWERS
+                    </h3>
+                    <div className="flex flex-col gap-2.5">
+                      {upgradeDefs.map((u) => {
+                        const lvl = save.upgrades[u.key];
+                        const cost = getUpgradeCost(lvl);
+                        const maxed = lvl >= upgradeCap;
+                        const canAfford = save.chaosPoints >= cost;
+                        const fillPct = Math.min(100, (lvl / Math.max(1, upgradeCap)) * 100);
+                        return (
+                          <div key={u.key} className="bg-[#120e21] border border-white/10 cut-corner-sm p-3.5">
+                            <div className="flex items-center justify-between mb-1">
+                              <span className="font-display font-bold text-lg tracking-wider text-white">
+                                {u.name}
+                              </span>
+                              <span className="font-mono-hud text-xs text-[#c084fc]">
+                                TIER {lvl}/{upgradeCap}
+                              </span>
+                            </div>
+                            <p className="text-xs text-[#b5aac9] mb-2.5">{u.desc}</p>
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex-1 max-w-[160px] h-2 bg-white/15 overflow-hidden">
+                                <div
+                                  className="h-full bg-gradient-to-r from-[#a855f7] to-[#ff244c] transition-all duration-150"
+                                  style={{ width: `${fillPct}%` }}
+                                />
+                              </div>
+                              <button
+                                type="button"
+                                disabled={maxed || !canAfford}
+                                data-ui-interactive="true"
+                                onClick={() => onBuyUpgrade(u.key)}
+                                className={`cel-btn cut-corner-sm px-3 py-1 font-mono-hud text-[11px] font-bold tracking-wider ${
+                                  maxed
+                                    ? 'bg-white/10 text-[#9c91b2] cursor-default'
+                                    : canAfford
+                                      ? 'bg-[#a855f7] hover:bg-[#b96eff] text-white cursor-pointer'
+                                      : 'bg-white/10 text-[#867c9c] cursor-not-allowed'
+                                }`}
+                              >
+                                {maxed ? 'CAP REACHED' : `EVOLVE (${cost.toLocaleString()} CC)`}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+
+                      {/* Infinite Limit Break (+7 Max Tier Cap for 150,000 Cel Coins!) */}
+                      <div className="bg-[#1e0b24] border border-[#fbbf24]/55 cut-corner-sm p-3.5">
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <span className="font-display font-extrabold italic text-lg tracking-wider text-[#fde68a]">
+                            LIMIT BREAK (+{UPGRADE_CAP_STEP} TIER CAP)
+                          </span>
+                          <span className="font-mono-hud text-[10px] font-bold text-[#ff8fa3]">
+                            CAP: {upgradeCap} → {upgradeCap + UPGRADE_CAP_STEP}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-[#e9d5ff] mb-2.5">
+                          Permanently unlock +{UPGRADE_CAP_STEP} extra tiers for EVERY power track — repeatable forever for infinite Cel scaling!
+                        </p>
+                        <button
+                          type="button"
+                          disabled={!canAffordLimitBreak}
+                          data-limit-break-btn="true"
+                          data-ui-interactive="true"
+                          onClick={onBuyLimitBreak}
+                          className={`cel-btn w-full cut-corner-sm py-2 font-mono-hud text-[11px] font-bold tracking-[0.12em] uppercase ${
+                            canAffordLimitBreak
+                              ? 'bg-gradient-to-r from-[#d97706] via-[#f59e0b] to-[#ff244c] text-white cursor-pointer'
+                              : 'bg-white/10 text-[#8e84a3] cursor-not-allowed'
+                          }`}
+                        >
+                          UNLOCK +{UPGRADE_CAP_STEP} TIERS · {LIMIT_BREAK_COST.toLocaleString()} CEL COINS (CC)
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div>
+                    <h3 className="font-mono-hud text-xs tracking-[0.2em] text-[#c4b5fd] uppercase mb-3">
+                      5-ISLAND FAST TRAVEL
+                    </h3>
+                    <div className="flex flex-col gap-2.5">
+                      {DISTRICTS.map((d) => (
+                        <div
+                          key={d.id}
+                          className="bg-[#120e21] border border-white/10 cut-corner-sm p-3.5 flex items-center justify-between gap-3"
+                        >
+                          <div>
+                            <div className="font-display font-bold text-lg tracking-wider text-white">
+                              {d.id}
+                            </div>
+                            <div className="font-mono-hud text-[10px] text-[#b5aac9] uppercase">
+                              {d.tag}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            data-ui-interactive="true"
+                            onClick={() => {
+                              onTeleportDistrict(d.id);
+                              onClose();
+                            }}
+                            className="cel-btn cut-corner-sm bg-[#2b1e42] hover:bg-[#a855f7] text-white font-mono-hud text-[11px] font-bold tracking-wider px-3.5 py-1.5 cursor-pointer"
+                          >
+                            FAST TRAVEL
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
-          )}
+          </div>
         </div>
       </div>
     </div>
@@ -870,6 +968,7 @@ interface ControlsModalProps {
   isFirstPerson: boolean;
   muted: boolean;
   mobileControlsMode: MobileControlsMode;
+  screenOrientation: ScreenOrientationMode;
   difficulty: DifficultyMode;
   allowInfiniteTerrain: boolean;
   hardwareSummary?: string;
@@ -881,6 +980,7 @@ interface ControlsModalProps {
   onTogglePhoto: () => void;
   onToggleMute: () => void;
   onSetMobileControlsMode: (mode: MobileControlsMode) => void;
+  onSetScreenOrientation: (mode: ScreenOrientationMode) => void;
   onOpenHudLayoutEditor: () => void;
   onSetDifficulty: (mode: DifficultyMode) => void;
   onSetAllowInfiniteTerrain: (allow: boolean) => void;
@@ -943,6 +1043,7 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
   isFirstPerson,
   muted,
   mobileControlsMode,
+  screenOrientation,
   difficulty,
   allowInfiniteTerrain,
   hardwareSummary,
@@ -954,6 +1055,7 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
   onTogglePhoto,
   onToggleMute,
   onSetMobileControlsMode,
+  onSetScreenOrientation,
   onOpenHudLayoutEditor,
   onSetDifficulty,
   onSetAllowInfiniteTerrain,
@@ -1035,20 +1137,20 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
           onClose();
         }
       }}
-      className="fixed inset-0 z-40 flex items-center justify-center bg-black/78 p-4"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-black/78 p-3 sm:p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="villain-panel cut-corner w-full max-w-2xl max-h-[88vh] flex flex-col overflow-hidden p-5 sm:p-6"
+        className="villain-panel cut-corner w-full max-w-3xl max-h-[92vh] sm:max-h-[88vh] flex flex-col overflow-hidden p-4 sm:p-6 [@media(max-height:500px)]:p-3"
       >
         {/* Pinned Top Header with Always-Visible Top-Right DONE Button */}
-        <div className="flex items-center justify-between border-b border-white/10 pb-3 mb-4 shrink-0">
+        <div className="flex items-center justify-between border-b border-white/10 pb-2.5 mb-3 shrink-0">
           <div>
             <div className="font-mono-hud text-[10px] tracking-[0.2em] text-[#c4b5fd] uppercase">
               SYSTEM CONFIGURATION
             </div>
-            <h2 className="font-display font-extrabold italic text-2xl sm:text-3xl tracking-[0.08em] text-white">
-              SETTINGS, GRAPHICS & CONTROLS
+            <h2 className="font-display font-extrabold italic text-xl sm:text-3xl tracking-[0.08em] text-white">
+              SETTINGS, GRAPHICS &amp; CONTROLS
             </h2>
           </div>
           <button
@@ -1060,93 +1162,104 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
               setConfirmReset(false);
               onClose();
             }}
-            className="cut-corner-sm bg-[#ff244c] hover:bg-[#ff3d61] px-4 py-1.5 font-mono-hud text-xs font-bold text-white cursor-pointer shrink-0"
+            className="cel-btn cut-corner-sm bg-[#ff244c] hover:bg-[#ff3d61] px-4 py-1.5 font-mono-hud text-xs font-bold text-white cursor-pointer shrink-0"
           >
             DONE
           </button>
         </div>
 
-        {/* Clean 3-Tab Switcher */}
-        <div className="flex flex-wrap items-center gap-2 mb-4 shrink-0" role="tablist">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'graphics'}
-            data-ui-interactive="true"
-            onClick={() => setTab('graphics')}
-            className={`cut-corner-sm px-4 py-2 font-mono-hud text-xs font-bold tracking-wider cursor-pointer ${
-              tab === 'graphics'
-                ? 'bg-[#38bdf8] text-[#07060d]'
-                : 'bg-[#171229] text-[#c7bddb] hover:text-white border border-white/10'
-            }`}
+        {/* Left Sidebar Tabs + Right Sub-Settings Panel */}
+        <div className="flex flex-col sm:flex-row flex-1 min-h-0 gap-3 sm:gap-4">
+          <div
+            className="sm:w-44 md:w-48 shrink-0 flex flex-row sm:flex-col gap-1.5 overflow-x-auto sm:overflow-y-auto border-b sm:border-b-0 sm:border-r border-white/10 pb-2 sm:pb-0 sm:pr-3"
+            role="tablist"
+            data-settings-sidebar="true"
           >
-            GRAPHICS & RESOLUTION
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'world'}
-            data-ui-interactive="true"
-            onClick={() => setTab('world')}
-            className={`cut-corner-sm px-4 py-2 font-mono-hud text-xs font-bold tracking-wider cursor-pointer ${
-              tab === 'world'
-                ? 'bg-[#a855f7] text-white'
-                : 'bg-[#171229] text-[#c7bddb] hover:text-white border border-white/10'
-            }`}
-          >
-            WORLD, MODE & MOBILE
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'keybinds'}
-            data-ui-interactive="true"
-            onClick={() => setTab('keybinds')}
-            className={`cut-corner-sm px-4 py-2 font-mono-hud text-xs font-bold tracking-wider cursor-pointer ${
-              tab === 'keybinds'
-                ? 'bg-[#ff244c] text-white'
-                : 'bg-[#171229] text-[#c7bddb] hover:text-white border border-white/10'
-            }`}
-          >
-            KEYBINDS & MOUSE
-          </button>
-        </div>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'graphics'}
+              data-ui-interactive="true"
+              onClick={() => setTab('graphics')}
+              className={`cel-btn cut-corner-sm px-3 py-2 font-mono-hud text-[11px] font-bold tracking-wider text-left whitespace-nowrap sm:whitespace-normal cursor-pointer shrink-0 ${
+                tab === 'graphics'
+                  ? 'bg-[#38bdf8] text-[#07060d]'
+                  : 'bg-[#171229] text-[#c7bddb] hover:text-white border border-white/10'
+              }`}
+            >
+              GRAPHICS &amp; DISPLAY
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'world'}
+              data-ui-interactive="true"
+              onClick={() => setTab('world')}
+              className={`cel-btn cut-corner-sm px-3 py-2 font-mono-hud text-[11px] font-bold tracking-wider text-left whitespace-nowrap sm:whitespace-normal cursor-pointer shrink-0 ${
+                tab === 'world'
+                  ? 'bg-[#a855f7] text-white'
+                  : 'bg-[#171229] text-[#c7bddb] hover:text-white border border-white/10'
+              }`}
+            >
+              WORLD &amp; MOBILE
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'keybinds'}
+              data-ui-interactive="true"
+              onClick={() => setTab('keybinds')}
+              className={`cel-btn cut-corner-sm px-3 py-2 font-mono-hud text-[11px] font-bold tracking-wider text-left whitespace-nowrap sm:whitespace-normal cursor-pointer shrink-0 ${
+                tab === 'keybinds'
+                  ? 'bg-[#ff244c] text-white'
+                  : 'bg-[#171229] text-[#c7bddb] hover:text-white border border-white/10'
+              }`}
+            >
+              KEYBINDS &amp; MOUSE
+            </button>
 
-        {/* Scrollable Modal Body */}
-        <div className="overflow-y-auto pr-1 flex-1 space-y-4">
-          {/* ==================== TAB 1: GRAPHICS & RESOLUTION ==================== */}
-          {tab === 'graphics' && (
-            <>
-              <div className="bg-[#120e21] border border-white/10 cut-corner-sm p-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                  <span className="font-mono-hud text-xs font-bold tracking-[0.18em] text-[#e9d5ff] uppercase">
-                    QUALITY PRESET
-                  </span>
-                  <span className="font-mono-hud text-[10px] text-[#38bdf8] uppercase">
-                    {activeQualityMeta.desc}
-                  </span>
+            <div className="hidden sm:block mt-auto pt-3 border-t border-white/10 font-mono-hud text-[9.5px] text-[#9d91b5] uppercase space-y-1">
+              <div>PRESET: {quality.toUpperCase()}</div>
+              <div>SCALE: {Math.round(graphics.resolutionScale * 100)}%</div>
+              <div>ORIENT: {screenOrientation.toUpperCase()}</div>
+            </div>
+          </div>
+
+          {/* Scrollable Sub-Settings Right Panel */}
+          <div className="flex-1 min-w-0 overflow-y-auto pr-1 space-y-4">
+            {/* ==================== TAB 1: GRAPHICS & RESOLUTION ==================== */}
+            {tab === 'graphics' && (
+              <>
+                <div className="bg-[#120e21] border border-white/10 cut-corner-sm p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                    <span className="font-mono-hud text-xs font-bold tracking-[0.18em] text-[#e9d5ff] uppercase">
+                      QUALITY PRESET
+                    </span>
+                    <span className="font-mono-hud text-[10px] text-[#38bdf8] uppercase">
+                      {activeQualityMeta.desc}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+                    {QUALITY_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        data-quality-preset={opt.id}
+                        data-ui-interactive="true"
+                        onClick={() => onSetQuality(opt.id)}
+                        className={`cel-btn cut-corner-sm py-2 font-mono-hud text-[11px] font-bold tracking-wider cursor-pointer ${
+                          quality === opt.id
+                            ? opt.id === 'max'
+                              ? 'bg-gradient-to-r from-[#ff244c] to-[#a855f7] text-white'
+                              : 'bg-[#a855f7] text-white'
+                            : 'bg-[#21193a] text-[#cfc5e3] hover:bg-[#312454]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-                <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
-                  {QUALITY_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      data-quality-preset={opt.id}
-                      data-ui-interactive="true"
-                      onClick={() => onSetQuality(opt.id)}
-                      className={`cut-corner-sm py-2 font-mono-hud text-[11px] font-bold tracking-wider cursor-pointer ${
-                        quality === opt.id
-                          ? opt.id === 'max'
-                            ? 'bg-gradient-to-r from-[#ff244c] to-[#a855f7] text-white'
-                            : 'bg-[#a855f7] text-white'
-                          : 'bg-[#21193a] text-[#cfc5e3] hover:bg-[#312454]'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
 
               {/* Resolution Scaling (Biggest FPS Lever) */}
               <div className="bg-[#120e21] border border-[#38bdf8]/35 cut-corner-sm p-3.5">
@@ -1422,14 +1535,14 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                   </button>
                 </div>
 
-                {/* PS2-Inspired Hardware-Adaptive CPU/GPU/RAM Performance Engine */}
+                {/* Hardware-Adaptive CPU/GPU/RAM Performance & Batching Engine */}
                 <div className="flex items-center justify-between gap-3 pt-2 border-t border-white/10">
                   <div>
                     <div className="font-mono-hud text-[11px] text-[#fde68a] uppercase">
-                      ADAPTIVE PS2 PERFORMANCE ENGINE
+                      ADDITIONAL ENGINE OPTIMIZATION
                     </div>
                     <div className="text-[10px] text-[#b5aac9]">
-                      Scales render resolution, particle density, and shadow cadence across CPU/GPU/RAM limits to keep frame times smooth.
+                      Dynamically balances internal resolution, static chunk batching, and shadow cadence across CPU, GPU, and RAM for smooth FPS.
                     </div>
                     {hardwareSummary && (
                       <div
@@ -1449,7 +1562,7 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                     onClick={() =>
                       onUpdateGraphics({ adaptivePerformance: !graphics.adaptivePerformance })
                     }
-                    className={`cut-corner-sm px-4 py-1.5 font-mono-hud text-[11px] font-bold uppercase cursor-pointer shrink-0 ${
+                    className={`cel-btn cut-corner-sm px-4 py-1.5 font-mono-hud text-[11px] font-bold uppercase cursor-pointer shrink-0 ${
                       graphics.adaptivePerformance
                         ? 'bg-[#f59e0b] text-[#07060d]'
                         : 'bg-[#21193a] text-[#cfc5e3] border border-white/15'
@@ -1471,14 +1584,14 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                   DIFFICULTY MODE
                 </div>
                 <p className="text-[11px] text-[#b5aac9] mb-2.5">
-                  Insane Mode scales enemies &amp; bosses to 2.2x HP, 1.95x damage, faster attacks, resets mission &amp; boss health on death, and awards 1.75x Cel Points (CP).
+                  Insane Mode scales enemies &amp; bosses to 2.2x HP, 1.95x damage, faster attacks, resets mission &amp; boss health on death, and awards 1.75x Cel Coins (CC).
                 </p>
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     data-ui-interactive="true"
                     onClick={() => onSetDifficulty('normal')}
-                    className={`cut-corner-sm py-2 font-mono-hud text-xs font-bold tracking-wider cursor-pointer ${
+                    className={`cel-btn cut-corner-sm py-2 font-mono-hud text-xs font-bold tracking-wider cursor-pointer ${
                       difficulty === 'normal'
                         ? 'bg-[#a855f7] text-white'
                         : 'bg-[#21193a] text-[#cfc5e3] hover:bg-[#312454]'
@@ -1490,13 +1603,13 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                     type="button"
                     data-ui-interactive="true"
                     onClick={() => onSetDifficulty('insane')}
-                    className={`cut-corner-sm py-2 font-mono-hud text-xs font-bold tracking-wider cursor-pointer ${
+                    className={`cel-btn cut-corner-sm py-2 font-mono-hud text-xs font-bold tracking-wider cursor-pointer ${
                       difficulty === 'insane'
                         ? 'bg-[#ff244c] text-white shadow-[0_0_16px_rgba(255,36,76,0.45)]'
                         : 'bg-[#21193a] text-[#fda4af] hover:bg-[#312454]'
                     }`}
                   >
-                    INSANE (2.2X BOSSES · 1.75X CP)
+                    INSANE (2.2X BOSSES · 1.75X CC)
                   </button>
                 </div>
               </div>
@@ -1520,7 +1633,7 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                         type="button"
                         data-ui-interactive="true"
                         onClick={() => onSetAtmosphere(a.id)}
-                        className={`cut-corner-sm py-2 font-mono-hud text-[11px] font-bold uppercase cursor-pointer ${
+                        className={`cel-btn cut-corner-sm py-2 font-mono-hud text-[11px] font-bold uppercase cursor-pointer ${
                           atmosphere === a.id
                             ? 'bg-[#a855f7] text-white'
                             : 'bg-[#21193a] text-[#cfc5e3] hover:bg-[#312454]'
@@ -1545,7 +1658,7 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                           type="button"
                           data-ui-interactive="true"
                           onClick={() => onSetWeather(w)}
-                          className={`cut-corner-sm py-2 font-mono-hud text-[10px] font-bold uppercase cursor-pointer ${
+                          className={`cel-btn cut-corner-sm py-2 font-mono-hud text-[10px] font-bold uppercase cursor-pointer ${
                             active
                               ? 'bg-[#0284c7] text-white'
                               : 'bg-[#21193a] text-[#cfc5e3] hover:bg-[#312454]'
@@ -1569,7 +1682,7 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                     type="button"
                     data-ui-interactive="true"
                     onClick={onToggleView}
-                    className={`cut-corner-sm py-2 font-mono-hud text-xs font-bold cursor-pointer ${
+                    className={`cel-btn cut-corner-sm py-2 font-mono-hud text-xs font-bold cursor-pointer ${
                       isFirstPerson
                         ? 'bg-[#a855f7] text-white'
                         : 'bg-[#21193a] text-[#e9d5ff] hover:bg-[#312454]'
@@ -1581,7 +1694,7 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                     type="button"
                     data-ui-interactive="true"
                     onClick={onTogglePhoto}
-                    className="cut-corner-sm py-2 bg-[#21193a] hover:bg-[#312454] text-[#e9d5ff] font-mono-hud text-xs font-bold cursor-pointer"
+                    className="cel-btn cut-corner-sm py-2 bg-[#21193a] hover:bg-[#312454] text-[#e9d5ff] font-mono-hud text-xs font-bold cursor-pointer"
                   >
                     PHOTO STUDIO
                   </button>
@@ -1589,7 +1702,7 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                     type="button"
                     data-ui-interactive="true"
                     onClick={onToggleMute}
-                    className={`cut-corner-sm py-2 font-mono-hud text-xs font-bold cursor-pointer ${
+                    className={`cel-btn cut-corner-sm py-2 font-mono-hud text-xs font-bold cursor-pointer ${
                       muted
                         ? 'bg-[#ff244c] text-white'
                         : 'bg-[#21193a] text-[#e9d5ff] hover:bg-[#312454]'
@@ -1597,6 +1710,42 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                   >
                     AUDIO: {muted ? 'MUTED' : 'ON'}
                   </button>
+                </div>
+              </div>
+
+              {/* Mobile Screen Orientation */}
+              <div className="bg-[#120e21] border border-white/10 cut-corner-sm p-3.5 space-y-2">
+                <div>
+                  <div className="font-mono-hud text-xs font-bold tracking-[0.16em] text-[#7dd3fc] uppercase">
+                    SCREEN ORIENTATION
+                  </div>
+                  <p className="text-[11px] text-[#b5aac9] mt-0.5">
+                    Lock mobile layout to Landscape, Portrait, or Auto sensor rotation.
+                  </p>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { id: 'auto', label: 'AUTO SENSOR' },
+                      { id: 'landscape', label: 'LANDSCAPE' },
+                      { id: 'portrait', label: 'PORTRAIT' },
+                    ] as Array<{ id: ScreenOrientationMode; label: string }>
+                  ).map((o) => (
+                    <button
+                      key={o.id}
+                      type="button"
+                      data-orientation-option={o.id}
+                      data-ui-interactive="true"
+                      onClick={() => onSetScreenOrientation(o.id)}
+                      className={`cel-btn cut-corner-sm py-2 font-mono-hud text-xs font-bold uppercase cursor-pointer ${
+                        screenOrientation === o.id
+                          ? 'bg-[#38bdf8] text-[#07060d]'
+                          : 'bg-[#21193a] text-[#cfc5e3] hover:bg-[#312454]'
+                      }`}
+                    >
+                      {o.label}
+                    </button>
+                  ))}
                 </div>
               </div>
 
@@ -1620,7 +1769,7 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                       onClose();
                       onOpenHudLayoutEditor();
                     }}
-                    className="cut-corner-sm bg-[#a855f7] hover:bg-[#b96eff] text-white font-mono-hud text-[11px] font-bold tracking-wider px-3.5 py-2 cursor-pointer shrink-0"
+                    className="cel-btn cut-corner-sm bg-[#a855f7] hover:bg-[#b96eff] text-white font-mono-hud text-[11px] font-bold tracking-wider px-3.5 py-2 cursor-pointer shrink-0"
                   >
                     EDIT MOBILE HUD LAYOUT
                   </button>
@@ -1632,7 +1781,7 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                       type="button"
                       data-ui-interactive="true"
                       onClick={() => onSetMobileControlsMode(m)}
-                      className={`cut-corner-sm py-2 font-mono-hud text-xs font-bold uppercase cursor-pointer ${
+                      className={`cel-btn cut-corner-sm py-2 font-mono-hud text-xs font-bold uppercase cursor-pointer ${
                         mobileControlsMode === m
                           ? 'bg-[#38bdf8] text-[#07060d]'
                           : 'bg-[#21193a] text-[#cfc5e3] hover:bg-[#312454]'
@@ -1659,7 +1808,7 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                   data-infinite-terrain-toggle="true"
                   data-ui-interactive="true"
                   onClick={() => onSetAllowInfiniteTerrain(!allowInfiniteTerrain)}
-                  className={`cut-corner-sm font-mono-hud text-xs font-bold tracking-wider px-4 py-2 cursor-pointer shrink-0 ${
+                  className={`cel-btn cut-corner-sm font-mono-hud text-xs font-bold tracking-wider px-4 py-2 cursor-pointer shrink-0 ${
                     allowInfiniteTerrain
                       ? 'bg-[#0891b2] text-white'
                       : 'bg-[#2b1e42] text-[#cfc5e3] hover:bg-[#312454]'
@@ -1683,7 +1832,7 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                   type="button"
                   data-ui-interactive="true"
                   onClick={onClearProps}
-                  className="cut-corner-sm bg-[#2b1e42] hover:bg-[#ff244c] text-white font-mono-hud text-xs font-bold tracking-wider px-4 py-2 cursor-pointer"
+                  className="cel-btn cut-corner-sm bg-[#2b1e42] hover:bg-[#ff244c] text-white font-mono-hud text-xs font-bold tracking-wider px-4 py-2 cursor-pointer"
                 >
                   CLEAR PROPS
                 </button>
@@ -1697,7 +1846,7 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                       DANGER ZONE · CLEAR ALL DATA
                     </div>
                     <div className="text-[11px] text-[#fbcfe8] mt-0.5">
-                      Permanently wipes all story progress, Villain Arc chapters, Cel Points, upgrades, keybinds, mobile layout &amp; cheats (PC + Mobile).
+                      Permanently wipes all story progress, Villain Arc chapters, Cel Coins, upgrades, keybinds, mobile layout &amp; cheats (PC + Mobile).
                     </div>
                   </div>
                   {!confirmReset && (
@@ -1706,7 +1855,7 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                       data-clear-all-data="true"
                       data-ui-interactive="true"
                       onClick={() => setConfirmReset(true)}
-                      className="cut-corner-sm bg-[#ff244c] hover:bg-[#ff3d61] text-white font-mono-hud text-xs font-bold tracking-wider px-4 py-2 cursor-pointer shrink-0"
+                      className="cel-btn cut-corner-sm bg-[#ff244c] hover:bg-[#ff3d61] text-white font-mono-hud text-xs font-bold tracking-wider px-4 py-2 cursor-pointer shrink-0"
                     >
                       CLEAR ALL DATA
                     </button>

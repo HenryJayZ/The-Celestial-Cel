@@ -22,6 +22,15 @@ export class SoundEngine {
   private chargeGain: GainNode | null = null;
   private chargeOsc: OscillatorNode | null = null;
 
+  // 240-mode calm procedural space & planet ambient drone bank
+  private spaceAmbGain: GainNode | null = null;
+  private spaceAmbFilter: BiquadFilterNode | null = null;
+  private spaceAmbOscs: OscillatorNode[] = [];
+  private spaceAmbLfo: OscillatorNode | null = null;
+  private spaceAmbLfoGain: GainNode | null = null;
+  private lastSpaceProfileKey = '';
+  private deathActiveUntil = 0;
+
   // Per-cue anti-spam timestamp registry (seconds in AudioContext time)
   private lastCueTime = new Map<string, number>();
 
@@ -197,6 +206,45 @@ export class SoundEngine {
       this.chargeOsc = cOsc;
       this.chargeGain = cGain;
 
+      // Calm Space & Planetary Ambient Soundscape Synth (3 warm harmonic pads + sub breath)
+      const sFilter = ctx.createBiquadFilter();
+      sFilter.type = 'lowpass';
+      sFilter.frequency.value = 540;
+      sFilter.Q.value = 1.6;
+      const sGain = ctx.createGain();
+      sGain.gain.value = 0;
+      sFilter.connect(sGain);
+      sGain.connect(master);
+
+      const sLfo = ctx.createOscillator();
+      sLfo.type = 'sine';
+      sLfo.frequency.value = 0.14;
+      const sLfoGain = ctx.createGain();
+      sLfoGain.gain.value = 120;
+      sLfo.connect(sLfoGain);
+      sLfoGain.connect(sFilter.frequency);
+      sLfo.start();
+
+      const ambOscs: OscillatorNode[] = [];
+      const baseWaves: OscillatorType[] = ['sine', 'triangle', 'sine', 'sine'];
+      const initFreqs = [65.41, 98.0, 146.83, 196.0];
+      for (let i = 0; i < baseWaves.length; i++) {
+        const o = ctx.createOscillator();
+        o.type = baseWaves[i];
+        o.frequency.value = initFreqs[i];
+        const og = ctx.createGain();
+        og.gain.value = i === 0 ? 0.34 : i === 1 ? 0.24 : i === 2 ? 0.18 : 0.12;
+        o.connect(og);
+        og.connect(sFilter);
+        o.start();
+        ambOscs.push(o);
+      }
+      this.spaceAmbFilter = sFilter;
+      this.spaceAmbGain = sGain;
+      this.spaceAmbOscs = ambOscs;
+      this.spaceAmbLfo = sLfo;
+      this.spaceAmbLfoGain = sLfoGain;
+
       this.initialized = true;
     } catch {
       // Audio unavailable in headless environments
@@ -225,14 +273,16 @@ export class SoundEngine {
       this.rainGain?.gain.setTargetAtTime(0, now, 0.08);
       this.laserGain?.gain.setTargetAtTime(0, now, 0.05);
       this.chargeGain?.gain.setTargetAtTime(0, now, 0.04);
+      this.spaceAmbGain?.gain.setTargetAtTime(0, now, 0.12);
       return;
     }
 
-    const windAmt = Math.min(0.26, 0.012 + (speed / 82) * 0.22);
+    const duckMult = now < this.deathActiveUntil ? 0.18 : 1.0;
+    const windAmt = Math.min(0.26, 0.012 + (speed / 82) * 0.22) * duckMult;
     this.windGain?.gain.setTargetAtTime(windAmt, now, 0.08);
     this.windFilter?.frequency.setTargetAtTime(210 + Math.min(1600, speed * 20), now, 0.08);
 
-    this.rainGain?.gain.setTargetAtTime(rainIntensity * 0.16, now, 0.15);
+    this.rainGain?.gain.setTargetAtTime(rainIntensity * 0.16 * duckMult, now, 0.15);
 
     if (this.chargeGain && this.chargeOsc) {
       const charging = chargePct > 0.05;
@@ -504,6 +554,66 @@ export class SoundEngine {
     this.playFilteredNoise(0.36, 620, 140, 'lowpass', 0.28, { delay: 0.02, pink: true });
   }
 
+  public updateSpaceAmbience(
+    active: boolean,
+    profile: { id: string; kind: string; name: string },
+    isDarkCel: boolean,
+  ): void {
+    if (!this.ctx || !this.initialized || !this.spaceAmbGain || !this.spaceAmbFilter) return;
+    const now = this.ctx.currentTime;
+    if (!active || this.muted || now < this.deathActiveUntil) {
+      this.spaceAmbGain.gain.setTargetAtTime(0, now, 0.35);
+      return;
+    }
+
+    const key = `${profile.id}|${profile.kind}|${isDarkCel ? 1 : 0}`;
+    if (key !== this.lastSpaceProfileKey) {
+      this.lastSpaceProfileKey = key;
+      // Hash string into 240 deterministic calm space/planet ambient vibe variations:
+      // 12 tonal roots x 5 spectral timbres x 4 harmonic intervals = 240 distinct profiles
+      let h = 2166136261;
+      for (let i = 0; i < key.length; i++) {
+        h ^= key.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+      }
+      const mode240 = ((h >>> 0) % 240);
+      const rootIdx = mode240 % 12;
+      const timbreIdx = Math.floor(mode240 / 12) % 5;
+      const textureIdx = Math.floor(mode240 / 60) % 4;
+
+      // Deep C2..B2 cosmic drone base frequencies, darker/lower near black holes or Dark Cel
+      const semitoneBase = 55 * Math.pow(2, (rootIdx - (isDarkCel ? 3 : 0)) / 12);
+      const intervalSets = [
+        [1.0, 1.5, 2.0, 2.25],     // Open cosmic fifth + ninth shimmer
+        [1.0, 1.498, 2.0, 3.0],    // Deep starfield suspended octave
+        [1.0, 1.189, 1.5, 2.378],  // Quiet minor seventh planetary drift
+        [1.0, 1.335, 2.0, 2.67],   // Dreamy Lydian/Quartal ice giant aura
+      ];
+      const ratios = intervalSets[textureIdx];
+      const cutoffs = [340, 480, 660, 860, 1120];
+      const lfoRates = [0.06, 0.095, 0.14, 0.21];
+
+      const isStarOrVolcanic = profile.kind === 'star' || profile.kind === 'pyros' || profile.kind === 'io';
+      const isBlackHole = profile.kind === 'blackhole' || profile.kind === 'pulsar';
+      const rootFreq = isBlackHole ? semitoneBase * 0.72 : isStarOrVolcanic ? semitoneBase * 1.12 : semitoneBase;
+
+      this.spaceAmbOscs.forEach((osc, idx) => {
+        const ratio = ratios[idx] ?? 1;
+        osc.frequency.setTargetAtTime(Math.max(28, rootFreq * ratio), now, 0.85);
+      });
+      this.spaceAmbFilter.frequency.setTargetAtTime(
+        cutoffs[timbreIdx] * (isStarOrVolcanic ? 1.28 : isBlackHole ? 0.75 : 1.0),
+        now,
+        0.9,
+      );
+      this.spaceAmbLfo?.frequency.setTargetAtTime(lfoRates[textureIdx] * (isBlackHole ? 1.5 : 1.0), now, 0.8);
+      this.spaceAmbLfoGain?.gain.setTargetAtTime(85 + timbreIdx * 34, now, 0.8);
+    }
+
+    // Lush, clearly audible yet calm cosmic vibe presence
+    this.spaceAmbGain.gain.setTargetAtTime(0.24, now, 0.65);
+  }
+
   private deathCleanup: (() => void) | null = null;
 
   public playDeathTheme(): void {
@@ -511,51 +621,54 @@ export class SoundEngine {
     if (!this.ctx || !this.masterGain || this.muted) return;
     const ctx = this.ctx;
     const now = ctx.currentTime;
+    this.deathActiveUntil = now + 4.3;
 
     const bus = ctx.createGain();
     bus.gain.setValueAtTime(0.0001, now);
-    bus.gain.linearRampToValueAtTime(0.24, now + 0.35);
-    bus.gain.exponentialRampToValueAtTime(0.06, now + 3.2);
+    bus.gain.linearRampToValueAtTime(1.42, now + 0.22);
+    bus.gain.exponentialRampToValueAtTime(0.44, now + 4.0);
     bus.connect(this.masterGain);
 
     const oscs: OscillatorNode[] = [];
-    // Soft warm minor-ninth pad + gentle melancholic falling bell notes
-    const padFreqs = [110, 164.81, 220, 261.63]; // A2, E3, A3, C4
-    for (const f of padFreqs) {
+    // Deep cinematic tragic chord + prominent falling chimes for Fallen sequence
+    const padFreqs = [82.41, 110, 164.81, 220, 261.63]; // E2, A2, E3, A3, C4
+    for (let i = 0; i < padFreqs.length; i++) {
+      const f = padFreqs[i];
       const o = ctx.createOscillator();
-      o.type = 'sine';
+      o.type = i === 0 ? 'triangle' : 'sine';
       o.frequency.setValueAtTime(f, now);
       const g = ctx.createGain();
-      g.gain.value = 0.22;
+      g.gain.value = i === 0 ? 0.42 : 0.34;
       o.connect(g);
       g.connect(bus);
       o.start(now);
-      o.stop(now + 3.4);
+      o.stop(now + 4.2);
       oscs.push(o);
     }
 
-    const notes = [440, 349.23, 329.63, 261.63, 220]; // A4 -> F4 -> E4 -> C4 -> A3
+    const notes = [440, 349.23, 329.63, 261.63, 220, 164.81]; // A4 -> F4 -> E4 -> C4 -> A3 -> E3
     notes.forEach((f, idx) => {
-      const t = now + idx * 0.42;
+      const t = now + idx * 0.44;
       const bell = ctx.createOscillator();
       bell.type = 'triangle';
       bell.frequency.setValueAtTime(f, t);
       const g = ctx.createGain();
       g.gain.setValueAtTime(0.0001, t);
-      g.gain.linearRampToValueAtTime(0.16, t + 0.03);
-      g.gain.exponentialRampToValueAtTime(0.001, t + 0.85);
+      g.gain.linearRampToValueAtTime(0.48, t + 0.025);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 1.15);
       const lp = ctx.createBiquadFilter();
       lp.type = 'lowpass';
-      lp.frequency.value = 1100;
+      lp.frequency.value = 1750;
       bell.connect(lp);
       lp.connect(g);
       g.connect(bus);
       bell.start(t);
-      bell.stop(t + 0.9);
+      bell.stop(t + 1.2);
       oscs.push(bell);
     });
 
     this.deathCleanup = () => {
+      this.deathActiveUntil = 0;
       try {
         const stopAt = ctx.currentTime;
         bus.gain.cancelScheduledValues(stopAt);
@@ -575,6 +688,7 @@ export class SoundEngine {
   }
 
   public stopDeathTheme(): void {
+    this.deathActiveUntil = 0;
     if (this.deathCleanup) {
       this.deathCleanup();
     }

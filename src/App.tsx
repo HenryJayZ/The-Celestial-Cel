@@ -395,6 +395,12 @@ export default function App() {
           onCloseHudLayoutEditor={() => setHudLayoutEditorOpen(false)}
           onUpdateMobileHudLayout={handleUpdateMobileHudLayout}
           onResetMobileHudLayout={handleResetMobileHudLayout}
+          onSetQuality={handleSetQuality}
+          onSetMobileControlsMode={handleSetMobileControlsMode}
+          onCompleteMobileWizard={() => {
+            engineRef.current?.completeMobileWizard();
+            setUiVersion((v) => v + 1);
+          }}
         />
       )}
 
@@ -465,6 +471,8 @@ export default function App() {
           dailyBounties={
             hud?.dailyBounties ?? saveData.dailyBounties ?? syncDailyBountiesForDate(undefined)
           }
+          destroyedBodyIds={hud?.destroyedBodyIds ?? []}
+          onRestorePlanets={handleRestorePlanets}
           onSelectMission={(id, teleport) => engineRef.current?.selectMission(id, teleport)}
           onSelectVillainMission={handleSelectVillainMission}
           onWarpToSingularityBoss={handleWarpToSingularityBoss}
@@ -489,6 +497,7 @@ export default function App() {
           isFirstPerson={hud?.isFirstPerson ?? false}
           muted={hud?.muted ?? false}
           mobileControlsMode={hud?.mobileControlsMode ?? saveData.mobileControlsMode}
+          screenOrientation={hud?.screenOrientation ?? saveData.screenOrientation ?? 'auto'}
           difficulty={hud?.difficulty ?? saveData.difficulty}
           allowInfiniteTerrain={Boolean(hud?.allowInfiniteTerrain ?? saveData.allowInfiniteTerrain)}
           hardwareSummary={hud?.hardwareSummary}
@@ -506,6 +515,10 @@ export default function App() {
             setUiVersion((v) => v + 1);
           }}
           onSetMobileControlsMode={handleSetMobileControlsMode}
+          onSetScreenOrientation={(mode) => {
+            engineRef.current?.setScreenOrientation(mode);
+            setUiVersion((v) => v + 1);
+          }}
           onOpenHudLayoutEditor={() => {
             if (hud?.phase === 'title') handleStart();
             handleSetMobileControlsMode('on');

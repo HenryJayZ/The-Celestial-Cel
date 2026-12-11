@@ -100,7 +100,7 @@ export function detectHardwareProfile(input: HardwareDetectionInput = {}): Hardw
         : 2;
 
   const tierText = ramTier === '4gb' ? '4GB ECO' : ramTier === '16gb+' ? '16GB+ MAX' : '8GB+ BALANCED';
-  const summaryLabel = `${cores} CORES · ${tierText} · ${isSoftwareGl ? 'SW-GL' : 'GPU PS2-LOD'}`;
+  const summaryLabel = `${cores} CORES · ${tierText} · ${isSoftwareGl ? 'SW-GL' : 'GPU ADAPTIVE-LOD'}`;
 
   return {
     cores,
@@ -132,7 +132,7 @@ export function createAdaptivePerfState(profile?: HardwareProfile): AdaptivePerf
 }
 
 /**
- * Hysteresis controller inspired by PS2 variable-resolution & LOD-budget frame locking:
+ * Hysteresis controller for variable-resolution & LOD-budget frame locking:
  * - Zero heap allocations per frame.
  * - Ignores background tab/hitch spikes >= 120ms so alt-tab doesn't trigger false downscaling.
  * - Only emits `changed = true` when quantized resolution, LOD, or shadow cadence actually shifts.

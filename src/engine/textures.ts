@@ -50,45 +50,103 @@ function detRand(seed: number): number {
   return x - Math.floor(x);
 }
 
+function makeSpecklePattern(
+  seed: number,
+  tileSize: number,
+  baseFill: string | null,
+  lightStyle: string,
+  darkStyle: string,
+  count: number,
+  w = 2,
+  h = 2,
+): CanvasPattern | null {
+  const [c, ctx] = makeCanvas(tileSize, tileSize);
+  if (baseFill) {
+    ctx.fillStyle = baseFill;
+    ctx.fillRect(0, 0, tileSize, tileSize);
+  }
+  for (let i = 0; i < count; i++) {
+    const x = Math.floor(detRand(seed + i * 1.73) * tileSize);
+    const y = Math.floor(detRand(seed + i * 2.91 + 7) * tileSize);
+    ctx.fillStyle = i % 3 === 0 ? lightStyle : darkStyle;
+    ctx.fillRect(x, y, w, h);
+  }
+  return ctx.createPattern(c, 'repeat');
+}
+
+function paintMacroBlotches(
+  targetCtx: CanvasRenderingContext2D,
+  targetSize: number,
+  seed: number,
+  darkColor: string,
+  lightColor: string,
+  blotchCount: number,
+): void {
+  const macroSize = 256;
+  const [mC, mCtx] = makeCanvas(macroSize, macroSize);
+  const scale = macroSize / targetSize;
+  for (let i = 0; i < blotchCount; i++) {
+    const x = detRand(seed + i * 3.1) * macroSize;
+    const y = detRand(seed + i * 7.7) * macroSize;
+    const r = (48 + detRand(seed + i * 11.3) * 130) * scale;
+    const g = mCtx.createRadialGradient(x, y, 2, x, y, r);
+    g.addColorStop(0, i % 2 === 0 ? darkColor : lightColor);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    mCtx.fillStyle = g;
+    mCtx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  targetCtx.drawImage(mC, 0, 0, targetSize, targetSize);
+}
+
 /**
- * Generates a crisp Sobel tangent-space normal map from any luminance canvas.
+ * Generates a crisp Sobel tangent-space normal map from any luminance canvas
+ * using a fast flat luminance lookup table without per-pixel closures or modulo ops.
  */
-function heightToNormalCanvas(srcCanvas: HTMLCanvasElement, strength = 1.35, outSize = 256): HTMLCanvasElement {
+function heightToNormalCanvas(srcCanvas: HTMLCanvasElement, strength = 1.35, outSize = 128): HTMLCanvasElement {
   const [sampleC, sampleCtx] = makeCanvas(outSize, outSize);
   sampleCtx.drawImage(srcCanvas, 0, 0, outSize, outSize);
   const src = sampleCtx.getImageData(0, 0, outSize, outSize).data;
 
+  const total = outSize * outSize;
+  const lumBuf = new Float32Array(total);
+  const inv255 = 1 / 255;
+  for (let i = 0; i < total; i++) {
+    const si = i * 4;
+    lumBuf[i] = (src[si] * 0.299 + src[si + 1] * 0.587 + src[si + 2] * 0.114) * inv255;
+  }
+
   const [outCanvas, outCtx] = makeCanvas(outSize, outSize);
   const outImg = outCtx.createImageData(outSize, outSize);
   const dst = outImg.data;
-
-  const lum = (x: number, y: number): number => {
-    const cx = ((x % outSize) + outSize) % outSize;
-    const cy = ((y % outSize) + outSize) % outSize;
-    const i = (cy * outSize + cx) * 4;
-    return (src[i] * 0.299 + src[i + 1] * 0.587 + src[i + 2] * 0.114) / 255;
-  };
+  const maxIdx = outSize - 1;
 
   for (let y = 0; y < outSize; y++) {
+    const ym = y === 0 ? maxIdx : y - 1;
+    const yp = y === maxIdx ? 0 : y + 1;
+    const rowM = ym * outSize;
+    const rowC = y * outSize;
+    const rowP = yp * outSize;
     for (let x = 0; x < outSize; x++) {
-      const tl = lum(x - 1, y - 1);
-      const t = lum(x, y - 1);
-      const tr = lum(x + 1, y - 1);
-      const l = lum(x - 1, y);
-      const r = lum(x + 1, y);
-      const bl = lum(x - 1, y + 1);
-      const b = lum(x, y + 1);
-      const br = lum(x + 1, y + 1);
+      const xm = x === 0 ? maxIdx : x - 1;
+      const xp = x === maxIdx ? 0 : x + 1;
+
+      const tl = lumBuf[rowM + xm];
+      const t = lumBuf[rowM + x];
+      const tr = lumBuf[rowM + xp];
+      const l = lumBuf[rowC + xm];
+      const r = lumBuf[rowC + xp];
+      const bl = lumBuf[rowP + xm];
+      const b = lumBuf[rowP + x];
+      const br = lumBuf[rowP + xp];
 
       const dx = (tr + 2 * r + br - (tl + 2 * l + bl)) * strength;
       const dy = (bl + 2 * b + br - (tl + 2 * t + tr)) * strength;
-      const dz = 1.0;
-      const invLen = 1 / Math.hypot(dx, dy, dz);
+      const invLen = 1 / Math.sqrt(dx * dx + dy * dy + 1.0);
 
-      const idx = (y * outSize + x) * 4;
+      const idx = (rowC + x) * 4;
       dst[idx] = Math.round((-dx * invLen * 0.5 + 0.5) * 255);
       dst[idx + 1] = Math.round((-dy * invLen * 0.5 + 0.5) * 255);
-      dst[idx + 2] = Math.round((dz * invLen * 0.5 + 0.5) * 255);
+      dst[idx + 2] = Math.round((invLen * 0.5 + 0.5) * 255);
       dst[idx + 3] = 255;
     }
   }
@@ -176,67 +234,55 @@ export function createCityTextures(renderer: THREE.WebGLRenderer): CityTextures 
   };
 
   // =========================================================================
-  // 1. MULTI-SCALE METROPOLITAN ASPHALT ROAD (1024px) + WET ROUGHNESS + NORMAL
+  // 1. MULTI-SCALE METROPOLITAN ASPHALT ROAD (512px) + WET ROUGHNESS + NORMAL
   // =========================================================================
-  const [aspC, aspCtx] = makeCanvas(1024, 1024);
-  const [aspR, aspRCtx] = makeCanvas(512, 512);
-  const [aspH, aspHCtx] = makeCanvas(256, 256);
+  const [aspC, aspCtx] = makeCanvas(512, 512);
+  const [aspR, aspRCtx] = makeCanvas(256, 256);
+  const [aspH, aspHCtx] = makeCanvas(128, 128);
 
   aspCtx.fillStyle = '#252831';
-  aspCtx.fillRect(0, 0, 1024, 1024);
+  aspCtx.fillRect(0, 0, 512, 512);
   aspHCtx.fillStyle = 'rgb(128,128,128)';
-  aspHCtx.fillRect(0, 0, 256, 256);
+  aspHCtx.fillRect(0, 0, 128, 128);
 
-  // Macro aggregate variation patches (prevents flat grey look at distance)
-  for (let i = 0; i < 90; i++) {
-    const x = detRand(i * 3.1) * 1024;
-    const y = detRand(i * 7.7) * 1024;
-    const r = 55 + detRand(i * 11.3) * 145;
-    const g = aspCtx.createRadialGradient(x, y, 6, x, y, r);
-    g.addColorStop(0, i % 2 === 0 ? 'rgba(15,17,22,0.34)' : 'rgba(60,64,75,0.22)');
-    g.addColorStop(1, 'rgba(37,40,49,0)');
-    aspCtx.fillStyle = g;
-    aspCtx.fillRect(x - r, y - r, r * 2, r * 2);
+  paintMacroBlotches(aspCtx, 512, 11.1, 'rgba(15,17,22,0.34)', 'rgba(60,64,75,0.22)', 32);
+  const aspSpeckle = makeSpecklePattern(23.5, 64, null, 'rgba(74,76,80,0.28)', 'rgba(26,28,32,0.28)', 180, 2, 2);
+  if (aspSpeckle) {
+    aspCtx.fillStyle = aspSpeckle;
+    aspCtx.fillRect(0, 0, 512, 512);
   }
-  // Fine tar aggregate speckles & micro-cracks
-  for (let i = 0; i < 4200; i++) {
-    const x = detRand(i * 1.7 + 5) * 1024;
-    const y = detRand(i * 2.9 + 11) * 1024;
-    const bright = i % 3 === 0 ? 74 : 26;
-    aspCtx.fillStyle = `rgba(${bright},${bright + 2},${bright + 6},0.28)`;
-    aspCtx.fillRect(x, y, 2.5, 2.5);
-    if (i < 1600) {
-      aspHCtx.fillStyle = i % 2 === 0 ? 'rgb(154,154,154)' : 'rgb(102,102,102)';
-      aspHCtx.fillRect(x * 0.25, y * 0.25, 2, 2);
-    }
+  const aspBumpSpeckle = makeSpecklePattern(41.2, 64, null, 'rgb(154,154,154)', 'rgb(102,102,102)', 140, 2, 2);
+  if (aspBumpSpeckle) {
+    aspHCtx.fillStyle = aspBumpSpeckle;
+    aspHCtx.fillRect(0, 0, 128, 128);
   }
   // Subtle tar seam lines
   aspCtx.strokeStyle = 'rgba(12,14,18,0.42)';
-  aspCtx.lineWidth = 3;
-  for (let i = 0; i < 5; i++) {
-    const y0 = 120 + i * 200;
+  aspCtx.lineWidth = 2;
+  for (let i = 0; i < 4; i++) {
+    const y0 = 60 + i * 110;
     aspCtx.beginPath();
-    aspCtx.moveTo(40, y0);
-    aspCtx.bezierCurveTo(340, y0 + 28, 680, y0 - 24, 980, y0 + 12);
+    aspCtx.moveTo(20, y0);
+    aspCtx.bezierCurveTo(170, y0 + 14, 340, y0 - 12, 490, y0 + 6);
     aspCtx.stroke();
   }
-  paintRoadMarkingsOverAsphalt(aspCtx, 1024);
+  paintRoadMarkingsOverAsphalt(aspCtx, 512);
 
   aspRCtx.fillStyle = 'rgb(190,190,190)';
-  aspRCtx.fillRect(0, 0, 512, 512);
-  for (const laneX of [60, 332]) {
-    const tg = aspRCtx.createLinearGradient(laneX, 0, laneX + 120, 0);
+  aspRCtx.fillRect(0, 0, 256, 256);
+  for (const laneX of [30, 166]) {
+    const tg = aspRCtx.createLinearGradient(laneX, 0, laneX + 60, 0);
     tg.addColorStop(0, 'rgb(190,190,190)');
     tg.addColorStop(0.5, 'rgb(108,108,108)');
     tg.addColorStop(1, 'rgb(190,190,190)');
     aspRCtx.fillStyle = tg;
-    aspRCtx.fillRect(laneX, 0, 120, 512);
+    aspRCtx.fillRect(laneX, 0, 60, 256);
   }
-  for (let i = 0; i < 16; i++) {
-    const px = (i * 137 + 40) % 512;
-    const py = (i * 193 + 60) % 512;
-    const rx = 40 + (i % 3) * 24;
-    const ry = 85 + (i % 4) * 32;
+  for (let i = 0; i < 12; i++) {
+    const px = (i * 73 + 20) % 256;
+    const py = (i * 103 + 30) % 256;
+    const rx = 20 + (i % 3) * 12;
+    const ry = 42 + (i % 4) * 16;
     aspRCtx.save();
     aspRCtx.translate(px, py);
     aspRCtx.scale(1, ry / rx);
@@ -255,46 +301,44 @@ export function createCityTextures(renderer: THREE.WebGLRenderer): CityTextures 
   const asphaltNormal = track(heightToNormal(aspH, maxAniso, 0.95));
 
   // =========================================================================
-  // 2. GRANITE METROPOLITAN SIDEWALK PAVERS (1024px) + NORMAL + CREVICE AO
+  // 2. GRANITE METROPOLITAN SIDEWALK PAVERS (512px) + NORMAL + CREVICE AO
   // =========================================================================
-  const [swC, swCtx] = makeCanvas(1024, 1024);
-  const [swH, swHCtx] = makeCanvas(256, 256);
-  const [swAoC, swAoCtx] = makeCanvas(256, 256);
+  const [swC, swCtx] = makeCanvas(512, 512);
+  const [swH, swHCtx] = makeCanvas(128, 128);
+  const [swAoC, swAoCtx] = makeCanvas(128, 128);
   swCtx.fillStyle = '#6c7078';
-  swCtx.fillRect(0, 0, 1024, 1024);
+  swCtx.fillRect(0, 0, 512, 512);
   swHCtx.fillStyle = 'rgb(168,168,168)';
-  swHCtx.fillRect(0, 0, 256, 256);
+  swHCtx.fillRect(0, 0, 128, 128);
   swAoCtx.fillStyle = 'rgb(232,232,232)';
-  swAoCtx.fillRect(0, 0, 256, 256);
+  swAoCtx.fillRect(0, 0, 128, 128);
 
-  const slab = 256;
+  const slab = 128;
   for (let row = 0; row < 4; row++) {
     for (let col = 0; col < 4; col++) {
       const shade = Math.round(98 + detRand(row * 17 + col * 31) * 26);
       swCtx.fillStyle = `rgb(${shade},${shade + 2},${shade + 6})`;
-      swCtx.fillRect(col * slab + 6, row * slab + 6, slab - 12, slab - 12);
-      // Subtle bevel highlight
+      swCtx.fillRect(col * slab + 3, row * slab + 3, slab - 6, slab - 6);
       swCtx.strokeStyle = 'rgba(220,226,236,0.18)';
-      swCtx.lineWidth = 4;
-      swCtx.strokeRect(col * slab + 8, row * slab + 8, slab - 16, slab - 16);
+      swCtx.lineWidth = 2;
+      swCtx.strokeRect(col * slab + 4, row * slab + 4, slab - 8, slab - 8);
     }
   }
-  for (let i = 0; i < 2400; i++) {
-    const x = detRand(i * 4.1) * 1024;
-    const y = detRand(i * 5.7) * 1024;
-    swCtx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.08)' : 'rgba(20,22,28,0.12)';
-    swCtx.fillRect(x, y, 3, 3);
+  const swSpeckle = makeSpecklePattern(97.3, 64, null, 'rgba(255,255,255,0.08)', 'rgba(20,22,28,0.12)', 120, 2, 2);
+  if (swSpeckle) {
+    swCtx.fillStyle = swSpeckle;
+    swCtx.fillRect(0, 0, 512, 512);
   }
-  for (let i = 0; i <= 1024; i += slab) {
+  for (let i = 0; i <= 512; i += slab) {
     swCtx.fillStyle = 'rgba(22,25,32,0.78)';
-    swCtx.fillRect(i - 5, 0, 10, 1024);
-    swCtx.fillRect(0, i - 5, 1024, 10);
+    swCtx.fillRect(i - 3, 0, 6, 512);
+    swCtx.fillRect(0, i - 3, 512, 6);
     swHCtx.fillStyle = 'rgb(64,64,64)';
-    swHCtx.fillRect(i * 0.25 - 2, 0, 4, 256);
-    swHCtx.fillRect(0, i * 0.25 - 2, 256, 4);
+    swHCtx.fillRect(i * 0.25 - 1, 0, 2, 128);
+    swHCtx.fillRect(0, i * 0.25 - 1, 128, 2);
     swAoCtx.fillStyle = 'rgb(112,112,112)';
-    swAoCtx.fillRect(i * 0.25 - 3, 0, 6, 256);
-    swAoCtx.fillRect(0, i * 0.25 - 3, 256, 6);
+    swAoCtx.fillRect(i * 0.25 - 2, 0, 4, 128);
+    swAoCtx.fillRect(0, i * 0.25 - 2, 128, 4);
   }
   const sidewalkMap = track(finalizeTex(swC, true, maxAniso, 28, 28));
   const sidewalkNormal = track(heightToNormal(swH, maxAniso, 1.45));
@@ -679,34 +723,25 @@ export function createCityTextures(renderer: THREE.WebGLRenderer): CityTextures 
   limestoneNormal.repeat.set(1, 2);
 
   // =========================================================================
-  // 7. ORGANIC COASTAL PARK GRASS (1024px) + NORMAL + GOLDEN SAND
+  // 7. ORGANIC COASTAL PARK GRASS (512px) + NORMAL + GOLDEN SAND
   // =========================================================================
-  const [grC, grCtx] = makeCanvas(1024, 1024);
-  const [grH, grHCtx] = makeCanvas(256, 256);
+  const [grC, grCtx] = makeCanvas(512, 512);
+  const [grH, grHCtx] = makeCanvas(128, 128);
   grCtx.fillStyle = '#3b6439';
-  grCtx.fillRect(0, 0, 1024, 1024);
+  grCtx.fillRect(0, 0, 512, 512);
   grHCtx.fillStyle = 'rgb(128,128,128)';
-  grHCtx.fillRect(0, 0, 256, 256);
+  grHCtx.fillRect(0, 0, 128, 128);
 
-  for (let i = 0; i < 120; i++) {
-    const x = detRand(i * 3.7) * 1024;
-    const y = detRand(i * 6.1) * 1024;
-    const r = 45 + detRand(i * 9.1) * 120;
-    const g = grCtx.createRadialGradient(x, y, 4, x, y, r);
-    g.addColorStop(0, i % 2 === 0 ? 'rgba(42,78,38,0.34)' : 'rgba(84,126,64,0.28)');
-    g.addColorStop(1, 'rgba(59,100,57,0)');
-    grCtx.fillStyle = g;
-    grCtx.fillRect(x - r, y - r, r * 2, r * 2);
+  paintMacroBlotches(grCtx, 512, 211.7, 'rgba(42,78,38,0.34)', 'rgba(84,126,64,0.28)', 36);
+  const grBlade = makeSpecklePattern(317.9, 64, null, 'rgba(104,148,76,0.32)', 'rgba(28,54,28,0.32)', 210, 2, 4);
+  if (grBlade) {
+    grCtx.fillStyle = grBlade;
+    grCtx.fillRect(0, 0, 512, 512);
   }
-  for (let i = 0; i < 4500; i++) {
-    const x = detRand(i * 2.3) * 1024;
-    const y = detRand(i * 4.7) * 1024;
-    grCtx.fillStyle = i % 3 === 0 ? 'rgba(104,148,76,0.32)' : 'rgba(28,54,28,0.32)';
-    grCtx.fillRect(x, y, 3, 7);
-    if (i < 1600) {
-      grHCtx.fillStyle = i % 2 === 0 ? 'rgb(154,154,154)' : 'rgb(102,102,102)';
-      grHCtx.fillRect(x * 0.25, y * 0.25, 2, 3);
-    }
+  const grBump = makeSpecklePattern(409.1, 64, null, 'rgb(154,154,154)', 'rgb(102,102,102)', 150, 2, 3);
+  if (grBump) {
+    grHCtx.fillStyle = grBump;
+    grHCtx.fillRect(0, 0, 128, 128);
   }
 
   const parkGrassMap = track(finalizeTex(grC, true, maxAniso, 14, 14));
@@ -923,12 +958,10 @@ export function createCityTextures(renderer: THREE.WebGLRenderer): CityTextures 
   vehGrad.addColorStop(1, '#d2dae6');
   vehCtx.fillStyle = vehGrad;
   vehCtx.fillRect(0, 0, 256, 256);
-  // Metallic clearcoat flake speckles
-  for (let i = 0; i < 900; i++) {
-    const x = detRand(i * 3.3) * 256;
-    const y = detRand(i * 6.7) * 256;
-    vehCtx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.22)' : 'rgba(30,40,56,0.1)';
-    vehCtx.fillRect(x, y, 2, 2);
+  const vehFlake = makeSpecklePattern(519.3, 64, null, 'rgba(255,255,255,0.22)', 'rgba(30,40,56,0.1)', 140, 2, 2);
+  if (vehFlake) {
+    vehCtx.fillStyle = vehFlake;
+    vehCtx.fillRect(0, 0, 256, 256);
   }
   // Automotive door shut-lines, trim molding & vent louvers
   vehCtx.strokeStyle = 'rgba(18,24,34,0.52)';

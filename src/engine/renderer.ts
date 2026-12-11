@@ -7,7 +7,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { GraphicsSettings, QualityPreset } from '../game/types';
+import { GraphicsSettings, PlanetaryOpticsSpec, QualityPreset } from '../game/types';
 import { detectHardwareProfile, HardwareProfile } from '../game/performanceMath';
 import { computeSpaceRenderDistance, getGraphicsPresetDefaults } from '../game/worldMath';
 
@@ -32,14 +32,17 @@ export interface RendererContext {
   applyGraphicsSettings: (settings: GraphicsSettings, inSpace?: boolean) => void;
   applyAdaptiveTuning: (resFactor: number, shadowCadence: number) => void;
   setBlackHoleLensing: (holes: BlackHoleLensScreenHole[]) => void;
+  setCosmicOptics: (optics: PlanetaryOpticsSpec | null, elapsed?: number) => void;
+  setStarBloomBoost: (bloomBoost: number, exposureBoost: number) => void;
   resize: (w: number, h: number) => void;
   renderFrame: () => void;
+  prewarmShaders: () => Promise<void>;
   afterDraw: (fn: () => void) => void;
   cancelPendingFrame: () => void;
   dispose: () => void;
 }
 
-const GravitationalLensingShader = {
+const CosmicOpticsShader = {
   uniforms: {
     tDiffuse: { value: null },
     uHoleCount: { value: 0 },
@@ -48,6 +51,13 @@ const GravitationalLensingShader = {
     uHoleData2: { value: new THREE.Vector4(0.5, 0.5, 0.05, 0.0) },
     uHoleData3: { value: new THREE.Vector4(0.5, 0.5, 0.05, 0.0) },
     uAspect: { value: 1.77 },
+    uFisheye: { value: 0.0 },
+    uHazeColor: { value: new THREE.Color(0x000000) },
+    uHazeDensity: { value: 0.0 },
+    uHeatShimmer: { value: 0.0 },
+    uChromatic: { value: 0.0 },
+    uPulsarStrobe: { value: 0.0 },
+    uTime: { value: 0.0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -64,6 +74,13 @@ const GravitationalLensingShader = {
     uniform vec4 uHoleData2;
     uniform vec4 uHoleData3;
     uniform float uAspect;
+    uniform float uFisheye;
+    uniform vec3 uHazeColor;
+    uniform float uHazeDensity;
+    uniform float uHeatShimmer;
+    uniform float uChromatic;
+    uniform float uPulsarStrobe;
+    uniform float uTime;
     varying vec2 vUv;
 
     vec2 applyHoleWarp(vec2 uv, vec4 hole, inout float haloGlow) {
@@ -76,13 +93,11 @@ const GravitationalLensingShader = {
       if (r < influenceR && r > 0.0005) {
         vec2 dir = delta / r;
         float t = clamp(1.0 - r / influenceR, 0.0, 1.0);
-        // Relativistic radial + subtle tangential Einstein deflection
         float bend = hole.w * einsteinR * einsteinR / max(r * r, einsteinR * einsteinR * 0.55) * t * t;
         bend = min(bend, 0.24);
         vec2 tang = vec2(-dir.y, dir.x);
         vec2 offset = -dir * bend * 0.85 + tang * (bend * 0.18);
         offset.x /= uAspect;
-        // Photon sphere ring boost near Einstein radius
         float ringDist = abs(r - einsteinR * 1.18) / max(0.006, einsteinR * 0.24);
         haloGlow += exp(-ringDist * ringDist) * hole.w * 0.38;
         return uv + offset;
@@ -97,8 +112,46 @@ const GravitationalLensingShader = {
       if (uHoleCount > 1) warped = applyHoleWarp(warped, uHoleData1, haloGlow);
       if (uHoleCount > 2) warped = applyHoleWarp(warped, uHoleData2, haloGlow);
       if (uHoleCount > 3) warped = applyHoleWarp(warped, uHoleData3, haloGlow);
-      warped = clamp(warped, vec2(0.001), vec2(0.999));
+
+      // Thick planetary super-refraction fisheye horizon curve (Venus CO2 / Titan N2-CH4)
+      if (uFisheye > 0.002) {
+        vec2 c = warped - 0.5;
+        float r2 = dot(c, c);
+        warped = 0.5 + c * (1.0 - uFisheye * (0.45 - r2));
+        warped.y += uFisheye * 0.045 * (0.5 - abs(c.x));
+      }
+
+      // Volcanic/barotropic thermal heat mirage ripple
+      if (uHeatShimmer > 0.002) {
+        float waveX = sin(warped.y * 42.0 + uTime * 5.2) * cos(warped.x * 16.0 - uTime * 2.4);
+        float waveY = cos(warped.x * 36.0 - uTime * 4.4);
+        warped += vec2(waveX, waveY * 0.55) * uHeatShimmer * 0.0055;
+      }
+
+      warped = clamp(warped, vec2(0.002), vec2(0.998));
       vec4 col = texture2D(tDiffuse, warped);
+
+      // Chromatic limb dispersion in storm/ice atmospheres or pulsar magnetospheres
+      if (uChromatic > 0.003) {
+        vec2 radDir = (warped - 0.5) * uChromatic * 0.012;
+        float rChan = texture2D(tDiffuse, clamp(warped + radDir, vec2(0.001), vec2(0.999))).r;
+        float bChan = texture2D(tDiffuse, clamp(warped - radDir, vec2(0.001), vec2(0.999))).b;
+        col.r = mix(col.r, rChan, 0.72);
+        col.b = mix(col.b, bChan, 0.72);
+      }
+
+      // Scattered sulfuric/hydrocarbon/iron-oxide atmospheric veil
+      if (uHazeDensity > 0.003) {
+        float horizWeight = 1.0 - smoothstep(0.12, 0.92, abs(vUv.y - 0.36));
+        float veil = clamp(uHazeDensity * (0.55 + horizWeight * 0.65), 0.0, 0.62);
+        col.rgb = mix(col.rgb, uHazeColor, veil);
+      }
+
+      // Millisecond pulsar UV lighthouse pulse
+      if (uPulsarStrobe > 0.01) {
+        col.rgb += vec3(0.45, 0.82, 1.0) * (uPulsarStrobe * 0.32);
+      }
+
       col.rgb += vec3(1.0, 0.52, 0.22) * haloGlow;
       gl_FragColor = col;
     }
@@ -197,18 +250,17 @@ export function createRendererContext(
   let bloomPass: UnrealBloomPass | null = null;
   let lensingPass: ShaderPass | null = null;
   let useComposer = false;
-  let lensingActive = false;
+  let blackHolesActive = false;
+  let cosmicOpticsActive = false;
+  let starBloomBoost = 0;
 
-  if (!isSoftwareGl) {
-    composerRT = new THREE.WebGLRenderTarget(width, height, {
-      type: THREE.HalfFloatType,
-      samples: 0,
-    });
-    composer = new EffectComposer(renderer, composerRT);
-    composer.addPass(new RenderPass(scene, camera));
-
+  const ensureGtaoPass = (): GTAOPass | null => {
+    if (isSoftwareGl || !composer) return null;
+    if (gtaoPass) return gtaoPass;
     try {
-      gtaoPass = new GTAOPass(scene, camera, Math.max(1, Math.floor(width * 0.5)), Math.max(1, Math.floor(height * 0.5)));
+      const halfW = Math.max(1, Math.floor(curW * Math.max(0.5, lastAppliedDpr) * 0.5));
+      const halfH = Math.max(1, Math.floor(curH * Math.max(0.5, lastAppliedDpr) * 0.5));
+      gtaoPass = new GTAOPass(scene, camera, halfW, halfH);
       gtaoPass.output = GTAOPass.OUTPUT.Default;
       gtaoPass.blendIntensity = 0.65;
       gtaoPass.updateGtaoMaterial({
@@ -228,10 +280,21 @@ export function createRendererContext(
         samples: 8,
       });
       gtaoPass.enabled = false;
-      composer.addPass(gtaoPass);
+      composer.insertPass(gtaoPass, 1);
+      return gtaoPass;
     } catch {
       gtaoPass = null;
+      return null;
     }
+  };
+
+  if (!isSoftwareGl) {
+    composerRT = new THREE.WebGLRenderTarget(width, height, {
+      type: THREE.HalfFloatType,
+      samples: 0,
+    });
+    composer = new EffectComposer(renderer, composerRT);
+    composer.addPass(new RenderPass(scene, camera));
 
     bloomPass = new UnrealBloomPass(
       new THREE.Vector2(Math.max(1, Math.floor(width * 0.5)), Math.max(1, Math.floor(height * 0.5))),
@@ -241,7 +304,7 @@ export function createRendererContext(
     );
     composer.addPass(bloomPass);
 
-    lensingPass = new ShaderPass(GravitationalLensingShader);
+    lensingPass = new ShaderPass(CosmicOpticsShader);
     lensingPass.enabled = false;
     composer.addPass(lensingPass);
 
@@ -255,14 +318,19 @@ export function createRendererContext(
   let adaptiveResFactor = hardwareProfile.ramTier === '4gb' ? 0.88 : 1.0;
   let adaptiveShadowCadence = hardwareProfile.initialShadowCadence;
   let shadowFrameCounter = 0;
-  let lastAppliedDpr = -1;
+  let lastAppliedDpr = 1;
   let activeSettings: GraphicsSettings = getGraphicsPresetDefaults(
     initialQuality === 'custom' ? 'high' : initialQuality,
   );
+  const isCoarsePointer =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(pointer: coarse)').matches;
+  const maxDprCap = isSoftwareGl ? 1 : isCoarsePointer ? 1.25 : 1.5;
 
   const applyRenderDimensions = () => {
     const dpr = window.devicePixelRatio || 1;
-    const baseDpr = isSoftwareGl ? 1 : Math.min(dpr, 1.5);
+    const baseDpr = isSoftwareGl ? 1 : Math.min(dpr, maxDprCap);
     const scaleFactor = activeSettings.adaptivePerformance ? adaptiveResFactor : 1.0;
     const rawPixelRatio = baseDpr * activeSettings.resolutionScale * scaleFactor;
     const effectivePixelRatio = Math.round(Math.max(0.45, Math.min(2.0, rawPixelRatio)) * 100) / 100;
@@ -293,7 +361,7 @@ export function createRendererContext(
       renderer.shadowMap.autoUpdate = adaptiveShadowCadence <= 1 || !activeSettings.adaptivePerformance;
     }
     const dpr = window.devicePixelRatio || 1;
-    const baseDpr = isSoftwareGl ? 1 : Math.min(dpr, 1.5);
+    const baseDpr = isSoftwareGl ? 1 : Math.min(dpr, maxDprCap);
     const targetDpr =
       Math.round(
         Math.max(0.45, Math.min(2.0, baseDpr * activeSettings.resolutionScale * (activeSettings.adaptivePerformance ? safeRes : 1.0))) *
@@ -311,7 +379,9 @@ export function createRendererContext(
     }
     const wantGtao = activeSettings.ambientOcclusion !== 'off' && Boolean(gtaoPass);
     const wantBloom = activeSettings.bloomIntensity > 0.01 && Boolean(bloomPass);
-    useComposer = Boolean(composer) && (wantGtao || wantBloom || lensingActive);
+    const wantOptics = (blackHolesActive || cosmicOpticsActive) && Boolean(lensingPass);
+    if (lensingPass) lensingPass.enabled = wantOptics;
+    useComposer = Boolean(composer) && (wantGtao || wantBloom || wantOptics);
   };
 
   const applyGraphicsSettings = (settings: GraphicsSettings, inSpace?: boolean) => {
@@ -327,6 +397,7 @@ export function createRendererContext(
 
     if (isSoftwareGl) {
       renderer.shadowMap.enabled = false;
+      renderer.toneMappingExposure = 1.0;
       useComposer = false;
       scene.environmentIntensity = settings.ambientOcclusion === 'off' ? 0.5 : 0.58;
       applyRenderDimensions();
@@ -336,18 +407,23 @@ export function createRendererContext(
     renderer.shadowMap.enabled = settings.shadowQuality !== 'off';
     renderer.shadowMap.autoUpdate =
       !renderer.shadowMap.enabled || !settings.adaptivePerformance || adaptiveShadowCadence <= 1;
-    const wantGtao = settings.ambientOcclusion !== 'off' && Boolean(gtaoPass);
+    const aoRequested = settings.ambientOcclusion !== 'off';
+    const activeGtao = aoRequested ? ensureGtaoPass() : gtaoPass;
+    const wantGtao = aoRequested && Boolean(activeGtao);
     const wantBloom = settings.bloomIntensity > 0.01 && Boolean(bloomPass);
 
-    if (gtaoPass) {
-      gtaoPass.enabled = wantGtao;
-      gtaoPass.blendIntensity = settings.ambientOcclusion === 'high' ? 0.68 : 0.38;
+    if (activeGtao) {
+      activeGtao.enabled = wantGtao;
+      activeGtao.blendIntensity = settings.ambientOcclusion === 'high' ? 0.68 : 0.38;
     }
     if (bloomPass) {
       bloomPass.enabled = wantBloom;
-      bloomPass.strength = settings.bloomIntensity;
+      bloomPass.strength = wantBloom ? Math.min(2.8, settings.bloomIntensity + starBloomBoost) : 0;
       bloomPass.radius = 0.26;
       bloomPass.threshold = 1.32;
+    }
+    if (!wantBloom) {
+      renderer.toneMappingExposure = 1.0;
     }
     syncComposerEnabled();
     scene.environmentIntensity = settings.ambientOcclusion === 'high' ? 0.62 : 0.54;
@@ -356,9 +432,8 @@ export function createRendererContext(
   };
 
   const setBlackHoleLensing = (holes: BlackHoleLensScreenHole[]) => {
-    lensingActive = holes.length > 0 && Boolean(lensingPass) && !isSoftwareGl;
+    blackHolesActive = holes.length > 0 && Boolean(lensingPass) && !isSoftwareGl;
     if (!lensingPass) return;
-    lensingPass.enabled = lensingActive;
     lensingPass.uniforms.uHoleCount.value = Math.min(4, holes.length);
     const keys = ['uHoleData0', 'uHoleData1', 'uHoleData2', 'uHoleData3'] as const;
     for (let i = 0; i < 4; i++) {
@@ -370,6 +445,57 @@ export function createRendererContext(
       }
     }
     syncComposerEnabled();
+  };
+
+  const setCosmicOptics = (optics: PlanetaryOpticsSpec | null, elapsed = 0) => {
+    if (!lensingPass || isSoftwareGl) {
+      cosmicOpticsActive = false;
+      return;
+    }
+    if (!optics) {
+      cosmicOpticsActive = false;
+      lensingPass.uniforms.uFisheye.value = 0;
+      lensingPass.uniforms.uHazeDensity.value = 0;
+      lensingPass.uniforms.uHeatShimmer.value = 0;
+      lensingPass.uniforms.uChromatic.value = 0;
+      lensingPass.uniforms.uPulsarStrobe.value = 0;
+      syncComposerEnabled();
+      return;
+    }
+    const hasEffect =
+      optics.fisheyeStrength > 0.004 ||
+      optics.hazeDensity > 0.004 ||
+      optics.heatShimmer > 0.004 ||
+      optics.chromaticAberration > 0.004 ||
+      optics.pulsarStrobe > 0.01;
+    cosmicOpticsActive = hasEffect;
+    lensingPass.uniforms.uFisheye.value = optics.fisheyeStrength;
+    (lensingPass.uniforms.uHazeColor.value as THREE.Color).set(optics.hazeColor);
+    lensingPass.uniforms.uHazeDensity.value = optics.hazeDensity;
+    lensingPass.uniforms.uHeatShimmer.value = optics.heatShimmer;
+    lensingPass.uniforms.uChromatic.value = optics.chromaticAberration;
+    lensingPass.uniforms.uPulsarStrobe.value = optics.pulsarStrobe;
+    lensingPass.uniforms.uTime.value = elapsed;
+    syncComposerEnabled();
+  };
+
+  const setStarBloomBoost = (bloomBoost: number, exposureBoost: number) => {
+    const bloomEnabled = activeSettings.bloomIntensity > 0.01;
+    if (!bloomEnabled) {
+      starBloomBoost = 0;
+      renderer.toneMappingExposure = 1.0;
+      if (bloomPass) {
+        bloomPass.enabled = false;
+        bloomPass.strength = 0;
+      }
+      return;
+    }
+    starBloomBoost = Math.max(0, Math.min(2.2, bloomBoost));
+    renderer.toneMappingExposure = Math.max(1.0, Math.min(2.4, 1.0 + Math.max(0, exposureBoost)));
+    if (bloomPass) {
+      bloomPass.enabled = true;
+      bloomPass.strength = Math.min(3.0, activeSettings.bloomIntensity + starBloomBoost);
+    }
   };
 
   const setQuality = (preset: QualityPreset) => {
@@ -455,6 +581,22 @@ export function createRendererContext(
     }
   };
 
+  const prewarmShaders = async () => {
+    if (isSoftwareGl) return;
+    try {
+      const anyRenderer = renderer as unknown as {
+        compileAsync?: (s: THREE.Scene, c: THREE.Camera) => Promise<void>;
+      };
+      if (typeof anyRenderer.compileAsync === 'function') {
+        await anyRenderer.compileAsync(scene, camera);
+      } else {
+        renderer.compile(scene, camera);
+      }
+    } catch {
+      // Ignore partial shader warm failures on constrained drivers
+    }
+  };
+
   const dispose = () => {
     cancelPendingFrame();
     photoControls.dispose();
@@ -483,8 +625,11 @@ export function createRendererContext(
     applyGraphicsSettings,
     applyAdaptiveTuning,
     setBlackHoleLensing,
+    setCosmicOptics,
+    setStarBloomBoost,
     resize,
     renderFrame,
+    prewarmShaders,
     afterDraw,
     cancelPendingFrame,
     dispose,

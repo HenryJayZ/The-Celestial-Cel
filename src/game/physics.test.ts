@@ -12,6 +12,7 @@ import {
   advanceCheatCodeBuffer,
   advanceDailyBounties,
   applyActOfService,
+  clampCapeLocalVertex,
   claimDailyBountyReward,
   computeAttackDamage,
   computeBlackHoleGravitationalPull,
@@ -21,12 +22,15 @@ import {
   computeProgressiveFlightSpeed,
   computeSaveProgressScore,
   computeSpaceRenderDistance,
+  computeStarProximityGlare,
   computeSuperLaserHealthDrain,
   createDefaultSave,
+  declutterSpaceLabels,
   evalBridgeProfile,
   evalProceduralEarthBiome,
   formatKeybindLabel,
   generateDailyBounties,
+  generateInfiniteCosmicSector,
   getDailyBountyDateKey,
   getDifficultyMultipliers,
   getDistrictAt,
@@ -35,6 +39,7 @@ import {
   getTerrainHeight,
   getUpgradeCost,
   isBetterSaveCandidate,
+  isMissionImpossibleDueToDestroyedPlanets,
   sanitizeGraphicsSettings,
   sanitizeLoadedSave,
   sanitizeMobileHudLayout,
@@ -623,7 +628,7 @@ test('Ch. 55 Shadow Cel mirror boss, Super Laser & Heli Missile damage, Act of S
   assert.equal(safeGfx.crowdDensity, 0.35);
   assert.ok(getGraphicsPresetDefaults('low').resolutionScale < getGraphicsPresetDefaults('ultra').resolutionScale);
 
-  // 6. Insane difficulty multiplies enemy power and CP rewards
+  // 6. Insane difficulty multiplies enemy power and CC rewards
   const norm = getDifficultyMultipliers('normal');
   const insane = getDifficultyMultipliers('insane');
   assert.equal(norm.enemyHpMult, 1.0);
@@ -863,7 +868,7 @@ test('Durable save scoring, mobile HUD layout customizer sanitization, and 45-ch
   assert.equal(allowedSave.allowInfiniteTerrain, true);
 });
 
-test('PS2 hardware-adaptive performance profile detection, hysteresis controller, and spike rejection', () => {
+test('Hardware-adaptive performance profile detection, hysteresis controller, and spike rejection', () => {
   const low4gb = detectHardwareProfile({
     cores: 4,
     deviceMemoryGb: 4,
@@ -971,7 +976,7 @@ test('Daily District Demolition Bounties are date-seeded, track matching distric
   assert.equal(earlyClaim.claimedTask, null);
   assert.equal(earlyClaim.rewardCp, 0);
 
-  // Claiming completed bounty grants CP once and is idempotent
+  // Claiming completed bounty grants CC once and is idempotent
   const claim1 = claimDailyBountyReward(state, firstTask.id);
   assert.ok(claim1.claimedTask && claim1.claimedTask.claimed);
   assert.equal(claim1.rewardCp, firstTask.rewardCp);
@@ -986,6 +991,135 @@ test('Daily District Demolition Bounties are date-seeded, track matching distric
   assert.equal(nextDay.dateKey, '2026-12-11');
   assert.ok(nextDay.tasks.every((t) => t.progress === 0 && !t.claimed));
 });
+
+test('Screen orientation, mobile wizard state, planet destruction IMPOSSIBLE mission logic, AO defaults, and rear cape clamp', () => {
+  const def = createDefaultSave();
+  assert.equal(def.screenOrientation, 'auto');
+  assert.equal(def.mobileWizardCompleted, false);
+  assert.equal(getGraphicsPresetDefaults('medium').ambientOcclusion, 'off');
+  assert.equal(getGraphicsPresetDefaults('high').ambientOcclusion, 'off');
+  assert.equal(getGraphicsPresetDefaults('ultra').ambientOcclusion, 'high');
+
+  const restored = sanitizeLoadedSave({
+    screenOrientation: 'landscape',
+    mobileWizardCompleted: true,
+  });
+  assert.equal(restored.screenOrientation, 'landscape');
+  assert.equal(restored.mobileWizardCompleted, true);
+
+  const invalid = sanitizeLoadedSave({
+    screenOrientation: 'sideways' as never,
+    mobileWizardCompleted: 'yes' as never,
+  });
+  assert.equal(invalid.screenOrientation, 'auto');
+  assert.equal(invalid.mobileWizardCompleted, true);
+
+  // IMPOSSIBLE mission check when Earth or target planet is destroyed
+  assert.equal(isMissionImpossibleDueToDestroyedPlanets([]), false);
+  assert.equal(isMissionImpossibleDueToDestroyedPlanets(['earth']), true);
+  assert.equal(isMissionImpossibleDueToDestroyedPlanets(['earth'], 'mars'), false);
+  assert.equal(isMissionImpossibleDueToDestroyedPlanets(['mars'], 'mars'), true);
+  assert.equal(isMissionImpossibleDueToDestroyedPlanets(['earth', 'mars'], 'mars'), true);
+
+  // Cape rear-hemisphere & NaN guard prevents torso clipping and infinite space stretching
+  const frontClipped = clampCapeLocalVertex(0.1, 1.0, 0.35, 0, 1.52, -0.17, 1.3, -0.14);
+  assert.ok(frontClipped.z <= -0.14);
+
+  const skyStretched = clampCapeLocalVertex(0, 500, -0.2, 0, 1.52, -0.17, 1.3, -0.14);
+  const distFromAnchor = Math.hypot(skyStretched.x - 0, skyStretched.y - 1.52, skyStretched.z - -0.17);
+  assert.ok(distFromAnchor <= 1.3001 && Number.isFinite(skyStretched.y));
+
+  const nanSafe = clampCapeLocalVertex(Number.NaN, Infinity, Number.NaN, 0, 1.52, -0.17, 1.3, -0.14);
+  assert.ok(Number.isFinite(nanSafe.x) && Number.isFinite(nanSafe.y) && Number.isFinite(nanSafe.z));
+  assert.ok(nanSafe.z <= -0.14);
+});
+
+test('Warp keybind, Destruction Physics OFF default, declutterSpaceLabels, Space Sprint acceleration, Star Bloom glare, and Infinite NASA Sectors', () => {
+  // 1. Warp keybind defaults to KeyX and presets default destructionPhysics = 'physics' (Optimized OFF)
+  const defSave = createDefaultSave();
+  assert.equal(defSave.keybinds.warp, 'KeyX');
+  assert.equal(sanitizeLoadedSave({ keybinds: { ...defSave.keybinds, warp: '' } }).keybinds.warp, 'KeyX');
+  for (const preset of ['low', 'medium', 'high', 'ultra', 'max'] as const) {
+    assert.equal(getGraphicsPresetDefaults(preset).destructionPhysics, 'physics');
+  }
+
+  // 2. Space sprint ramps super fast with sustained sprintHoldSec while Earth speed stays grounded
+  const earthSprint = computeProgressiveFlightSpeed({
+    holdSec: 6,
+    sprintHoldSec: 8,
+    sprinting: true,
+    isDarkCel: false,
+    inSpace: false,
+    thrustLevel: 0,
+  });
+  const spaceCruise = computeProgressiveFlightSpeed({
+    holdSec: 6,
+    sprintHoldSec: 0,
+    sprinting: false,
+    isDarkCel: false,
+    inSpace: true,
+    thrustLevel: 0,
+  });
+  const spaceSprintBoost = computeProgressiveFlightSpeed({
+    holdSec: 6,
+    sprintHoldSec: 8,
+    sprinting: true,
+    isDarkCel: false,
+    inSpace: true,
+    thrustLevel: 0,
+  });
+  assert.ok(earthSprint.speed <= 165);
+  assert.ok(spaceSprintBoost.speed > spaceCruise.speed * 4);
+  assert.ok(spaceSprintBoost.speed > 5000);
+
+  // 3. Space label decluttering prevents overlapping tags and prioritizes Earth / stars / caps mobile count
+  const crowded = Array.from({ length: 12 }, (_, idx) => ({
+    id: idx === 0 ? 'earth' : `p_${idx}`,
+    name: idx === 0 ? 'EARTH' : `PLANET_${idx}`,
+    x: 0.5 + (idx % 2) * 0.01,
+    y: 0.48 + (idx % 3) * 0.004,
+    distance: 1500 + idx * 900,
+    integrity: 100,
+    sliced: false,
+    isLandable: true,
+    category: idx === 1 ? ('star' as const) : ('planet' as const),
+  }));
+  const mobileOut = declutterSpaceLabels(crowded, 844, 390, true);
+  assert.ok(mobileOut.length <= 5 && mobileOut.length >= 1);
+  assert.equal(mobileOut[0].id, 'earth');
+  const desktopOut = declutterSpaceLabels(crowded, 1440, 900, false);
+  assert.ok(desktopOut.length <= 9 && desktopOut.length >= mobileOut.length);
+  for (let i = 0; i < desktopOut.length; i++) {
+    for (let j = i + 1; j < desktopOut.length; j++) {
+      const dx = Math.abs(desktopOut[i].x - desktopOut[j].x);
+      const dy = Math.abs(desktopOut[i].y - desktopOut[j].y);
+      assert.ok(dx > 0.08 || dy > 0.038, `Expected decluttered labels ${i} & ${j} not to overlap`);
+    }
+  }
+
+  // 4. Solar proximity glare responds accurately when Bloom is enabled and stays 0 when Bloom is off
+  const glareOff = computeStarProximityGlare(80, 600, 0);
+  assert.equal(glareOff.glareFactor, 0);
+  assert.equal(glareOff.bloomStrengthBoost, 0);
+  const glareNear = computeStarProximityGlare(80, 600, 0.34);
+  const glareFar = computeStarProximityGlare(4200, 600, 0.34);
+  assert.ok(glareNear.glareFactor > glareFar.glareFactor * 3);
+  assert.ok(glareNear.bloomStrengthBoost > 0.4);
+
+  // 5. Infinite NASA Cosmic Sector generator keeps origin clear, returns diverse deterministic archetypes afar
+  assert.equal(generateInfiniteCosmicSector(0, 0, 0).bodies.length, 0);
+  const seenArchetypes = new Set<string>();
+  for (let sx = 2; sx <= 16; sx++) {
+    const sA = generateInfiniteCosmicSector(sx, 0, sx - 2);
+    const sB = generateInfiniteCosmicSector(sx, 0, sx - 2);
+    assert.deepEqual(sA, sB);
+    assert.ok(sA.bodies.length >= 2);
+    seenArchetypes.add(sA.archetype);
+  }
+  assert.ok(seenArchetypes.size >= 4);
+});
+
+
 
 
 

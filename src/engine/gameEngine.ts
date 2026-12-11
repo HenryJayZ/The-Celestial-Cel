@@ -22,6 +22,7 @@ import {
   MobileHudLayout,
   QualityPreset,
   SaveData,
+  ScreenOrientationMode,
   SpacePowerMode,
   SpaceWaypoint,
   UpgradeState,
@@ -104,6 +105,8 @@ export interface GameEngineAPI {
   setMobileControlsMode: (mode: MobileControlsMode) => void;
   setMobileHudLayout: (layout: MobileHudLayout) => void;
   resetMobileHudLayout: () => void;
+  setScreenOrientation: (mode: ScreenOrientationMode) => void;
+  completeMobileWizard: () => void;
   setDifficulty: (mode: DifficultyMode) => void;
   clearProps: () => void;
   toggleMute: () => void;
@@ -179,6 +182,10 @@ export function createGameEngine(
   onHudUpdate: (snap: HudSnapshot) => void,
 ): GameEngineAPI {
   const save = loadSaveData();
+  if (save.screenOrientation && save.screenOrientation !== 'auto') {
+    const nativeBridge = (window as unknown as { CelNative?: { setOrientation?: (m: string) => void } }).CelNative;
+    nativeBridge?.setOrientation?.(save.screenOrientation);
+  }
   let userClearedAllData = false;
   const rctx: RendererContext = createRendererContext(container, save.quality);
   const { scene, camera, renderer, isSoftwareGl } = rctx;
@@ -289,6 +296,7 @@ export function createGameEngine(
     proceduralEarth.setRenderDistance(g.renderDistance);
     planetaryWorld.setRenderDistance(g.renderDistance);
     destructionFx.setPhysicsMode(g.destructionPhysics);
+    cosmic.setOptimizedDestruction(g.destructionPhysics === 'optimized');
     const maxAnisoCap = rctx.hardwareProfile.ramTier === '4gb' ? 4 : rctx.hardwareProfile.ramTier === '8gb' ? 8 : 16;
     textures.setAnisotropy(
       Math.min(
@@ -310,6 +318,14 @@ export function createGameEngine(
   };
   applyCustomGraphics(save.graphics);
 
+  cosmic.setOnDestructionEvent((ev) => {
+    cosmicBlackout = Math.max(cosmicBlackout, ev.kind === 'shatter' ? 0.96 : 0.78);
+    trauma = Math.min(1, trauma + (ev.kind === 'shatter' ? 0.95 : 0.65));
+    hitstopTimer = Math.max(hitstopTimer, ev.kind === 'shatter' ? 0.065 : 0.04);
+    sound.playExplosion();
+    sound.playBuildingCollapse();
+  });
+
   const weather = createWeatherState(save.atmosphere === 'night_rain' ? 'rain' : 'clear');
 
   // Attach 1st-person gauntlet viewmodel to camera
@@ -321,6 +337,7 @@ export function createGameEngine(
 
   if (!isSoftwareGl) {
     villain.prewarmShaders(renderer, camera);
+    void rctx.prewarmShaders();
   }
 
   // =========================================================================
@@ -330,7 +347,14 @@ export function createGameEngine(
   let physicsAccum = 0;
   let phase: GamePhase = 'title';
   let elapsed = 0;
-  let hudEmitAcc = 0;
+  let fpsSmooth = 60;
+  let lastHudEmitMs = performance.now();
+  let forceHudEmit = false;
+  let prevEmittedHp = -1;
+  let prevEmittedHeal = false;
+  let prevEmittedGrounded = true;
+  let prevEmittedBossHpKey = '';
+  let prevEmittedBanner = '';
   let hitstopTimer = 0;
   let trauma = 0;
   let damageFlash = 0;
@@ -547,17 +571,41 @@ export function createGameEngine(
   let dyingElapsedSec = 0;
   let flightSmashFxCd = 0;
   let superBeamDarken = 0;
+  let cosmicBlackout = 0;
   let superLaserFiring = false;
   let flightHoldSec = 0;
+  let sprintHoldSec = 0;
   let flightAccelTier = 0;
   let cutsceneTimer = 0;
   let cutsceneDuration = 6.2;
   let cutsceneVariant: CutsceneVariant = 'absorption';
   let cutsceneTransformed = false;
   const cutsceneSourcePos = new THREE.Vector3();
+  let nearestPlanetId: string | null = null;
   let nearestPlanetName: string | null = null;
+  let nearestPlanetKind = 'planet';
   let nearestPlanetIntegrity = 100;
   let nearestPlanetSliced = false;
+
+  const isMobileInputActive = (): boolean => {
+    if (save.mobileControlsMode === 'on') return true;
+    if (save.mobileControlsMode === 'off') return false;
+    if (
+      mobileMoveX !== 0 ||
+      mobileMoveY !== 0 ||
+      mobileLaserHeld ||
+      mobileSuperLaserHeld ||
+      mobileHealHeld ||
+      mobileSneakHeld ||
+      mobileSprintHeld
+    ) {
+      return true;
+    }
+    if (typeof window !== 'undefined') {
+      return window.matchMedia?.('(pointer: coarse)').matches || window.innerWidth < 860;
+    }
+    return false;
+  };
 
   // 45-Chapter Villain Arc persistent state & Singularity Void Finale helpers
   let villainArcChapter = Math.max(1, Math.min(SHADOW_CEL_MISSIONS.length, save.villainArcChapter ?? 1));
@@ -584,7 +632,7 @@ export function createGameEngine(
         villainArcChapter += 1;
         villainArcProgress = 0;
         const nextDef = currentVillainDef();
-        setBanner(`VILLAIN CHAPTER COMPLETE (+${def.rewardCp.toLocaleString()} CP) · NEXT: ${nextDef.title}`, 3.6);
+        setBanner(`VILLAIN CHAPTER COMPLETE (+${def.rewardCp.toLocaleString()} CC) · NEXT: ${nextDef.title}`, 3.6);
       } else {
         setBanner(`ALL 45 VILLAIN CHAPTERS MASTERED!`, 4.0);
       }
@@ -623,7 +671,7 @@ export function createGameEngine(
       if (res.newlyCompleted.length > 0) {
         const b = res.newlyCompleted[0];
         sound.playBioSlam();
-        setBanner(`DAILY BOUNTY READY: ${b.title} (+${b.rewardCp.toLocaleString()} CP)`, 3.2);
+        setBanner(`DAILY BOUNTY READY: ${b.title} (+${b.rewardCp.toLocaleString()} CC)`, 3.2);
       }
     }
   };
@@ -672,7 +720,18 @@ export function createGameEngine(
       cosmicSpaceView || combat.singularityArenaActive,
       superBeamDarken,
       earthMode === 'procedural_earth' && !cosmicSpaceView && !planetaryWorld.isActive() && !combat.singularityArenaActive,
+      cosmicBlackout,
     );
+    const snapGlare = cosmicSpaceView
+      ? cosmic.updateStarBloomGlare(camera.position, save.graphics.bloomIntensity)
+      : { bloomBoost: 0, exposureBoost: 0 };
+    rctx.setStarBloomBoost(snapGlare.bloomBoost, snapGlare.exposureBoost);
+    const snapOptics = planetaryWorld.isActive()
+      ? planetaryWorld.getSpec()?.optics ?? null
+      : cosmicSpaceView
+        ? cosmic.getSpaceOptics(camera.position, elapsed)
+        : null;
+    rctx.setCosmicOptics(snapOptics, elapsed);
     rctx.setBlackHoleLensing(cosmicSpaceView ? cosmic.getBlackHoleScreenLensing(camera) : []);
     syncBodyDataset();
     emitHud();
@@ -687,6 +746,10 @@ export function createGameEngine(
     player.superLaserFireTimer = 0;
     superLaserFiring = false;
     superBeamDarken = 0;
+    cosmicBlackout = 0;
+    sprintHoldSec = 0;
+    cosmicBlackout = 0;
+    sprintHoldSec = 0;
     villain.setLaserBeams(false, Scratch.v1, 1);
     villain.setSuperLaser('off', Scratch.v1, 0);
     player.animState = 'fallen';
@@ -1129,7 +1192,7 @@ export function createGameEngine(
       player.hp = player.maxHp;
       syncPlayerPowerScale();
       phase = 'playing';
-      setBanner('SINGULARITY CONTAINMENT COMPLETE — +100,000 CP & COSMIC MASTER UNLOCKED!', 4.8);
+      setBanner('SINGULARITY CONTAINMENT COMPLETE — +100,000 CC & COSMIC MASTER UNLOCKED!', 4.8);
       syncBodyDataset();
       emitHud();
       return;
@@ -2538,6 +2601,8 @@ export function createGameEngine(
       }
     }
 
+    const actLabel = isMobileInputActive() ? 'ACT BUTTON' : `[${actKey}]`;
+
     // 1. Check nearby Helicopter (when flying or jumping high!)
     for (const h of living.helicopters) {
       if (h.destroyed) continue;
@@ -2546,7 +2611,7 @@ export function createGameEngine(
         player.pilotingHeli = h;
         player.isFlying = false;
         player.isSwinging = false;
-        setBanner(`HELI HIJACKED — LMB ROCKETS · RMB BIG MISSILE · ${actKey} EXIT`, 2.8);
+        setBanner(`HELI HIJACKED — ${actLabel} TO EXIT`, 2.8);
         addScore(400, 10);
         return;
       }
@@ -2568,7 +2633,7 @@ export function createGameEngine(
       player.drivingVehicle = nearestVeh;
       player.isFlying = false;
       player.isSwinging = false;
-      setBanner(`HIJACKED ${nearestVeh.kind.toUpperCase()} — WASD DRIVE · ${actKey} EXIT`, 2.4);
+      setBanner(`HIJACKED ${nearestVeh.kind.toUpperCase()} — ${actLabel} TO EXIT`, 2.4);
       addScore(250, 6);
       return;
     }
@@ -2693,7 +2758,7 @@ export function createGameEngine(
   };
 
   const onKeyDown = (e: KeyboardEvent) => {
-    if (!document.hasFocus() || document.hidden) return;
+    if (document.hidden) return;
     sound.unlock();
     const code = e.code;
 
@@ -2852,7 +2917,7 @@ export function createGameEngine(
     const code = e.code;
     keysHeld.delete(code);
 
-    if (code === save.keybinds.jump && !uiBlocked && document.hasFocus() && !document.hidden) {
+    if (code === save.keybinds.jump && !uiBlocked && !document.hidden) {
       releaseChargedJump();
     }
   };
@@ -2861,7 +2926,7 @@ export function createGameEngine(
     if (e.button >= 3) {
       e.preventDefault();
     }
-    if (!document.hasFocus() || document.hidden || uiBlocked) return;
+    if (document.hidden || uiBlocked) return;
     if (phase !== 'playing' || player.photoMode) return;
     if ((e.target as HTMLElement)?.closest('[data-ui-interactive="true"]')) return;
     sound.unlock();
@@ -2973,7 +3038,6 @@ export function createGameEngine(
     if (phase === 'playing' || e.button >= 3) e.preventDefault();
   };
   const onBlur = () => clearInputs();
-  const onFocusOut = () => clearInputs();
   const onVisibility = () => {
     if (document.hidden) clearInputs();
   };
@@ -2991,7 +3055,6 @@ export function createGameEngine(
   window.addEventListener('contextmenu', onContextMenu);
   window.addEventListener('auxclick', onAuxClick);
   window.addEventListener('blur', onBlur);
-  window.addEventListener('focusout', onFocusOut);
   window.addEventListener('beforeunload', onBeforeUnload);
   document.addEventListener('visibilitychange', onVisibility);
   document.addEventListener('pointerlockchange', onPointerLockChange);
@@ -3087,6 +3150,10 @@ export function createGameEngine(
     if (keysJustPressed.has(save.keybinds.cameraView)) {
       player.isFirstPerson = !player.isFirstPerson;
       setBanner(player.isFirstPerson ? '1ST PERSON OPTIC VIEW' : '3RD PERSON CINEMATIC VIEW', 1.4);
+    }
+    if (cosmicBlackout > 0) cosmicBlackout = Math.max(0, cosmicBlackout - dt * 0.22);
+    if (keysJustPressed.has(save.keybinds.warp)) {
+      api.warpToTargetStar();
     }
     if (keysJustPressed.has(save.keybinds.photoMode)) {
       api.togglePhotoMode();
@@ -3522,23 +3589,30 @@ export function createGameEngine(
             }
           }
         } else if (player.isFlying) {
-          // Progressive accelerating flight: the longer Cel flies, the faster she goes!
+          // Progressive accelerating flight + Space sprint velocity ramp!
           const cosmicSpace = inSpace && !planetaryWorld.isActive();
           const activelyFlying = moveLen > 0.08 || jumpHeld || descendHeld;
           if (activelyFlying) {
-            flightHoldSec = Math.min(18, flightHoldSec + subDt);
+            flightHoldSec = Math.min(22, flightHoldSec + subDt);
           } else {
             flightHoldSec = Math.max(0, flightHoldSec - subDt * 2.5);
           }
+          if (activelyFlying && sprinting) {
+            sprintHoldSec = Math.min(26, sprintHoldSec + subDt);
+          } else {
+            sprintHoldSec = Math.max(0, sprintHoldSec - subDt * 4.0);
+          }
           const progFlight = computeProgressiveFlightSpeed({
             holdSec: flightHoldSec,
+            sprintHoldSec,
             sprinting,
             isDarkCel: darkCelActive,
             inSpace: cosmicSpace,
             thrustLevel: save.upgrades.flightThrust,
             superSpeedCheat: cheats.superSpeed,
           });
-          const flySpeed = progFlight.speed;
+          // Slight atmospheric speed nerf on Earth so Space hyper-sprint feels dramatically faster
+          const flySpeed = progFlight.speed * (!cosmicSpace && !cheats.superSpeed ? 0.86 : 1.0);
           flightAccelTier = progFlight.tier;
           const camDir3 = Scratch.v1.set(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
           const tvx = (camDir3.x * moveFwd + camRightX * moveRight) * flySpeed;
@@ -3554,14 +3628,20 @@ export function createGameEngine(
           player.vz += (tvz - player.vz) * accel;
           player.grounded = false;
         } else if (inSpace && !planetaryWorld.isActive()) {
-          // Pure 0-Gravity Space Float even when Flight Mode is toggled off!
-          const rcsSpd = sprinting ? 72 : 34;
+          // Pure 0-Gravity Space Float with sustained Sprint hyper-thrust even when Flight is toggled off
+          if ((moveLen > 0.08 || jumpHeld || descendHeld) && sprinting) {
+            sprintHoldSec = Math.min(24, sprintHoldSec + subDt);
+          } else {
+            sprintHoldSec = Math.max(0, sprintHoldSec - subDt * 4.0);
+          }
+          const sprintRamp = sprinting ? 1 + Math.min(5.0, sprintHoldSec * 0.72) : 1.0;
+          const rcsSpd = (sprinting ? 84 : 34) * sprintRamp;
           const camDir3 = Scratch.v1.set(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
           player.vx += (camDir3.x * moveFwd + camRightX * moveRight) * rcsSpd * subDt;
           player.vy += camDir3.y * moveFwd * rcsSpd * subDt;
           player.vz += (camDir3.z * moveFwd + camRightZ * moveRight) * rcsSpd * subDt;
-          if (jumpHeld) player.vy += 28 * subDt;
-          if (descendHeld) player.vy -= 28 * subDt;
+          if (jumpHeld) player.vy += 28 * sprintRamp * subDt;
+          if (descendHeld) player.vy -= 28 * sprintRamp * subDt;
           const spaceDamp = Math.exp(-0.55 * subDt);
           player.vx *= spaceDamp;
           player.vy *= spaceDamp;
@@ -3758,7 +3838,9 @@ export function createGameEngine(
           }
 
           const grav = cosmic.sampleGravityAndCollision(player.x, player.y, player.z);
+          nearestPlanetId = grav.nearestBody ? grav.nearestBody.id : null;
           nearestPlanetName = grav.nearestBody ? grav.nearestBody.name : null;
+          nearestPlanetKind = grav.nearestBody ? (grav.nearestBody.categoryTag ?? grav.nearestBody.kind) : 'space';
           nearestPlanetIntegrity = grav.nearestBody ? Math.round(grav.nearestBody.integrity) : 100;
           nearestPlanetSliced = grav.nearestBody ? grav.nearestBody.sliced : false;
 
@@ -3812,15 +3894,6 @@ export function createGameEngine(
           player.x += player.vx * subDt;
           player.y += player.vy * subDt;
           player.z += player.vz * subDt;
-
-          // Keep Cel inside expanded galactic cosmos bounds (beyond M33 Triangulum & M51 Whirlpool)
-          const rad = Math.hypot(player.x, player.y, player.z);
-          if (rad > 360000) {
-            const sc = 360000 / rad;
-            player.x *= sc;
-            player.y *= sc;
-            player.z *= sc;
-          }
 
           if (spaceReentryCooldown <= 0 && grav.enteredSingularityHorizon) {
             enterSingularityBossFight();
@@ -4477,6 +4550,7 @@ export function createGameEngine(
       swingSide: player.swingSide,
       isHealing,
       telekinesisTarget: tkHold ? tkHold.pos : null,
+      inSpace: inSpace && !planetaryWorld.isActive() && !combat.singularityArenaActive,
     });
     villain.setWebAnchor(player.isSwinging, player.webAnchor, player.swingSide);
 
@@ -4534,15 +4608,22 @@ export function createGameEngine(
       if (superLaserFiring) {
         if (inSpace && !planetaryWorld.isActive() && !combat.singularityArenaActive) {
           const camDir = Scratch.v1.set(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
-          const cHit = cosmic.raycastBodies(camera.position, camDir, 85000);
+          const cHit = cosmic.raycastBodies(camera.position, camDir, 85000, 1.18);
           const endPt = cHit ? cHit.point : camera.position.clone().addScaledVector(camDir, 42000);
           villain.setSuperLaser('fire', endPt, 1.0);
           player.superLaserTickAcc += dt;
-          if (player.superLaserTickAcc >= 0.14) {
+          if (player.superLaserTickAcc >= 0.065) {
             player.superLaserTickAcc = 0;
             trauma = Math.min(0.9, trauma + 0.15);
             if (cHit) {
-              const sRes = cosmic.carvePlanetPolygon(cHit.body, cHit.point, darkCelActive ? 92 : 44, darkCelActive, camDir);
+              const sRes = cosmic.carvePlanetPolygon(
+                cHit.body,
+                cHit.point,
+                darkCelActive ? 140 : 88,
+                darkCelActive,
+                camDir,
+                true,
+              );
               if (cHit.body.sliced && !countedSlicedPlanets.has(cHit.body.id)) {
                 countedSlicedPlanets.add(cHit.body.id);
                 advanceVillainProgress('slice_planets', 1, cHit.body.id);
@@ -5175,8 +5256,77 @@ export function createGameEngine(
   };
 
   // =========================================================================
-  // TOP-RIGHT GTA CIRCULAR MINIMAP RADAR RENDERER (Direct Canvas, 0 React overhead)
+  // TOP-RIGHT GTA CIRCULAR MINIMAP RADAR RENDERER (Cached offscreen backdrop!)
   // =========================================================================
+  const MINIMAP_WORLD_SPAN = 1440;
+  const MINIMAP_SCALE = 0.26;
+  const MINIMAP_BUF_SIZE = Math.ceil(MINIMAP_WORLD_SPAN * MINIMAP_SCALE);
+  const minimapStaticCanvas = document.createElement('canvas');
+  minimapStaticCanvas.width = MINIMAP_BUF_SIZE;
+  minimapStaticCanvas.height = MINIMAP_BUF_SIZE;
+  (() => {
+    const sctx = minimapStaticCanvas.getContext('2d');
+    if (!sctx) return;
+    const mid = MINIMAP_BUF_SIZE * 0.5;
+    sctx.translate(mid, mid);
+    const drawIsland = (minX: number, maxX: number, minZ: number, maxZ: number, fill: string) => {
+      sctx.fillStyle = fill;
+      sctx.fillRect(
+        minX * MINIMAP_SCALE,
+        minZ * MINIMAP_SCALE,
+        (maxX - minX) * MINIMAP_SCALE,
+        (maxZ - minZ) * MINIMAP_SCALE,
+      );
+    };
+    drawIsland(-248, 248, -248, 248, '#1a1b2e');
+    drawIsland(350, 670, -225, 225, '#251c36');
+    drawIsland(-670, -350, -225, 225, '#192924');
+    drawIsland(-230, 230, 350, 620, '#222430');
+    drawIsland(-240, 240, -670, -350, '#2c221b');
+
+    sctx.fillStyle = '#4c5472';
+    sctx.fillRect(220 * MINIMAP_SCALE, -14 * MINIMAP_SCALE, 160 * MINIMAP_SCALE, 28 * MINIMAP_SCALE);
+    sctx.fillRect(-380 * MINIMAP_SCALE, -14 * MINIMAP_SCALE, 160 * MINIMAP_SCALE, 28 * MINIMAP_SCALE);
+    sctx.fillRect(-15 * MINIMAP_SCALE, 220 * MINIMAP_SCALE, 30 * MINIMAP_SCALE, 160 * MINIMAP_SCALE);
+    sctx.fillStyle = '#8b6a3e';
+    sctx.fillRect(-14 * MINIMAP_SCALE, -380 * MINIMAP_SCALE, 28 * MINIMAP_SCALE, 160 * MINIMAP_SCALE);
+
+    sctx.strokeStyle = 'rgba(148, 163, 184, 0.26)';
+    sctx.lineWidth = 4;
+    for (const ax of [-120, 0, 120]) {
+      sctx.beginPath();
+      sctx.moveTo(ax * MINIMAP_SCALE, -248 * MINIMAP_SCALE);
+      sctx.lineTo(ax * MINIMAP_SCALE, 248 * MINIMAP_SCALE);
+      sctx.stroke();
+    }
+    for (const az of [-120, 0, 120]) {
+      sctx.beginPath();
+      sctx.moveTo(-248 * MINIMAP_SCALE, az * MINIMAP_SCALE);
+      sctx.lineTo(248 * MINIMAP_SCALE, az * MINIMAP_SCALE);
+      sctx.stroke();
+    }
+    sctx.strokeStyle = 'rgba(245, 158, 11, 0.28)';
+    sctx.beginPath();
+    sctx.moveTo(0, -670 * MINIMAP_SCALE);
+    sctx.lineTo(0, -350 * MINIMAP_SCALE);
+    sctx.stroke();
+    for (const oz of [-485, -595]) {
+      sctx.beginPath();
+      sctx.moveTo(-180 * MINIMAP_SCALE, oz * MINIMAP_SCALE);
+      sctx.lineTo(180 * MINIMAP_SCALE, oz * MINIMAP_SCALE);
+      sctx.stroke();
+    }
+    sctx.fillStyle = 'rgba(203, 213, 225, 0.14)';
+    for (const b of city.buildingFootprints) {
+      sctx.fillRect(
+        (b.x - b.w * 0.5) * MINIMAP_SCALE,
+        (b.z - b.d * 0.5) * MINIMAP_SCALE,
+        b.w * MINIMAP_SCALE,
+        b.d * MINIMAP_SCALE,
+      );
+    }
+  })();
+
   const drawMinimap = (blips: MinimapBlip[]) => {
     const canvas = minimapCanvas;
     if (!canvas) return;
@@ -5188,7 +5338,7 @@ export function createGameEngine(
     const cx = w * 0.5;
     const cy = h * 0.5;
     const r = w * 0.47;
-    const scale = 0.26; // meters -> pixels
+    const scale = MINIMAP_SCALE;
 
     ctx.clearRect(0, 0, w, h);
     ctx.save();
@@ -5204,62 +5354,11 @@ export function createGameEngine(
     ctx.translate(cx, cy);
     ctx.rotate(camYaw);
 
-    // Draw all 5 connected island landmasses (Midtown, Vice, Oakwood, Harbor, & Old Town North)
-    const drawIsland = (minX: number, maxX: number, minZ: number, maxZ: number, fill: string) => {
-      const x = (minX - player.x) * scale;
-      const y = (minZ - player.z) * scale;
-      ctx.fillStyle = fill;
-      ctx.fillRect(x, y, (maxX - minX) * scale, (maxZ - minZ) * scale);
-    };
-    drawIsland(-248, 248, -248, 248, '#1a1b2e');
-    drawIsland(350, 670, -225, 225, '#251c36');
-    drawIsland(-670, -350, -225, 225, '#192924');
-    drawIsland(-230, 230, 350, 620, '#222430');
-    drawIsland(-240, 240, -670, -350, '#2c221b');
-
-    // Connected Bridges (East, West, South & North Old Town Bridge)
-    ctx.fillStyle = '#4c5472';
-    ctx.fillRect((220 - player.x) * scale, (-14 - player.z) * scale, 160 * scale, 28 * scale);
-    ctx.fillRect((-380 - player.x) * scale, (-14 - player.z) * scale, 160 * scale, 28 * scale);
-    ctx.fillRect((-15 - player.x) * scale, (220 - player.z) * scale, 30 * scale, 160 * scale);
-    ctx.fillStyle = '#8b6a3e';
-    ctx.fillRect((-14 - player.x) * scale, (-380 - player.z) * scale, 28 * scale, 160 * scale);
-
-    // Major Avenues
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.26)';
-    ctx.lineWidth = 4;
-    for (const ax of [-120, 0, 120]) {
-      ctx.beginPath();
-      ctx.moveTo((ax - player.x) * scale, (-248 - player.z) * scale);
-      ctx.lineTo((ax - player.x) * scale, (248 - player.z) * scale);
-      ctx.stroke();
-    }
-    for (const az of [-120, 0, 120]) {
-      ctx.beginPath();
-      ctx.moveTo((-248 - player.x) * scale, (az - player.z) * scale);
-      ctx.lineTo((248 - player.x) * scale, (az - player.z) * scale);
-      ctx.stroke();
-    }
-    // Old Town Zhongzheng Road & Cross Streets
-    ctx.strokeStyle = 'rgba(245, 158, 11, 0.28)';
-    ctx.beginPath();
-    ctx.moveTo((0 - player.x) * scale, (-670 - player.z) * scale);
-    ctx.lineTo((0 - player.x) * scale, (-350 - player.z) * scale);
-    ctx.stroke();
-    for (const oz of [-485, -595]) {
-      ctx.beginPath();
-      ctx.moveTo((-180 - player.x) * scale, (oz - player.z) * scale);
-      ctx.lineTo((180 - player.x) * scale, (oz - player.z) * scale);
-      ctx.stroke();
-    }
-
-    // Building footprints
-    ctx.fillStyle = 'rgba(203, 213, 225, 0.14)';
-    for (const b of city.buildingFootprints) {
-      const bx = (b.x - b.w * 0.5 - player.x) * scale;
-      const by = (b.z - b.d * 0.5 - player.z) * scale;
-      ctx.fillRect(bx, by, b.w * scale, b.d * scale);
-    }
+    ctx.drawImage(
+      minimapStaticCanvas,
+      -MINIMAP_BUF_SIZE * 0.5 - player.x * scale,
+      -MINIMAP_BUF_SIZE * 0.5 - player.z * scale,
+    );
 
     // Blips (enemies, boss, police, objective, side quest checkpoints)
     for (const blip of blips) {
@@ -5377,13 +5476,17 @@ export function createGameEngine(
       blips.push({ x: tx, z: tz, kind: 'objective' });
       const dist = Math.hypot(tx - player.x, tz - player.z);
       Scratch.v4.set(tx, ty, tz).project(camera);
-      if (Scratch.v4.z >= -1 && Scratch.v4.z <= 1) {
-        objective.active = true;
-        objective.x = THREE.MathUtils.clamp((Scratch.v4.x + 1) * 0.5, 0.06, 0.94);
-        objective.y = THREE.MathUtils.clamp((-Scratch.v4.y + 1) * 0.5, 0.1, 0.86);
-        objective.distance = Math.round(dist);
-        objective.label = activeM.bossName;
+      let sx = (Scratch.v4.x + 1) * 0.5;
+      let sy = (-Scratch.v4.y + 1) * 0.5;
+      if (Scratch.v4.z > 1) {
+        sx = 1 - sx;
+        sy = 0.86;
       }
+      objective.active = true;
+      objective.x = THREE.MathUtils.clamp(sx, 0.06, 0.94);
+      objective.y = THREE.MathUtils.clamp(sy, 0.1, 0.86);
+      objective.distance = Math.round(dist);
+      objective.label = activeM.bossName;
     }
 
     const lockOn: LockOnScreenInfo = { active: false, x: 0.5, y: 0.5, label: '', hpPct: 100, telegraph: 'none' };
@@ -5418,25 +5521,29 @@ export function createGameEngine(
 
     drawMinimap(blips);
 
-    // Dynamic rebound interaction key label for ALL context prompts!
+    // Dynamic rebound / platform-aware interaction label for ALL context prompts!
     const actKey = formatKeybindLabel(save.keybinds.hijack);
+    const mobileActive = isMobileInputActive();
+    const actPrompt = mobileActive ? 'ACT BUTTON' : `[${actKey}]`;
     const notorietyNow = computeNotorietyStars(player.chaosHeat);
     let serviceAvailable = false;
     let promptText = '';
     if (player.drivingVehicle || player.pilotingHeli) {
       promptText = player.pilotingHeli
-        ? `LMB ROCKETS · RMB BIG MISSILE · [${actKey}] EXIT`
-        : `[${actKey}] EXIT VEHICLE`;
+        ? mobileActive
+          ? `${actPrompt} TO EXIT HELICOPTER`
+          : `LMB ROCKETS · RMB BIG MISSILE · ${actPrompt} EXIT`
+        : `${actPrompt} TO EXIT VEHICLE`;
     } else {
       if (activeM && !activeM.completed && !combat.missionEngaged) {
         if (Math.hypot(activeM.spawnX - player.x, activeM.spawnZ - player.z) < 20) {
-          promptText = `[${actKey}] START MISSION: ${activeM.title}`;
+          promptText = `${actPrompt} TO START MISSION: ${activeM.title}`;
         }
       }
       if (!promptText) {
         for (const h of living.helicopters) {
           if (!h.destroyed && Math.hypot(h.x - player.x, h.y - player.y, h.z - player.z) < 12) {
-            promptText = `[${actKey}] HIJACK HELICOPTER`;
+            promptText = `${actPrompt} TO HIJACK HELICOPTER`;
             break;
           }
         }
@@ -5444,7 +5551,7 @@ export function createGameEngine(
       if (!promptText) {
         for (const v of living.vehicles) {
           if (!v.destroyed && Math.hypot(v.x - player.x, v.y - player.y, v.z - player.z) < 7.5) {
-            promptText = `[${actKey}] HIJACK ${v.kind.toUpperCase()}`;
+            promptText = `${actPrompt} TO ENTER ${v.kind.toUpperCase()}`;
             break;
           }
         }
@@ -5452,7 +5559,7 @@ export function createGameEngine(
       if (!promptText) {
         const nearTask = miniTasks.getNearestStartBeacon(player.x, player.z, 11);
         if (nearTask) {
-          promptText = `[${actKey}] START SIDE QUEST: ${nearTask.title.toUpperCase()}`;
+          promptText = `${actPrompt} TO START SIDE QUEST: ${nearTask.title.toUpperCase()}`;
         }
       }
       if (!promptText && notorietyNow >= 1) {
@@ -5463,7 +5570,7 @@ export function createGameEngine(
             Math.hypot(p.x - player.x, p.z - player.z) < 16
           ) {
             serviceAvailable = true;
-            promptText = `[${actKey}] ACT OF SERVICE — CALM CITIZENS (-1 STAR)`;
+            promptText = `${actPrompt} ACT OF SERVICE — CALM CITIZENS (-1 STAR)`;
             break;
           }
         }
@@ -5509,7 +5616,7 @@ export function createGameEngine(
                   ? 'The accretion halo rings around Cel — rewriting universal physics!'
                   : cutProg < 0.85
                     ? 'Horizon storms quiet across Andromeda and the Solar System alike.'
-                    : 'CEL EMERGES UNBOWED — +100,000 CP & ETERNAL COSMIC DOMINION.',
+                    : 'CEL EMERGES UNBOWED — +100,000 CC & ETERNAL COSMIC DOMINION.',
             progress: cutProg,
           }
         : {
@@ -5544,6 +5651,7 @@ export function createGameEngine(
 
     onHudUpdate({
       phase,
+      fps: Math.max(1, Math.round(fpsSmooth)),
       hp: Math.round(player.hp),
       maxHp: player.maxHp,
       surge: Math.round(player.surge),
@@ -5561,6 +5669,7 @@ export function createGameEngine(
       district,
       interiorName: interior?.name ?? null,
       animState: player.animState,
+      isGrounded: player.grounded,
       isFlying: player.isFlying,
       isSwinging: player.isSwinging,
       isGliding: player.isGliding,
@@ -5585,7 +5694,10 @@ export function createGameEngine(
       quality: save.quality,
       graphics: { ...save.graphics },
       mobileControlsMode: save.mobileControlsMode,
+      mobileInputActive: mobileActive,
       mobileHudLayout: sanitizeMobileHudLayout(save.mobileHudLayout),
+      screenOrientation: save.screenOrientation ?? 'auto',
+      mobileWizardCompleted: Boolean(save.mobileWizardCompleted),
       difficulty: save.difficulty,
       keybinds: { ...save.keybinds },
       physicsEngine: rapier.isWasmReady ? 'rapier3d-wasm' : 'fallback',
@@ -5658,6 +5770,7 @@ export function createGameEngine(
       nearestPlanetIntegrity,
       nearestPlanetSliced,
       planetsDestroyed: cosmic.bodies.filter((b) => b.shattered || b.sliced).length,
+      destroyedBodyIds: cosmic.getDestroyedBodyIds(),
       flightAccelTier,
       isHealing,
       telekinesisActive: Boolean(tkHold),
@@ -5697,6 +5810,8 @@ export function createGameEngine(
     const rawMs = Math.max(1, now - lastTime);
     const rawDt = rawMs * 0.001;
     lastTime = now;
+    const instFps = Math.min(240, 1000 / Math.max(4, rawMs));
+    fpsSmooth += (instFps - fpsSmooth) * 0.14;
     const dt = Math.min(rawDt, 0.05);
     elapsed += dt;
 
@@ -5858,6 +5973,7 @@ export function createGameEngine(
       cosmicSpaceView || combat.singularityArenaActive,
       superBeamDarken,
       earthMode === 'procedural_earth' && !cosmicSpaceView && !planetaryWorld.isActive() && !combat.singularityArenaActive,
+      cosmicBlackout,
     );
     sound.updateContinuous(
       Math.hypot(player.vx, player.vy, player.vz),
@@ -5866,13 +5982,56 @@ export function createGameEngine(
       phase !== 'playing',
       Math.min(1, player.chargeTime / 0.85),
     );
+    sound.updateSpaceAmbience(
+      phase === 'playing' && (cosmicSpaceView || planetaryWorld.isActive()),
+      planetaryWorld.isActive()
+        ? {
+            id: planetaryWorld.getSpec()?.bodyId ?? landedPlanetId ?? 'planet',
+            kind: landedPlanetId ?? 'planet',
+            name: landedPlanetName,
+          }
+        : {
+            id: nearestPlanetId ?? 'deep_space',
+            kind: nearestPlanetKind,
+            name: nearestPlanetName ?? 'DEEP SPACE',
+          },
+      darkCelActive,
+    );
 
+    const starGlare = cosmicSpaceView
+      ? cosmic.updateStarBloomGlare(camera.position, save.graphics.bloomIntensity)
+      : { bloomBoost: 0, exposureBoost: 0 };
+    rctx.setStarBloomBoost(starGlare.bloomBoost, starGlare.exposureBoost);
+    const activeOptics = planetaryWorld.isActive()
+      ? planetaryWorld.getSpec()?.optics ?? null
+      : cosmicSpaceView
+        ? cosmic.getSpaceOptics(camera.position, elapsed)
+        : null;
+    rctx.setCosmicOptics(activeOptics, elapsed);
     rctx.setBlackHoleLensing(cosmicSpaceView ? cosmic.getBlackHoleScreenLensing(camera) : []);
     rctx.renderFrame();
 
-    hudEmitAcc += dt;
-    if (hudEmitAcc >= 0.085) {
-      hudEmitAcc = 0;
+    const activeBoss = combat.getActiveBossHud();
+    const bossHpKey = activeBoss ? `${activeBoss.name}:${activeBoss.hp}:${activeBoss.shieldHp}` : '';
+    const roundedHp = Math.round(player.hp);
+    if (
+      roundedHp !== prevEmittedHp ||
+      isHealing !== prevEmittedHeal ||
+      player.grounded !== prevEmittedGrounded ||
+      bossHpKey !== prevEmittedBossHpKey ||
+      bannerText !== prevEmittedBanner
+    ) {
+      forceHudEmit = true;
+    }
+
+    if (forceHudEmit || now - lastHudEmitMs >= 50) {
+      lastHudEmitMs = now;
+      forceHudEmit = false;
+      prevEmittedHp = roundedHp;
+      prevEmittedHeal = isHealing;
+      prevEmittedGrounded = player.grounded;
+      prevEmittedBossHpKey = bossHpKey;
+      prevEmittedBanner = bannerText;
       emitHud();
     }
 
@@ -6097,6 +6256,33 @@ export function createGameEngine(
       setBanner('MOBILE CONTROLS RESET TO DEFAULT LAYOUT', 1.8);
       emitHud();
     },
+    setScreenOrientation: (mode) => {
+      save.screenOrientation = mode;
+      persistSaveData(save);
+      const nativeBridge = (window as unknown as { CelNative?: { setOrientation?: (m: string) => void } }).CelNative;
+      nativeBridge?.setOrientation?.(mode);
+      const orientApi = (screen as unknown as { orientation?: { lock?: (o: string) => Promise<void>; unlock?: () => void } }).orientation;
+      if (orientApi) {
+        if (mode === 'landscape' && orientApi.lock) {
+          void orientApi.lock('landscape').catch(() => undefined);
+        } else if (mode === 'portrait' && orientApi.lock) {
+          void orientApi.lock('portrait').catch(() => undefined);
+        } else if (mode === 'auto' && orientApi.unlock) {
+          try {
+            orientApi.unlock();
+          } catch {
+            // Browser fullscreen/orientation lock may be unsupported outside native shell
+          }
+        }
+      }
+      setBanner(`ORIENTATION: ${mode.toUpperCase()}`, 1.5);
+      emitHud();
+    },
+    completeMobileWizard: () => {
+      save.mobileWizardCompleted = true;
+      persistSaveData(save);
+      emitHud();
+    },
     setDifficulty: (mode) => {
       save.difficulty = mode;
       combat.setDifficulty(mode);
@@ -6164,10 +6350,11 @@ export function createGameEngine(
           camera.lookAt(camLook);
         }
         const actKey = formatKeybindLabel(save.keybinds.hijack);
+        const actPrompt = isMobileInputActive() ? 'ACT BUTTON' : `[${actKey}]`;
         setBanner(
           teleport
             ? `CONQUEST ENGAGED: ${m.bossName} (${m.district})`
-            : `WAYPOINT SET: ${m.title} — PRESS [${actKey}] AT BEACON TO START`,
+            : `WAYPOINT SET: ${m.title} — PRESS ${actPrompt} AT BEACON TO START`,
           2.8,
         );
         emitHud();
@@ -6593,13 +6780,13 @@ export function createGameEngine(
     warpToTargetStar: () => {
       if (!inSpace || planetaryWorld.isActive()) return;
       const camDir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
-      const target = cosmic.findTargetedStar(camera.position, camDir);
+      const target = cosmic.findTargetedWarpTarget(camera.position, camDir);
       if (target) {
-        const msg = cosmic.activateStarSystem(target.id);
+        const starMsg = cosmic.activateStarSystem(target.id);
         api.teleportSpaceWaypoint(target.id);
-        if (msg) setBanner(msg, 3.0);
+        if (starMsg) setBanner(starMsg, 3.0);
       } else {
-        setBanner('AIM DIRECTLY AT A BRIGHT DISTANT STAR TO WARP THERE!', 1.8);
+        setBanner('AIM DIRECTLY AT ANY PLANET, STAR, MOON OR GALAXY TO WARP!', 2.0);
       }
     },
     chooseEarthEntryMode: (mode) => {
@@ -6695,8 +6882,8 @@ export function createGameEngine(
       syncPlayerPowerScale();
       setBanner(
         alreadyAtCap
-          ? `LIMIT BREAK UNLOCKED! UPGRADES RAISED TO TIER ${cap} + 250K CP!`
-          : `ALL UPGRADES MAXED TO TIER ${cap} + 250K CEL POINTS!`,
+          ? `LIMIT BREAK UNLOCKED! UPGRADES RAISED TO TIER ${cap} + 250K CC!`
+          : `ALL UPGRADES MAXED TO TIER ${cap} + 250K CEL COINS!`,
         2.4,
       );
       emitHud();
@@ -6718,7 +6905,7 @@ export function createGameEngine(
       save.chaosPoints += res.rewardCp;
       persistSaveData(save);
       sound.playBioSlam();
-      setBanner(`CLAIMED +${res.rewardCp.toLocaleString()} CP · ${res.claimedTask.title}!`, 2.8);
+      setBanner(`CLAIMED +${res.rewardCp.toLocaleString()} CC · ${res.claimedTask.title}!`, 2.8);
       emitHud();
       return true;
     },
@@ -6779,7 +6966,6 @@ export function createGameEngine(
       window.removeEventListener('contextmenu', onContextMenu);
       window.removeEventListener('auxclick', onAuxClick);
       window.removeEventListener('blur', onBlur);
-      window.removeEventListener('focusout', onFocusOut);
       window.removeEventListener('beforeunload', onBeforeUnload);
       document.removeEventListener('visibilitychange', onVisibility);
       document.removeEventListener('pointerlockchange', onPointerLockChange);

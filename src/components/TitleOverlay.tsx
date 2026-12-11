@@ -53,7 +53,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   const interactKey = formatKeybindLabel(keybinds.hijack);
 
   return (
-    <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-6 md:p-10">
+    <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-5 sm:p-6 md:p-10 [@media(max-height:500px)]:px-5 [@media(max-height:500px)]:py-2.5 overflow-y-auto">
       {/* Subtle left-side dark scrim for guaranteed typography contrast without blocking right-side hero showcase */}
       <div
         className="fixed inset-y-0 left-0 w-full md:w-[54%] pointer-events-none"
@@ -64,16 +64,16 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
       />
 
       {/* Top empty spacer to keep vertical balance */}
-      <div className="relative z-10 flex items-center justify-between">
+      <div className="relative z-10 flex items-center justify-between [@media(max-height:500px)]:hidden">
         <div />
       </div>
 
       {/* Main Left-Third Asymmetric Title Emblem & Primary CTA */}
-      <div className="relative z-10 max-w-lg my-auto pointer-events-auto">
+      <div className="relative z-10 max-w-lg my-auto pointer-events-auto [@media(max-height:500px)]:max-w-xl">
         {/* Custom Inline SVG Villain Crest & Display Title Lockup */}
         <svg
           viewBox="0 0 460 150"
-          className="w-full max-w-[430px] h-auto mb-5 overflow-visible"
+          className="w-full max-w-[430px] [@media(max-height:500px)]:max-w-[265px] h-auto mb-5 [@media(max-height:500px)]:mb-1.5 overflow-visible"
           role="img"
           aria-label="The Celestial Cel"
         >
@@ -133,7 +133,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
         </svg>
 
         {/* Primary Action Row */}
-        <div className="flex flex-wrap items-center gap-3 mb-5">
+        <div className="flex flex-wrap items-center gap-3 [@media(max-height:500px)]:gap-2 mb-5 [@media(max-height:500px)]:mb-2">
           <button
             type="button"
             data-start="true"
@@ -142,7 +142,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
               e.currentTarget.blur();
               onStart();
             }}
-            className="cut-corner bg-[#ff244c] hover:bg-[#ff3d61] active:scale-[0.98] text-white font-display font-extrabold italic text-2xl tracking-[0.14em] px-9 py-3 transition-colors cursor-pointer shadow-[0_0_28px_rgba(255,36,76,0.45)]"
+            className="cel-btn cut-corner bg-[#ff244c] hover:bg-[#ff3d61] text-white font-display font-extrabold italic text-2xl [@media(max-height:500px)]:text-lg tracking-[0.14em] px-9 py-3 [@media(max-height:500px)]:px-5 [@media(max-height:500px)]:py-1.5 cursor-pointer shadow-[0_0_28px_rgba(255,36,76,0.45)]"
           >
             ENTER HORIZON CITY
           </button>
@@ -154,20 +154,20 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
               e.currentTarget.blur();
               onOpenControls();
             }}
-            className="cut-corner-sm villain-panel hover:border-[#c084fc]/60 text-[#ece6f6] font-display font-bold text-lg tracking-[0.14em] px-5 py-3 transition-colors cursor-pointer"
+            className="cel-btn cut-corner-sm villain-panel hover:border-[#c084fc]/60 text-[#ece6f6] font-display font-bold text-lg [@media(max-height:500px)]:text-sm tracking-[0.14em] px-5 py-3 [@media(max-height:500px)]:px-3.5 [@media(max-height:500px)]:py-1.5 cursor-pointer"
           >
             SETTINGS & CONTROLS
           </button>
         </div>
 
-        <div className="mb-4">
+        <div className="mb-4 [@media(max-height:500px)]:mb-1.5">
           <PWAInstallButton />
         </div>
 
         {/* Main Menu Quick Config Stack: Skyline + Quality + Difficulty */}
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-2 [@media(max-height:500px)]:gap-1">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="font-mono-hud text-[10px] tracking-[0.2em] text-[#a79bb8] uppercase w-[74px]">
+            <span className="font-mono-hud text-[10px] [@media(max-height:500px)]:text-[9px] tracking-[0.2em] text-[#a79bb8] uppercase w-[74px] [@media(max-height:500px)]:w-[62px]">
               SKYLINE
             </span>
             {presets.map((p) => (
@@ -179,7 +179,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
                   e.currentTarget.blur();
                   onSetAtmosphere(p.id);
                 }}
-                className={`cut-corner-sm px-3 py-1 text-[11px] font-mono-hud uppercase tracking-wider cursor-pointer transition-colors ${
+                className={`cel-btn cut-corner-sm px-3 py-1 [@media(max-height:500px)]:px-2 [@media(max-height:500px)]:py-0.5 text-[11px] [@media(max-height:500px)]:text-[10px] font-mono-hud uppercase tracking-wider cursor-pointer ${
                   atmosphere === p.id
                     ? 'bg-[#a855f7] text-white font-bold'
                     : 'villain-panel text-[#c7bed8] hover:text-white'
@@ -191,7 +191,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="font-mono-hud text-[10px] tracking-[0.2em] text-[#a79bb8] uppercase w-[74px]">
+            <span className="font-mono-hud text-[10px] [@media(max-height:500px)]:text-[9px] tracking-[0.2em] text-[#a79bb8] uppercase w-[74px] [@media(max-height:500px)]:w-[62px]">
               QUALITY
             </span>
             {qualityPresets.map((q) => (
@@ -203,7 +203,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
                   e.currentTarget.blur();
                   onSetQuality(q.id);
                 }}
-                className={`cut-corner-sm px-3 py-1 text-[11px] font-mono-hud uppercase tracking-wider cursor-pointer transition-colors ${
+                className={`cel-btn cut-corner-sm px-3 py-1 [@media(max-height:500px)]:px-2 [@media(max-height:500px)]:py-0.5 text-[11px] [@media(max-height:500px)]:text-[10px] font-mono-hud uppercase tracking-wider cursor-pointer ${
                   quality === q.id
                     ? 'bg-[#38bdf8] text-[#07060d] font-bold'
                     : 'villain-panel text-[#c7bed8] hover:text-white'
@@ -220,7 +220,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
                   e.currentTarget.blur();
                   onOpenControls();
                 }}
-                className="cut-corner-sm px-3 py-1 text-[11px] font-mono-hud uppercase tracking-wider cursor-pointer bg-[#f59e0b] text-[#07060d] font-bold"
+                className="cel-btn cut-corner-sm px-3 py-1 [@media(max-height:500px)]:px-2 [@media(max-height:500px)]:py-0.5 text-[11px] [@media(max-height:500px)]:text-[10px] font-mono-hud uppercase tracking-wider cursor-pointer bg-[#f59e0b] text-[#07060d] font-bold"
               >
                 CUSTOM
               </button>
@@ -228,7 +228,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="font-mono-hud text-[10px] tracking-[0.2em] text-[#a79bb8] uppercase w-[74px]">
+            <span className="font-mono-hud text-[10px] [@media(max-height:500px)]:text-[9px] tracking-[0.2em] text-[#a79bb8] uppercase w-[74px] [@media(max-height:500px)]:w-[62px]">
               MODE
             </span>
             <button
@@ -238,7 +238,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
                 e.currentTarget.blur();
                 onSetDifficulty('normal');
               }}
-              className={`cut-corner-sm px-3 py-1 text-[11px] font-mono-hud uppercase tracking-wider cursor-pointer transition-colors ${
+              className={`cel-btn cut-corner-sm px-3 py-1 [@media(max-height:500px)]:px-2 [@media(max-height:500px)]:py-0.5 text-[11px] [@media(max-height:500px)]:text-[10px] font-mono-hud uppercase tracking-wider cursor-pointer ${
                 difficulty === 'normal'
                   ? 'bg-[#a855f7] text-white font-bold'
                   : 'villain-panel text-[#c7bed8] hover:text-white'
@@ -253,7 +253,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
                 e.currentTarget.blur();
                 onSetDifficulty('insane');
               }}
-              className={`cut-corner-sm px-3 py-1 text-[11px] font-mono-hud uppercase tracking-wider cursor-pointer transition-colors ${
+              className={`cel-btn cut-corner-sm px-3 py-1 [@media(max-height:500px)]:px-2 [@media(max-height:500px)]:py-0.5 text-[11px] [@media(max-height:500px)]:text-[10px] font-mono-hud uppercase tracking-wider cursor-pointer ${
                 difficulty === 'insane'
                   ? 'bg-[#ff244c] text-white font-bold shadow-[0_0_14px_rgba(255,36,76,0.45)]'
                   : 'villain-panel text-[#fda4af] hover:text-white'
@@ -266,7 +266,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
       </div>
 
       {/* Single flat borderless inline control hint line reflecting LIVE rebound keys */}
-      <div className="relative z-10 font-mono-hud text-[11px] tracking-[0.12em] text-[#cfc5e3]/90 uppercase hud-stroke">
+      <div className="relative z-10 mt-2 [@media(max-height:500px)]:mt-1 font-mono-hud text-[11px] [@media(max-height:500px)]:text-[9.5px] leading-snug tracking-[0.12em] text-[#cfc5e3]/90 uppercase hud-stroke">
         {moveKeys} Move · Hold {jumpKey} Super-Jump · Hold {laserKey} Laser · Hold {superLaserKey} Hyper-Beam · {flightKey} Flight · RMB Swing · {interactKey} Interact/Hijack
       </div>
     </div>

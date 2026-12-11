@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { PlanetaryOpticsSpec } from '../game/types';
 import { computeChunkGridRadius } from '../game/worldMath';
 import { patchMaterialWithCraterClip } from './craterSystem';
 import { CosmicBody } from './cosmicSandbox';
@@ -26,6 +27,7 @@ export interface PlanetarySurfaceSpec {
   craterStrength: number;
   rainKind: PlanetaryRainKind;
   hasAtmosphere: boolean;
+  optics: PlanetaryOpticsSpec;
 }
 
 interface PlanetaryChunk {
@@ -462,11 +464,43 @@ function buildPlanetarySpec(body: CosmicBody): PlanetarySurfaceSpec {
     },
   };
 
+  const presetOptics: Record<string, PlanetaryOpticsSpec> = {
+    mercury: { fisheyeStrength: 0, hazeColor: '#000000', hazeDensity: 0, heatShimmer: 0.08, chromaticAberration: 0, pulsarStrobe: 0 },
+    moon: { fisheyeStrength: 0, hazeColor: '#000000', hazeDensity: 0, heatShimmer: 0, chromaticAberration: 0, pulsarStrobe: 0 },
+    phobos: { fisheyeStrength: 0, hazeColor: '#000000', hazeDensity: 0, heatShimmer: 0, chromaticAberration: 0, pulsarStrobe: 0 },
+    venus: { fisheyeStrength: 0.28, hazeColor: '#eab308', hazeDensity: 0.34, heatShimmer: 0.24, chromaticAberration: 0.12, pulsarStrobe: 0 },
+    mars: { fisheyeStrength: 0.02, hazeColor: '#c2542d', hazeDensity: 0.17, heatShimmer: 0.04, chromaticAberration: 0.04, pulsarStrobe: 0 },
+    jupiter: { fisheyeStrength: 0.16, hazeColor: '#d97706', hazeDensity: 0.24, heatShimmer: 0.14, chromaticAberration: 0.24, pulsarStrobe: 0 },
+    io: { fisheyeStrength: 0.04, hazeColor: '#f59e0b', hazeDensity: 0.12, heatShimmer: 0.42, chromaticAberration: 0.12, pulsarStrobe: 0 },
+    europa: { fisheyeStrength: 0.02, hazeColor: '#7dd3fc', hazeDensity: 0.07, heatShimmer: 0, chromaticAberration: 0.12, pulsarStrobe: 0 },
+    saturn: { fisheyeStrength: 0.15, hazeColor: '#ca8a04', hazeDensity: 0.22, heatShimmer: 0.12, chromaticAberration: 0.22, pulsarStrobe: 0 },
+    titan: { fisheyeStrength: 0.23, hazeColor: '#d97706', hazeDensity: 0.32, heatShimmer: 0.05, chromaticAberration: 0.16, pulsarStrobe: 0 },
+    uranus: { fisheyeStrength: 0.14, hazeColor: '#06b6d4', hazeDensity: 0.20, heatShimmer: 0.08, chromaticAberration: 0.26, pulsarStrobe: 0 },
+    neptune: { fisheyeStrength: 0.16, hazeColor: '#1d4ed8', hazeDensity: 0.22, heatShimmer: 0.12, chromaticAberration: 0.28, pulsarStrobe: 0 },
+    triton: { fisheyeStrength: 0, hazeColor: '#334155', hazeDensity: 0.04, heatShimmer: 0, chromaticAberration: 0.04, pulsarStrobe: 0 },
+    pluto: { fisheyeStrength: 0, hazeColor: '#475569', hazeDensity: 0.03, heatShimmer: 0, chromaticAberration: 0.04, pulsarStrobe: 0 },
+    valkyrie: { fisheyeStrength: 0.04, hazeColor: '#10b981', hazeDensity: 0.08, heatShimmer: 0, chromaticAberration: 0.06, pulsarStrobe: 0 },
+    pyros: { fisheyeStrength: 0.08, hazeColor: '#ea580c', hazeDensity: 0.18, heatShimmer: 0.56, chromaticAberration: 0.18, pulsarStrobe: 0 },
+    cryo_prime: { fisheyeStrength: 0.04, hazeColor: '#7dd3fc', hazeDensity: 0.10, heatShimmer: 0.03, chromaticAberration: 0.18, pulsarStrobe: 0 },
+    kestrel: { fisheyeStrength: 0.14, hazeColor: '#6366f1', hazeDensity: 0.19, heatShimmer: 0.10, chromaticAberration: 0.26, pulsarStrobe: 0 },
+    elysium_9: { fisheyeStrength: 0.06, hazeColor: '#d946ef', hazeDensity: 0.11, heatShimmer: 0.04, chromaticAberration: 0.16, pulsarStrobe: 0 },
+  };
+
   const preset = base[id] ?? {};
   const col = body.baseColor ? body.baseColor.clone() : new THREE.Color(0x64748b);
   const lowFallback = col.clone().multiplyScalar(0.45).getHex();
   const midFallback = col.getHex();
   const peakFallback = col.clone().lerp(new THREE.Color(0xffffff), 0.55).getHex();
+  const rainKind = preset.rainKind ?? (body.kind === 'gas' ? 'diamond' : 'dust');
+  const hasAtmosphere = preset.hasAtmosphere ?? true;
+  const fallbackOptics: PlanetaryOpticsSpec = presetOptics[id] ?? {
+    fisheyeStrength: rainKind === 'acid' || rainKind === 'methane' ? 0.22 : body.kind === 'gas' ? 0.15 : hasAtmosphere ? 0.04 : 0,
+    hazeColor: `#${col.getHexString()}`,
+    hazeDensity: !hasAtmosphere ? 0.02 : rainKind === 'acid' || rainKind === 'methane' ? 0.28 : body.kind === 'gas' ? 0.2 : 0.1,
+    heatShimmer: rainKind === 'ash' ? 0.45 : rainKind === 'acid' ? 0.2 : body.kind === 'gas' ? 0.1 : 0,
+    chromaticAberration: body.kind === 'gas' ? 0.24 : rainKind === 'snow' ? 0.14 : hasAtmosphere ? 0.08 : 0,
+    pulsarStrobe: 0,
+  };
 
   return {
     bodyId: body.id,
@@ -487,8 +521,9 @@ function buildPlanetarySpec(body: CosmicBody): PlanetarySurfaceSpec {
     groundPeak: preset.groundPeak ?? peakFallback,
     mountainScale: preset.mountainScale ?? 38,
     craterStrength: preset.craterStrength ?? (body.kind === 'gas' ? 0 : 0.6),
-    rainKind: preset.rainKind ?? (body.kind === 'gas' ? 'diamond' : 'dust'),
-    hasAtmosphere: preset.hasAtmosphere ?? true,
+    rainKind,
+    hasAtmosphere,
+    optics: fallbackOptics,
   };
 }
 

@@ -58,3 +58,38 @@
 .cut-corner-sm {
   clip-path: polygon(0 0, calc(100% - 6px) 0, 100% 6px, 100% 100%, 6px 100%, 0 calc(100% - 6px));
 }
+
+.cel-btn {
+  transition:
+    transform 130ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 140ms ease,
+    box-shadow 150ms ease,
+    background-color 140ms ease,
+    border-color 140ms ease;
+  will-change: transform;
+}
+
+.cel-btn:hover:not(:disabled) {
+  transform: translateY(-1px) scale(1.025);
+  filter: brightness(1.1);
+}
+
+.cel-btn:active:not(:disabled) {
+  transform: translateY(1px) scale(0.95);
+}
+
+@keyframes celToastIn {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.cel-toast-in {
+  animation: celToastIn 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+

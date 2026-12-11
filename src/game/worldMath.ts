@@ -15,6 +15,8 @@ import {
   MobileHudLayout,
   QualityPreset,
   SaveData,
+  ScreenOrientationMode,
+  SpacePlanetLabel,
   UpgradeState,
   VillainMissionDef,
 } from './types';
@@ -860,7 +862,7 @@ export function getGraphicsPresetDefaults(preset: Exclude<QualityPreset, 'custom
       ambientOcclusion: 'off',
       shadowQuality: 'off',
       waterQuality: 'standard',
-      destructionPhysics: 'optimized',
+      destructionPhysics: 'physics',
       crowdDensity: 0.45,
       showOrbitLines: true,
       adaptivePerformance: true,
@@ -873,10 +875,10 @@ export function getGraphicsPresetDefaults(preset: Exclude<QualityPreset, 'custom
       renderDistance: 720,
       textureRenderDistance: 760,
       bloomIntensity: 0.16,
-      ambientOcclusion: 'low',
+      ambientOcclusion: 'off',
       shadowQuality: 'low',
       waterQuality: 'standard',
-      destructionPhysics: 'optimized',
+      destructionPhysics: 'physics',
       crowdDensity: 0.7,
       showOrbitLines: true,
       adaptivePerformance: true,
@@ -892,7 +894,7 @@ export function getGraphicsPresetDefaults(preset: Exclude<QualityPreset, 'custom
       ambientOcclusion: 'high',
       shadowQuality: 'high',
       waterQuality: 'high',
-      destructionPhysics: 'optimized',
+      destructionPhysics: 'physics',
       crowdDensity: 1.0,
       showOrbitLines: true,
       adaptivePerformance: true,
@@ -920,10 +922,10 @@ export function getGraphicsPresetDefaults(preset: Exclude<QualityPreset, 'custom
     renderDistance: 960,
     textureRenderDistance: 1150,
     bloomIntensity: 0.24,
-    ambientOcclusion: 'low',
+    ambientOcclusion: 'off',
     shadowQuality: 'medium',
     waterQuality: 'high',
-    destructionPhysics: 'optimized',
+    destructionPhysics: 'physics',
     crowdDensity: 0.85,
     showOrbitLines: true,
     adaptivePerformance: true,
@@ -1075,30 +1077,40 @@ export function advanceCheatCodeBuffer(
  */
 export function computeProgressiveFlightSpeed(params: {
   holdSec: number;
+  sprintHoldSec?: number;
   sprinting: boolean;
   isDarkCel: boolean;
   inSpace: boolean;
   thrustLevel: number;
   superSpeedCheat?: boolean;
 }): { speed: number; tier: number } {
-  const hold = Number.isFinite(params.holdSec) ? Math.max(0, Math.min(20, params.holdSec)) : 0;
+  const hold = Number.isFinite(params.holdSec) ? Math.max(0, Math.min(24, params.holdSec)) : 0;
+  const rawSprintHold = params.sprintHoldSec === undefined ? hold : params.sprintHoldSec;
+  const sprintHold = params.sprinting && Number.isFinite(rawSprintHold)
+    ? Math.max(0, Math.min(30, rawSprintHold))
+    : 0;
   const thrustMult = 1 + Math.max(0, params.thrustLevel) * 0.2;
   const cheatMult = params.superSpeedCheat ? 1.85 : 1.0;
 
   if (params.inSpace) {
-    // Space cosmic flight: ramps smoothly from orbital glide up to interplanetary hyper-warp across giant true-scale worlds
-    const base = params.isDarkCel ? (params.sprinting ? 480 : 210) : params.sprinting ? 260 : 120;
-    const ramp = 1 + Math.pow(hold / 3.6, 1.55) * (params.isDarkCel ? 9.5 : 4.2);
-    const maxCap = params.isDarkCel ? 8200 : 2600;
+    // Space cosmic flight: sustained sprint continuously ramps speed for interstellar & galactic traversal
+    const base = params.isDarkCel ? (params.sprinting ? 560 : 210) : params.sprinting ? 310 : 120;
+    const ramp =
+      1 +
+      Math.pow(hold / 3.2, 1.65) * (params.isDarkCel ? 14 : 6.2) +
+      (params.sprinting ? Math.pow(sprintHold / 2.2, 1.95) * (params.isDarkCel ? 26 : 14) : 0);
+    const maxCap = params.isDarkCel
+      ? (params.sprinting ? 48000 : 8200)
+      : (params.sprinting ? 18500 : 2600);
     const speed = Math.min(maxCap, base * ramp * thrustMult * cheatMult);
-    const tier = hold > 5.0 ? 3 : hold > 2.0 ? 2 : hold > 0.6 ? 1 : 0;
+    const tier = Math.max(hold, sprintHold) > 5.0 ? 3 : Math.max(hold, sprintHold) > 2.0 ? 2 : hold > 0.6 ? 1 : 0;
     return { speed, tier };
   }
 
-  // Atmospheric flight: accelerates smoothly the longer you keep flying!
-  const base = params.isDarkCel ? (params.sprinting ? 82 : 44) : params.sprinting ? 56 : 32;
-  const ramp = 1 + Math.pow(hold / 4.5, 1.32) * (params.isDarkCel ? 4.4 : 2.35);
-  const maxCap = params.isDarkCel ? 520 : 210;
+  // Earth atmospheric flight: grounded pacing compared to cosmic hyper-cruise
+  const base = params.isDarkCel ? (params.sprinting ? 64 : 36) : params.sprinting ? 44 : 26;
+  const ramp = 1 + Math.pow(hold / 4.8, 1.28) * (params.isDarkCel ? 3.5 : 1.9);
+  const maxCap = params.isDarkCel ? 410 : 165;
   const speed = Math.min(maxCap, base * ramp * thrustMult * cheatMult);
   const tier = hold > 5.0 ? 3 : hold > 2.2 ? 2 : hold > 0.8 ? 1 : 0;
   return { speed, tier };
@@ -1534,6 +1546,8 @@ export function createDefaultSave(dateKey: string = getDailyBountyDateKey()): Sa
     graphics: getGraphicsPresetDefaults('high'),
     mobileControlsMode: 'auto',
     mobileHudLayout: computeDefaultMobileHudLayout(),
+    screenOrientation: 'auto',
+    mobileWizardCompleted: false,
     difficulty: 'normal',
     cheatUnlocked: false,
     darkCelUnlocked: false,
@@ -1567,6 +1581,12 @@ export function sanitizeLoadedSave(parsed?: Partial<SaveData> | null): SaveData 
     parsed.mobileControlsMode === 'off'
       ? parsed.mobileControlsMode
       : 'auto';
+  const validOrientation: ScreenOrientationMode =
+    parsed.screenOrientation === 'landscape' ||
+    parsed.screenOrientation === 'portrait' ||
+    parsed.screenOrientation === 'auto'
+      ? parsed.screenOrientation
+      : 'auto';
   const validDifficulty: DifficultyMode = parsed.difficulty === 'insane' ? 'insane' : 'normal';
   const parsedCap =
     typeof parsed.upgradeCap === 'number' && Number.isFinite(parsed.upgradeCap)
@@ -1586,12 +1606,18 @@ export function sanitizeLoadedSave(parsed?: Partial<SaveData> | null): SaveData 
     upgrades: { ...base.upgrades, ...(parsed.upgrades ?? {}) },
     upgradeCap: parsedCap,
     completedMissions: Array.isArray(parsed.completedMissions) ? parsed.completedMissions : [],
-    keybinds: { ...DEFAULT_KEYBINDS, ...(parsed.keybinds ?? {}) },
+    keybinds: {
+      ...DEFAULT_KEYBINDS,
+      ...(parsed.keybinds ?? {}),
+      warp: typeof parsed.keybinds?.warp === 'string' && parsed.keybinds.warp.length > 0 ? parsed.keybinds.warp : DEFAULT_KEYBINDS.warp,
+    },
     atmosphere: parsed.atmosphere ?? 'dusk',
     quality: validQuality,
     graphics: sanitizeGraphicsSettings(parsed.graphics, presetFallback),
     mobileControlsMode: validMobile,
     mobileHudLayout: sanitizeMobileHudLayout(parsed.mobileHudLayout),
+    screenOrientation: validOrientation,
+    mobileWizardCompleted: Boolean(parsed.mobileWizardCompleted),
     difficulty: validDifficulty,
     cheatUnlocked: Boolean(parsed.cheatUnlocked),
     darkCelUnlocked: Boolean(parsed.darkCelUnlocked),
@@ -2010,4 +2036,778 @@ export function evalProceduralEarthBiome(
     isRoad: false,
   };
 }
+
+/**
+ * Determines whether a Story Mission, Daily Bounty, Side Quest, or Space Villain chapter
+ * has become impossible because Earth or its required target celestial body was destroyed.
+ */
+export function isMissionImpossibleDueToDestroyedPlanets(
+  destroyedBodyIds: readonly string[],
+  targetPlanetId?: string,
+): boolean {
+  if (!Array.isArray(destroyedBodyIds) || destroyedBodyIds.length === 0) return false;
+  if (destroyedBodyIds.includes('earth') && (!targetPlanetId || targetPlanetId === 'earth')) {
+    return true;
+  }
+  if (targetPlanetId && destroyedBodyIds.includes(targetPlanetId)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Clamps a cloth cape vertex inside Cel's local bodyTilt frame so it remains strictly
+ * in the rear hemisphere behind the torso and within finite collar tether bounds.
+ */
+export function clampCapeLocalVertex(
+  lx: number,
+  ly: number,
+  lz: number,
+  anchorX: number,
+  anchorY: number,
+  anchorZ: number,
+  maxDist: number,
+  minBackZ = -0.14,
+): { x: number; y: number; z: number } {
+  const safeAx = Number.isFinite(anchorX) ? anchorX : 0;
+  const safeAy = Number.isFinite(anchorY) ? anchorY : 1.52;
+  const safeAz = Number.isFinite(anchorZ) ? anchorZ : -0.17;
+  const safeMax = Number.isFinite(maxDist) ? Math.max(0.05, maxDist) : 1.25;
+  const safeBackZ = Number.isFinite(minBackZ) ? minBackZ : -0.14;
+
+  let x = Number.isFinite(lx) ? lx : safeAx;
+  let y = Number.isFinite(ly) ? ly : safeAy - 0.2;
+  let z = Number.isFinite(lz) ? lz : safeBackZ - 0.04;
+
+  if (z > safeBackZ) {
+    z = safeBackZ;
+  }
+
+  const dx = x - safeAx;
+  const dy = y - safeAy;
+  const dz = z - safeAz;
+  const distSq = dx * dx + dy * dy + dz * dz;
+  if (distSq > safeMax * safeMax) {
+    const dist = Math.sqrt(distSq) || 1;
+    const scale = safeMax / dist;
+    x = safeAx + dx * scale;
+    y = safeAy + dy * scale;
+    z = Math.min(safeBackZ, safeAz + dz * scale);
+  }
+  return { x, y, z };
+}
+
+/**
+ * Declutters overlapping 3D-projected space body tags, enforces HUD safe margins,
+ * nudges nearby pills vertically, and drops lowest-priority overflow labels cleanly.
+ */
+export function declutterSpaceLabels(
+  labels: readonly SpacePlanetLabel[],
+  viewportWidth = 1280,
+  viewportHeight = 720,
+  isMobile = false,
+): SpacePlanetLabel[] {
+  if (!Array.isArray(labels) || labels.length === 0) return [];
+  const safeW = Number.isFinite(viewportWidth) ? Math.max(320, viewportWidth) : 1280;
+  const safeH = Number.isFinite(viewportHeight) ? Math.max(240, viewportHeight) : 720;
+  const compact = isMobile || safeH < 520 || safeW < 780;
+
+  const topSafeY = compact ? 0.16 : 0.19;
+  const bottomSafeY = compact ? 0.72 : 0.84;
+  const minX = compact ? 0.12 : 0.08;
+  const maxX = compact ? 0.88 : 0.92;
+  const maxVisible = compact ? 5 : 9;
+
+  const priorityOf = (l: SpacePlanetLabel): number => {
+    let score = 0;
+    if (l.id === 'earth') score += 100000;
+    if (l.sliced || l.integrity < 99) score += 40000;
+    if (l.category === 'star' || l.category === 'blackhole' || l.category === 'galaxy') score += 22000;
+    if (l.isLandable) score += 9000;
+    const dist = Number.isFinite(l.distance) ? Math.max(100, l.distance) : 999999;
+    score += 180000 / dist;
+    return score;
+  };
+
+  const candidates = labels
+    .filter((l) =>
+      Number.isFinite(l.x) &&
+      Number.isFinite(l.y) &&
+      l.x >= 0.03 &&
+      l.x <= 0.97 &&
+      l.y >= 0.04 &&
+      l.y <= 0.96,
+    )
+    .sort((a, b) => priorityOf(b) - priorityOf(a));
+
+  const placed: Array<{ label: SpacePlanetLabel; left: number; right: number; top: number; bottom: number }> = [];
+  const out: SpacePlanetLabel[] = [];
+  const charNormW = (compact ? 6.6 : 7.4) / safeW;
+  const padNormW = (compact ? 22 : 28) / safeW;
+  const boxH = Math.max(0.042, (compact ? 26 : 30) / safeH);
+
+  for (const item of candidates) {
+    if (out.length >= maxVisible) break;
+    const boxW = Math.min(0.32, Math.max(0.095, (item.name.length + 7) * charNormW + padNormW));
+    const clampedX = Math.max(minX + boxW * 0.42, Math.min(maxX - boxW * 0.42, item.x));
+    const baseY = Math.max(topSafeY + boxH * 0.5, Math.min(bottomSafeY - boxH * 0.5, item.y));
+
+    const offsets = [0, -boxH * 1.15, boxH * 1.15, -boxH * 2.25, boxH * 2.25];
+    let chosenY: number | null = null;
+    for (const dy of offsets) {
+      const testY = baseY + dy;
+      if (testY - boxH * 0.5 < topSafeY || testY + boxH * 0.5 > bottomSafeY) continue;
+      const left = clampedX - boxW * 0.5;
+      const right = clampedX + boxW * 0.5;
+      const top = testY - boxH * 0.5;
+      const bottom = testY + boxH * 0.5;
+      let collides = false;
+      for (const p of placed) {
+        if (left < p.right && right > p.left && top < p.bottom && bottom > p.top) {
+          collides = true;
+          break;
+        }
+      }
+      if (!collides) {
+        chosenY = testY;
+        placed.push({ label: item, left, right, top, bottom });
+        break;
+      }
+    }
+
+    if (chosenY !== null) {
+      out.push({
+        ...item,
+        x: clampedX,
+        y: chosenY,
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * Computes solar proximity bloom glare & exposure scaling strictly gated on active user Bloom.
+ */
+export function computeStarProximityGlare(
+  distToSurface: number,
+  starRadius: number,
+  bloomIntensity: number,
+): { glareFactor: number; bloomStrengthBoost: number; exposureBoost: number } {
+  if (!Number.isFinite(bloomIntensity) || bloomIntensity <= 0.01) {
+    return { glareFactor: 0, bloomStrengthBoost: 0, exposureBoost: 0 };
+  }
+  const safeDist = Number.isFinite(distToSurface) ? Math.max(0, distToSurface) : 1e9;
+  const safeR = Number.isFinite(starRadius) ? Math.max(60, starRadius) : 600;
+  const reach = safeR * 8.5 + 1200;
+  if (safeDist >= reach) {
+    return { glareFactor: 0, bloomStrengthBoost: 0, exposureBoost: 0 };
+  }
+  const prox = Math.max(0, Math.min(1, 1 - safeDist / reach));
+  const curve = Math.pow(prox, 1.45);
+  const bloomScale = Math.max(0.2, Math.min(1.6, bloomIntensity / 0.34));
+  return {
+    glareFactor: curve * 3.4 * bloomScale,
+    bloomStrengthBoost: curve * 0.92 * bloomScale,
+    exposureBoost: curve * 0.34 * Math.min(1.25, bloomScale),
+  };
+}
+
+export const COSMIC_SECTOR_SIZE = 32000;
+
+export type CosmicSystemArchetype =
+  | 'binary_tatooine'
+  | 'trinary'
+  | 'trappist_chain'
+  | 'lava_carbon_55cancri'
+  | 'hot_jupiter_kelt9b'
+  | 'pulsar_psr1257'
+  | 'superionic_ice'
+  | 'rogue_planet'
+  | 'spiral_galaxy';
+
+export interface InfiniteCosmicBodySeed {
+  id: string;
+  name: string;
+  category: 'star' | 'planet' | 'gas' | 'moon' | 'blackhole' | 'galaxy';
+  texKind:
+    | 'sun'
+    | 'mercury'
+    | 'venus'
+    | 'mars'
+    | 'jupiter'
+    | 'saturn'
+    | 'uranus'
+    | 'neptune'
+    | 'moon'
+    | 'io'
+    | 'europa'
+    | 'titan'
+    | 'pluto'
+    | 'pyros'
+    | 'cryo'
+    | 'blackhole'
+    | 'pulsar'
+    | 'galaxy';
+  radius: number;
+  offsetX: number;
+  offsetY: number;
+  offsetZ: number;
+  orbitRadius: number;
+  orbitSpeed: number;
+  orbitPhase: number;
+  ringColor?: string;
+  starColor?: string;
+  starCoronaColor?: string;
+  isLandable: boolean;
+  mass: number;
+  hasTwinStarPartner?: boolean;
+}
+
+export interface InfiniteCosmicSector {
+  key: string;
+  sx: number;
+  sy: number;
+  sz: number;
+  archetype: CosmicSystemArchetype;
+  systemName: string;
+  centerX: number;
+  centerY: number;
+  centerZ: number;
+  bodies: InfiniteCosmicBodySeed[];
+}
+
+function hashSector3(sx: number, sy: number, sz: number, salt: number): number {
+  const n = Math.sin(sx * 127.1 + sy * 311.7 + sz * 74.7 + salt * 19.31) * 43758.5453123;
+  return n - Math.floor(n);
+}
+
+const EXO_PREFIXES = [
+  'KEPLER', 'TRAPPIST', 'PROXIMA', 'GLIESE', 'CANCRI', 'KELT', 'WASP', 'PSR',
+  'CYGNUS', 'VEGA', 'ALTAIR', 'DENEB', 'ARCTURUS', 'ANDROMEDA', 'ORION', 'CARINA',
+];
+
+/**
+ * Deterministic infinite 3D cosmic sector generator seeded by NASA exoplanet & galactic classes
+ * (binary Tatooine suns, trinary stars, 55 Cancri e magma-diamond super-Earths, pulsars,
+ * TRAPPIST-1 resonant chains, KELT-9b ultra-hot Jupiters, rogue worlds, and spiral galaxies).
+ */
+export function generateInfiniteCosmicSector(sx: number, sy: number, sz: number): InfiniteCosmicSector {
+  const ix = Math.round(Number.isFinite(sx) ? sx : 0);
+  const iy = Math.round(Number.isFinite(sy) ? sy : 0);
+  const iz = Math.round(Number.isFinite(sz) ? sz : 0);
+  const key = `${ix},${iy},${iz}`;
+  const centerX = ix * COSMIC_SECTOR_SIZE + (hashSector3(ix, iy, iz, 1) - 0.5) * 9000;
+  const centerY = iy * COSMIC_SECTOR_SIZE + (hashSector3(ix, iy, iz, 2) - 0.5) * 6000;
+  const centerZ = iz * COSMIC_SECTOR_SIZE + (hashSector3(ix, iy, iz, 3) - 0.5) * 9000;
+
+  // Keep the inner handcrafted Sol/Sirius/Andromeda neighborhood around origin unobstructed
+  if (Math.abs(ix) <= 1 && Math.abs(iy) <= 1 && Math.abs(iz) <= 1) {
+    return {
+      key,
+      sx: ix,
+      sy: iy,
+      sz: iz,
+      archetype: 'trappist_chain',
+      systemName: 'CORE SECTOR',
+      centerX: ix * COSMIC_SECTOR_SIZE,
+      centerY: iy * COSMIC_SECTOR_SIZE,
+      centerZ: iz * COSMIC_SECTOR_SIZE,
+      bodies: [],
+    };
+  }
+
+  const rType = hashSector3(ix, iy, iz, 4);
+  const archetypes: CosmicSystemArchetype[] = [
+    'binary_tatooine',
+    'trinary',
+    'trappist_chain',
+    'lava_carbon_55cancri',
+    'hot_jupiter_kelt9b',
+    'pulsar_psr1257',
+    'superionic_ice',
+    'rogue_planet',
+    'spiral_galaxy',
+  ];
+  const archetype = archetypes[Math.min(archetypes.length - 1, Math.floor(rType * archetypes.length))];
+  const prefix = EXO_PREFIXES[Math.floor(hashSector3(ix, iy, iz, 5) * EXO_PREFIXES.length)];
+  const catalogNum = 100 + Math.floor(hashSector3(ix, iy, iz, 6) * 8900);
+  const systemName = `${prefix}-${catalogNum}`;
+  const bodies: InfiniteCosmicBodySeed[] = [];
+
+  if (archetype === 'spiral_galaxy') {
+    bodies.push({
+      id: `sec_${key}_gal`,
+      name: `${systemName} GALAXY`,
+      category: 'galaxy',
+      texKind: 'galaxy',
+      radius: 1900 + Math.round(hashSector3(ix, iy, iz, 7) * 900),
+      offsetX: 0,
+      offsetY: 0,
+      offsetZ: 0,
+      orbitRadius: 0,
+      orbitSpeed: 0,
+      orbitPhase: 0,
+      starColor: '#a78bfa',
+      starCoronaColor: '#38bdf8',
+      isLandable: false,
+      mass: 220000,
+    });
+    bodies.push({
+      id: `sec_${key}_sat`,
+      name: `${systemName} CORE WORLD`,
+      category: 'planet',
+      texKind: 'titan',
+      radius: 115,
+      offsetX: 4600,
+      offsetY: 180,
+      offsetZ: -1900,
+      orbitRadius: 4980,
+      orbitSpeed: 0.015,
+      orbitPhase: hashSector3(ix, iy, iz, 8) * Math.PI * 2,
+      isLandable: true,
+      mass: 4200,
+    });
+  } else if (archetype === 'binary_tatooine') {
+    bodies.push({
+      id: `sec_${key}_starA`,
+      name: `${systemName} A (BINARY)`,
+      category: 'star',
+      texKind: 'sun',
+      radius: 620,
+      offsetX: -880,
+      offsetY: 0,
+      offsetZ: 0,
+      orbitRadius: 0,
+      orbitSpeed: 0,
+      orbitPhase: 0,
+      starColor: '#ffd27d',
+      starCoronaColor: '#ff7b29',
+      isLandable: false,
+      mass: 160000,
+      hasTwinStarPartner: true,
+    });
+    bodies.push({
+      id: `sec_${key}_starB`,
+      name: `${systemName} B (RED DWARF)`,
+      category: 'star',
+      texKind: 'sun',
+      radius: 410,
+      offsetX: 880,
+      offsetY: 40,
+      offsetZ: 240,
+      orbitRadius: 0,
+      orbitSpeed: 0,
+      orbitPhase: 0,
+      starColor: '#ff6b4a',
+      starCoronaColor: '#ff2e1f',
+      isLandable: false,
+      mass: 95000,
+    });
+    bodies.push({
+      id: `sec_${key}_p1`,
+      name: `${systemName}-b (CIRCUMBINARY)`,
+      category: 'planet',
+      texKind: 'mars',
+      radius: 130,
+      offsetX: 4400,
+      offsetY: -80,
+      offsetZ: 1200,
+      orbitRadius: 4560,
+      orbitSpeed: 0.018,
+      orbitPhase: hashSector3(ix, iy, iz, 9) * Math.PI * 2,
+      isLandable: true,
+      mass: 4600,
+    });
+    bodies.push({
+      id: `sec_${key}_p2`,
+      name: `${systemName}-c (RING GIANT)`,
+      category: 'gas',
+      texKind: 'saturn',
+      radius: 260,
+      offsetX: -6200,
+      offsetY: 160,
+      offsetZ: 3800,
+      orbitRadius: 7270,
+      orbitSpeed: 0.011,
+      orbitPhase: hashSector3(ix, iy, iz, 10) * Math.PI * 2,
+      ringColor: '#f5c27a',
+      isLandable: true,
+      mass: 18500,
+    });
+  } else if (archetype === 'trinary') {
+    bodies.push({
+      id: `sec_${key}_star1`,
+      name: `${systemName} ALPHA`,
+      category: 'star',
+      texKind: 'sun',
+      radius: 560,
+      offsetX: -1100,
+      offsetY: 0,
+      offsetZ: -450,
+      orbitRadius: 0,
+      orbitSpeed: 0,
+      orbitPhase: 0,
+      starColor: '#fff1c1',
+      starCoronaColor: '#ffb74d',
+      isLandable: false,
+      mass: 140000,
+    });
+    bodies.push({
+      id: `sec_${key}_star2`,
+      name: `${systemName} BETA`,
+      category: 'star',
+      texKind: 'sun',
+      radius: 420,
+      offsetX: 980,
+      offsetY: 120,
+      offsetZ: -520,
+      orbitRadius: 0,
+      orbitSpeed: 0,
+      orbitPhase: 0,
+      starColor: '#ff9654',
+      starCoronaColor: '#ff5232',
+      isLandable: false,
+      mass: 90000,
+    });
+    bodies.push({
+      id: `sec_${key}_star3`,
+      name: `${systemName} PROXIMA`,
+      category: 'star',
+      texKind: 'sun',
+      radius: 300,
+      offsetX: 120,
+      offsetY: -180,
+      offsetZ: 1550,
+      orbitRadius: 0,
+      orbitSpeed: 0,
+      orbitPhase: 0,
+      starColor: '#8fd3ff',
+      starCoronaColor: '#38bdf8',
+      isLandable: false,
+      mass: 68000,
+    });
+    bodies.push({
+      id: `sec_${key}_p1`,
+      name: `${systemName}-e (TRI-SUN WORLD)`,
+      category: 'planet',
+      texKind: 'venus',
+      radius: 140,
+      offsetX: 5200,
+      offsetY: 90,
+      offsetZ: 2800,
+      orbitRadius: 5900,
+      orbitSpeed: 0.015,
+      orbitPhase: hashSector3(ix, iy, iz, 11) * Math.PI * 2,
+      isLandable: true,
+      mass: 5200,
+    });
+  } else if (archetype === 'pulsar_psr1257') {
+    bodies.push({
+      id: `sec_${key}_pulsar`,
+      name: `PSR ${catalogNum} (PULSAR)`,
+      category: 'star',
+      texKind: 'pulsar',
+      radius: 260,
+      offsetX: 0,
+      offsetY: 0,
+      offsetZ: 0,
+      orbitRadius: 0,
+      orbitSpeed: 0,
+      orbitPhase: 0,
+      starColor: '#a5f3fc',
+      starCoronaColor: '#a855f7',
+      isLandable: false,
+      mass: 185000,
+    });
+    bodies.push({
+      id: `sec_${key}_p1`,
+      name: `PSR ${catalogNum}-b (DIAMOND WORLD)`,
+      category: 'planet',
+      texKind: 'cryo',
+      radius: 125,
+      offsetX: 3400,
+      offsetY: 0,
+      offsetZ: 1400,
+      orbitRadius: 3670,
+      orbitSpeed: 0.025,
+      orbitPhase: hashSector3(ix, iy, iz, 12) * Math.PI * 2,
+      ringColor: '#38bdf8',
+      isLandable: true,
+      mass: 6400,
+    });
+    bodies.push({
+      id: `sec_${key}_p2`,
+      name: `PSR ${catalogNum}-c (DRAUGR)`,
+      category: 'planet',
+      texKind: 'europa',
+      radius: 105,
+      offsetX: -4800,
+      offsetY: -120,
+      offsetZ: 2200,
+      orbitRadius: 5280,
+      orbitSpeed: 0.016,
+      orbitPhase: hashSector3(ix, iy, iz, 13) * Math.PI * 2,
+      isLandable: true,
+      mass: 3900,
+    });
+  } else if (archetype === 'lava_carbon_55cancri') {
+    bodies.push({
+      id: `sec_${key}_star`,
+      name: `${systemName} PRIME`,
+      category: 'star',
+      texKind: 'sun',
+      radius: 660,
+      offsetX: 0,
+      offsetY: 0,
+      offsetZ: 0,
+      orbitRadius: 0,
+      orbitSpeed: 0,
+      orbitPhase: 0,
+      starColor: '#ffe082',
+      starCoronaColor: '#ff7043',
+      isLandable: false,
+      mass: 175000,
+    });
+    bodies.push({
+      id: `sec_${key}_lava`,
+      name: `${systemName} e (MAGMA OCEAN)`,
+      category: 'planet',
+      texKind: 'pyros',
+      radius: 145,
+      offsetX: 2500,
+      offsetY: 40,
+      offsetZ: 800,
+      orbitRadius: 2625,
+      orbitSpeed: 0.032,
+      orbitPhase: hashSector3(ix, iy, iz, 14) * Math.PI * 2,
+      isLandable: true,
+      mass: 7200,
+    });
+    bodies.push({
+      id: `sec_${key}_io`,
+      name: `${systemName} f (SULFUR WORLD)`,
+      category: 'planet',
+      texKind: 'io',
+      radius: 118,
+      offsetX: -4300,
+      offsetY: -60,
+      offsetZ: -1700,
+      orbitRadius: 4620,
+      orbitSpeed: 0.017,
+      orbitPhase: hashSector3(ix, iy, iz, 15) * Math.PI * 2,
+      isLandable: true,
+      mass: 4100,
+    });
+  } else if (archetype === 'hot_jupiter_kelt9b') {
+    bodies.push({
+      id: `sec_${key}_star`,
+      name: `${systemName} BLUE HYPERGIANT`,
+      category: 'star',
+      texKind: 'sun',
+      radius: 780,
+      offsetX: 0,
+      offsetY: 0,
+      offsetZ: 0,
+      orbitRadius: 0,
+      orbitSpeed: 0,
+      orbitPhase: 0,
+      starColor: '#b3e5fc',
+      starCoronaColor: '#38bdf8',
+      isLandable: false,
+      mass: 210000,
+    });
+    bodies.push({
+      id: `sec_${key}_jup`,
+      name: `${systemName} b (ULTRA-HOT JUPITER)`,
+      category: 'gas',
+      texKind: 'jupiter',
+      radius: 340,
+      offsetX: 3800,
+      offsetY: 0,
+      offsetZ: -1200,
+      orbitRadius: 3985,
+      orbitSpeed: 0.021,
+      orbitPhase: hashSector3(ix, iy, iz, 16) * Math.PI * 2,
+      isLandable: true,
+      mass: 24000,
+    });
+    bodies.push({
+      id: `sec_${key}_titan`,
+      name: `${systemName} MOON HAWAII-IX`,
+      category: 'moon',
+      texKind: 'titan',
+      radius: 82,
+      offsetX: 4650,
+      offsetY: 110,
+      offsetZ: -1850,
+      orbitRadius: 5000,
+      orbitSpeed: 0.028,
+      orbitPhase: hashSector3(ix, iy, iz, 17) * Math.PI * 2,
+      isLandable: true,
+      mass: 1650,
+    });
+  } else if (archetype === 'trappist_chain') {
+    bodies.push({
+      id: `sec_${key}_star`,
+      name: `${systemName} RED DWARF`,
+      category: 'star',
+      texKind: 'sun',
+      radius: 440,
+      offsetX: 0,
+      offsetY: 0,
+      offsetZ: 0,
+      orbitRadius: 0,
+      orbitSpeed: 0,
+      orbitPhase: 0,
+      starColor: '#ff7043',
+      starCoronaColor: '#d84315',
+      isLandable: false,
+      mass: 110000,
+    });
+    bodies.push({
+      id: `sec_${key}_1e`,
+      name: `${systemName}-e (OCEAN EARTH)`,
+      category: 'planet',
+      texKind: 'neptune',
+      radius: 132,
+      offsetX: 2300,
+      offsetY: 0,
+      offsetZ: 600,
+      orbitRadius: 2380,
+      orbitSpeed: 0.024,
+      orbitPhase: 0.4,
+      isLandable: true,
+      mass: 4800,
+    });
+    bodies.push({
+      id: `sec_${key}_1f`,
+      name: `${systemName}-f (AMBER DUSK)`,
+      category: 'planet',
+      texKind: 'mars',
+      radius: 120,
+      offsetX: -3600,
+      offsetY: 80,
+      offsetZ: 1400,
+      orbitRadius: 3860,
+      orbitSpeed: 0.017,
+      orbitPhase: 2.3,
+      isLandable: true,
+      mass: 4200,
+    });
+    bodies.push({
+      id: `sec_${key}_1g`,
+      name: `${systemName}-g (GLACIER SUPER-EARTH)`,
+      category: 'planet',
+      texKind: 'uranus',
+      radius: 152,
+      offsetX: 1600,
+      offsetY: -70,
+      offsetZ: -5100,
+      orbitRadius: 5345,
+      orbitSpeed: 0.012,
+      orbitPhase: 4.1,
+      ringColor: '#7dd3fc',
+      isLandable: true,
+      mass: 6100,
+    });
+  } else if (archetype === 'superionic_ice') {
+    bodies.push({
+      id: `sec_${key}_star`,
+      name: `${systemName} GOLDEN SUBGIANT`,
+      category: 'star',
+      texKind: 'sun',
+      radius: 580,
+      offsetX: 0,
+      offsetY: 0,
+      offsetZ: 0,
+      orbitRadius: 0,
+      orbitSpeed: 0,
+      orbitPhase: 0,
+      starColor: '#ffd54f',
+      starCoronaColor: '#ff8f00',
+      isLandable: false,
+      mass: 152000,
+    });
+    bodies.push({
+      id: `sec_${key}_gj`,
+      name: `${systemName} b (BURNING ICE GIANT)`,
+      category: 'gas',
+      texKind: 'neptune',
+      radius: 265,
+      offsetX: 3900,
+      offsetY: 60,
+      offsetZ: 1100,
+      orbitRadius: 4052,
+      orbitSpeed: 0.019,
+      orbitPhase: 1.5,
+      ringColor: '#38bdf8',
+      isLandable: true,
+      mass: 16500,
+    });
+    bodies.push({
+      id: `sec_${key}_pl`,
+      name: `${systemName} c (FROZEN SHARD)`,
+      category: 'planet',
+      texKind: 'pluto',
+      radius: 95,
+      offsetX: -5600,
+      offsetY: -90,
+      offsetZ: -1900,
+      orbitRadius: 5915,
+      orbitSpeed: 0.011,
+      orbitPhase: 3.9,
+      isLandable: true,
+      mass: 2400,
+    });
+  } else {
+    // rogue_planet
+    bodies.push({
+      id: `sec_${key}_rogue`,
+      name: `ROGUE ${systemName}`,
+      category: 'planet',
+      texKind: 'cryo',
+      radius: 210,
+      offsetX: 0,
+      offsetY: 0,
+      offsetZ: 0,
+      orbitRadius: 0,
+      orbitSpeed: 0,
+      orbitPhase: 0,
+      ringColor: '#a855f7',
+      isLandable: true,
+      mass: 9200,
+    });
+    bodies.push({
+      id: `sec_${key}_moon`,
+      name: `${systemName} CAPTURED MOON`,
+      category: 'moon',
+      texKind: 'moon',
+      radius: 74,
+      offsetX: 1150,
+      offsetY: 140,
+      offsetZ: -640,
+      orbitRadius: 1320,
+      orbitSpeed: 0.03,
+      orbitPhase: 0.8,
+      isLandable: true,
+      mass: 1400,
+    });
+  }
+
+  return {
+    key,
+    sx: ix,
+    sy: iy,
+    sz: iz,
+    archetype,
+    systemName,
+    centerX,
+    centerY,
+    centerZ,
+    bodies,
+  };
+}
+
+
 

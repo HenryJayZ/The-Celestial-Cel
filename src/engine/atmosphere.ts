@@ -34,6 +34,7 @@ export interface AtmosphereSystem {
     inSpace?: boolean,
     superBeamDarken?: number,
     proceduralEarthMode?: boolean,
+    cosmicDarknessBoost?: number,
   ) => void;
   dispose: () => void;
 }
@@ -249,11 +250,11 @@ export function createAtmosphere(
           col = mix(col, spaceCol, uSpaceAmt);
         }
 
-        // Super Kamehameha Beam dramatic sky eclipse darkening
+        // Super Kamehameha Beam & Cosmic Blackout sky darkening (80% across Earth, Planets & Deep Space)
         if (uSuperBeamDarken > 0.01) {
-          float dMask = clamp(uSuperBeamDarken, 0.0, 1.0) * (1.0 - uSpaceAmt * 0.7);
-          vec3 eclipseSky = vec3(0.025, 0.018, 0.065) + vec3(0.05, 0.08, 0.16) * (1.0 - smoothstep(0.0, 0.4, abs(h)));
-          col = mix(col, col * 0.24 + eclipseSky, dMask * 0.88);
+          float dMask = clamp(uSuperBeamDarken, 0.0, 1.0);
+          vec3 eclipseSky = vec3(0.008, 0.005, 0.016) + vec3(0.014, 0.02, 0.042) * (1.0 - smoothstep(0.0, 0.4, abs(h))) * (1.0 - uSpaceAmt * 0.75);
+          col = mix(col, col * 0.14 + eclipseSky, dMask * 0.90);
         }
 
         gl_FragColor = vec4(col, 1.0);
@@ -1039,10 +1040,13 @@ export function createAtmosphere(
     inSpace = false,
     superBeamDarken = 0,
     proceduralEarthMode = false,
+    cosmicDarknessBoost = 0,
   ) => {
     const cfg = PRESET_CONFIG[currentPreset];
     const spaceBlend = inSpace ? 1 : THREE.MathUtils.clamp((focusY - 260) / 360, 0, 1);
     const beamEclipse = THREE.MathUtils.clamp(superBeamDarken, 0, 1);
+    const blackoutAmt = THREE.MathUtils.clamp(cosmicDarknessBoost, 0, 0.94);
+    const totalSkyDarken = Math.min(1, Math.max(beamEclipse, blackoutAmt));
     const distFogScale = Math.min(1.0, Math.pow(960 / Math.max(600, userRenderDistance), 0.72));
 
     skyMesh.position.set(focusX, focusY, focusZ);
@@ -1051,7 +1055,7 @@ export function createAtmosphere(
     skyUniforms.uStormAmt.value = inSpace || planetaryOverride ? 0 : Math.max(weather.stormIntensity, weather.rainIntensity * 0.45);
     skyUniforms.uLightningFlash.value = inSpace || planetaryOverride ? 0 : weather.lightningFlash;
     skyUniforms.uSpaceAmt.value = spaceBlend;
-    skyUniforms.uSuperBeamDarken.value = inSpace ? 0 : beamEclipse;
+    skyUniforms.uSuperBeamDarken.value = totalSkyDarken;
     oceanMesh.visible = !inSpace && !planetaryOverride;
     oceanUniforms.uProceduralMode.value = proceduralEarthMode ? 1.0 : 0.0;
     if (proceduralEarthMode) {
@@ -1138,13 +1142,13 @@ export function createAtmosphere(
       fogExp.color.copy(baseFogColor);
       fogExp.density = planetaryOverride.fogDensity * distFogScale * (1 - THREE.MathUtils.clamp((focusY - 260) / 240, 0, 1));
       sunLight.color.setHex(planetaryOverride.sunColor);
-      sunLight.intensity = planetaryOverride.sunIntensity * (1 - beamEclipse * 0.55);
+      sunLight.intensity = planetaryOverride.sunIntensity * (1 - beamEclipse * 0.80);
       sunLight.position.set(focusX + 180, focusY + 210, focusZ - 140);
       sunLight.target.position.set(focusX, focusY, focusZ);
       sunLight.target.updateMatrixWorld();
       hemiLight.color.setHex(planetaryOverride.hemiSky);
       hemiLight.groundColor.setHex(planetaryOverride.hemiGround);
-      hemiLight.intensity = 0.78;
+      hemiLight.intensity = 0.78 * (1 - beamEclipse * 0.80);
       rainMesh.visible = false;
       heavyRainMesh.visible = false;
       rainSprayMesh.visible = false;
@@ -1194,17 +1198,19 @@ export function createAtmosphere(
       return;
     }
 
-    // In deep space: crisp directional solar illumination, dynamic cosmic dust storm, zero terrestrial weather
+    // In deep space: realistic dark space shadows + Super ALT 80% darken + destruction blackout
     if (inSpace) {
+      const spaceDim = Math.max(0.06, (1 - beamEclipse * 0.80) * (1 - blackoutAmt * 0.84));
       fogExp.density = 0;
       sunLight.color.setHex(0xfff4df);
-      sunLight.intensity = 2.05;
+      sunLight.intensity = 2.05 * spaceDim;
       sunLight.position.set(focusX - 800, focusY + 420, focusZ - 1200);
       sunLight.target.position.set(focusX, focusY, focusZ);
       sunLight.target.updateMatrixWorld();
-      hemiLight.color.setHex(0x9fb8ff);
-      hemiLight.groundColor.setHex(0x140d24);
-      hemiLight.intensity = 0.48;
+      hemiLight.color.setHex(0x8aa8f8);
+      hemiLight.groundColor.setHex(0x06040d);
+      hemiLight.intensity = 0.14 * spaceDim;
+      rimLight.intensity = 0.65 * spaceDim;
       rainMesh.visible = false;
       heavyRainMesh.visible = false;
       rainSprayMesh.visible = false;
@@ -1214,7 +1220,7 @@ export function createAtmosphere(
       cloudDeckHigh.visible = false;
       boltLine.visible = false;
       boltGlowMesh.visible = false;
-      updateCosmicDustSystem('space', 0xc084fc, 0.85, elapsed * 0.035 + cameraYaw * 0.15);
+      updateCosmicDustSystem('space', 0xc084fc, 0.85 * spaceDim, elapsed * 0.035 + cameraYaw * 0.15);
       return;
     }
 
@@ -1236,11 +1242,12 @@ export function createAtmosphere(
       boltGlowMat.opacity = weather.lightningFlash * 0.42 * flicker;
     }
 
-    // Dynamic lighting modulation for overcast fog, rain, storm flash, and Super Beam sky eclipse
-    const overcastDim = (1 - weather.stormIntensity * 0.45 - weather.fogIntensity * 0.22) * (1 - beamEclipse * 0.68);
+    // Dynamic lighting modulation for overcast fog, rain, storm flash, and 80% Super Beam sky eclipse
+    const overcastDim = (1 - weather.stormIntensity * 0.45 - weather.fogIntensity * 0.22) * (1 - beamEclipse * 0.80);
     const flashBoost = weather.lightningFlash * 3.4;
     sunLight.intensity = cfg.sunIntensity * overcastDim + flashBoost;
-    hemiLight.intensity = cfg.hemiIntensity * (1 - weather.stormIntensity * 0.22) * (1 - beamEclipse * 0.55) + weather.lightningFlash * 1.4;
+    hemiLight.intensity = cfg.hemiIntensity * (1 - weather.stormIntensity * 0.22) * (1 - beamEclipse * 0.80) + weather.lightningFlash * 1.4;
+    rimLight.intensity = 0.65 * (1 - beamEclipse * 0.70);
     sunLight.position.set(focusX + cfg.sunDir[0], focusY + cfg.sunDir[1], focusZ + cfg.sunDir[2]);
     sunLight.target.position.set(focusX, focusY, focusZ);
     sunLight.target.updateMatrixWorld();

@@ -1242,12 +1242,14 @@ export function createCombatSystem(
   beaconGroup.visible = false;
   root.add(beaconGroup);
 
-  // VFX: 6 Writhing 3D Tendril Tubes
+  // VFX: 6 Writhing 3D Tendril Tubes (pre-allocated 13-point buffers, zero runtime alloc)
+  const TENDRIL_PTS = 13;
   const tendrilLines: THREE.Line[] = [];
   const tendrilMat = new THREE.LineBasicMaterial({ color: 0xff2b57 });
   let tendrilTimer = 0;
   for (let i = 0; i < 6; i++) {
-    const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 1, 0)]);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(TENDRIL_PTS * 3), 3));
     const line = new THREE.Line(geo, tendrilMat);
     line.visible = false;
     line.frustumCulled = false;
@@ -1789,12 +1791,19 @@ export function createCombatSystem(
         continue;
       }
       line.visible = true;
-      const mid = origin.clone().lerp(tgt, 0.5);
-      mid.y += 1.6 + Math.sin(i * 2.1) * 0.9;
-      mid.x += Math.cos(i * 1.7) * 1.4;
-      const curve = new THREE.QuadraticBezierCurve3(origin, mid, tgt);
-      line.geometry.dispose();
-      line.geometry = new THREE.BufferGeometry().setFromPoints(curve.getPoints(12));
+      const midX = (origin.x + tgt.x) * 0.5 + Math.cos(i * 1.7) * 1.4;
+      const midY = (origin.y + tgt.y) * 0.5 + 1.6 + Math.sin(i * 2.1) * 0.9;
+      const midZ = (origin.z + tgt.z) * 0.5;
+      const attr = line.geometry.getAttribute('position') as THREE.BufferAttribute;
+      for (let s = 0; s < TENDRIL_PTS; s++) {
+        const t = s / (TENDRIL_PTS - 1);
+        const u = 1 - t;
+        const px = u * u * origin.x + 2 * u * t * midX + t * t * tgt.x;
+        const py = u * u * origin.y + 2 * u * t * midY + t * t * tgt.y;
+        const pz = u * u * origin.z + 2 * u * t * midZ + t * t * tgt.z;
+        attr.setXYZ(s, px, py, pz);
+      }
+      attr.needsUpdate = true;
     }
   };
 
@@ -2188,11 +2197,12 @@ export function createCombatSystem(
         e.y += e.vy * dt;
         e.z += e.vz * dt;
 
-        // Enforce solid car collision for police officers & ground enemies so they NEVER phase through cars
+        // Enforce solid car collision with fast scalar AABB early-out before OBB trig
         if (!singularityArenaActive) {
           for (let vi = 0; vi < living.vehicles.length; vi++) {
             const v = living.vehicles[vi];
-            if (v.standby || v.hijacked || Math.abs(v.y - e.y) > 2.8) continue;
+            if (v.standby || v.hijacked) continue;
+            if (Math.abs(v.x - e.x) > 7.5 || Math.abs(v.z - e.z) > 7.5 || Math.abs(v.y - e.y) > 2.8) continue;
             const sep = resolveCopVehicleSeparation(
               e.x,
               e.z,
@@ -2222,71 +2232,73 @@ export function createCombatSystem(
       e.group.rotation.y = e.yaw;
 
       // =====================================================================
-      // HEAVY ARTICULATED BEAST & TROOPER ANIMATIONS (Zero rigid statues!)
+      // HEAVY ARTICULATED BEAST & TROOPER ANIMATIONS (Culled beyond 135m for non-bosses)
       // =====================================================================
-      const rig = e.rig;
-      if (moveAmt > 0.3) {
-        e.walkPhase += dt * (e.isBoss ? 5.8 : 9.5);
-      }
-      const stride = moveAmt > 0.3 ? Math.sin(e.walkPhase) : 0;
-      const windup = e.telegraph !== 'none' ? 1 : 0;
-
-      if (rig.leftLeg && rig.rightLeg) {
-        rig.leftLeg.rotation.x = stride * (e.isBoss ? 0.55 : 0.72);
-        rig.rightLeg.rotation.x = -stride * (e.isBoss ? 0.55 : 0.72);
-      }
-      if (rig.torso && !isAerial) {
-        rig.torso.rotation.x = e.staggerTimer > 0 ? 0.32 : windup ? -0.18 : moveAmt > 0.3 ? 0.12 : 0;
-        rig.torso.rotation.z = stride * (e.isBoss ? 0.08 : 0.04);
-      }
-      if (rig.leftArm && rig.rightArm) {
-        if (e.staggerTimer > 0) {
-          rig.leftArm.rotation.x = 0.25;
-          rig.rightArm.rotation.x = 0.25;
-          rig.leftArm.rotation.z = -0.45;
-          rig.rightArm.rotation.z = 0.45;
-        } else if (windup) {
-          // Dramatic overhead beast cleave / slam windup!
-          const pulse = Math.sin(elapsed * 20) * 0.14;
-          rig.leftArm.rotation.x = -2.35 + pulse;
-          rig.rightArm.rotation.x = -2.45 - pulse;
-          rig.leftArm.rotation.z = -0.35;
-          rig.rightArm.rotation.z = 0.35;
-        } else if (e.kind === 'enforcer') {
-          // Aiming rifle cleanly forward toward Cel!
-          rig.rightArm.rotation.x = -1.35 + (e.muzzleTimer > 0 ? -0.16 : 0);
-          rig.leftArm.rotation.x = -1.15;
-          rig.leftArm.rotation.z = 0.28;
-          rig.rightArm.rotation.z = -0.12;
-        } else {
-          rig.leftArm.rotation.x = -stride * 0.65 - (e.isBoss ? 0.35 : 0.1);
-          rig.rightArm.rotation.x = stride * 0.65 - (e.isBoss ? 0.35 : 0.1);
-          rig.leftArm.rotation.z = e.isBoss ? -0.2 : 0;
-          rig.rightArm.rotation.z = e.isBoss ? 0.2 : 0;
+      if (e.isBoss || distXZ <= 135) {
+        const rig = e.rig;
+        if (moveAmt > 0.3) {
+          e.walkPhase += dt * (e.isBoss ? 5.8 : 9.5);
         }
-      }
-      if (rig.extraArms) {
-        rig.extraArms.forEach((arm, idx) => {
-          arm.rotation.x = -1.2 + Math.sin(elapsed * 6.5 + idx * 2.1) * 0.65;
-          arm.rotation.z = (idx === 0 ? -1 : 1) * (0.4 + Math.cos(elapsed * 5) * 0.25);
-        });
-      }
-      if (rig.wings) {
-        const flap = Math.sin(elapsed * (e.kind === 'boss_leviathan' ? 6.5 : 4.2)) * 0.52;
-        rig.wings[0].rotation.z = flap;
-        if (rig.wings[1]) rig.wings[1].rotation.z = -flap;
-      }
-      if (rig.tailSegs) {
-        rig.tailSegs.forEach((seg, idx) => {
-          seg.position.x = Math.sin(elapsed * 6.2 - idx * 0.75) * (0.35 + idx * 0.22);
-          seg.position.y = Math.cos(elapsed * 4.5 - idx * 0.6) * 0.28;
-        });
-      }
-      if (rig.halo) {
-        rig.halo.rotation.z = elapsed * 2.4;
-      }
-      if (e.shieldMesh && e.shieldMesh.visible) {
-        e.shieldMesh.rotation.y = elapsed * 1.4;
+        const stride = moveAmt > 0.3 ? Math.sin(e.walkPhase) : 0;
+        const windup = e.telegraph !== 'none' ? 1 : 0;
+
+        if (rig.leftLeg && rig.rightLeg) {
+          rig.leftLeg.rotation.x = stride * (e.isBoss ? 0.55 : 0.72);
+          rig.rightLeg.rotation.x = -stride * (e.isBoss ? 0.55 : 0.72);
+        }
+        if (rig.torso && !isAerial) {
+          rig.torso.rotation.x = e.staggerTimer > 0 ? 0.32 : windup ? -0.18 : moveAmt > 0.3 ? 0.12 : 0;
+          rig.torso.rotation.z = stride * (e.isBoss ? 0.08 : 0.04);
+        }
+        if (rig.leftArm && rig.rightArm) {
+          if (e.staggerTimer > 0) {
+            rig.leftArm.rotation.x = 0.25;
+            rig.rightArm.rotation.x = 0.25;
+            rig.leftArm.rotation.z = -0.45;
+            rig.rightArm.rotation.z = 0.45;
+          } else if (windup) {
+            // Dramatic overhead beast cleave / slam windup!
+            const pulse = Math.sin(elapsed * 20) * 0.14;
+            rig.leftArm.rotation.x = -2.35 + pulse;
+            rig.rightArm.rotation.x = -2.45 - pulse;
+            rig.leftArm.rotation.z = -0.35;
+            rig.rightArm.rotation.z = 0.35;
+          } else if (e.kind === 'enforcer') {
+            // Aiming rifle cleanly forward toward Cel!
+            rig.rightArm.rotation.x = -1.35 + (e.muzzleTimer > 0 ? -0.16 : 0);
+            rig.leftArm.rotation.x = -1.15;
+            rig.leftArm.rotation.z = 0.28;
+            rig.rightArm.rotation.z = -0.12;
+          } else {
+            rig.leftArm.rotation.x = -stride * 0.65 - (e.isBoss ? 0.35 : 0.1);
+            rig.rightArm.rotation.x = stride * 0.65 - (e.isBoss ? 0.35 : 0.1);
+            rig.leftArm.rotation.z = e.isBoss ? -0.2 : 0;
+            rig.rightArm.rotation.z = e.isBoss ? 0.2 : 0;
+          }
+        }
+        if (rig.extraArms) {
+          rig.extraArms.forEach((arm, idx) => {
+            arm.rotation.x = -1.2 + Math.sin(elapsed * 6.5 + idx * 2.1) * 0.65;
+            arm.rotation.z = (idx === 0 ? -1 : 1) * (0.4 + Math.cos(elapsed * 5) * 0.25);
+          });
+        }
+        if (rig.wings) {
+          const flap = Math.sin(elapsed * (e.kind === 'boss_leviathan' ? 6.5 : 4.2)) * 0.52;
+          rig.wings[0].rotation.z = flap;
+          if (rig.wings[1]) rig.wings[1].rotation.z = -flap;
+        }
+        if (rig.tailSegs) {
+          rig.tailSegs.forEach((seg, idx) => {
+            seg.position.x = Math.sin(elapsed * 6.2 - idx * 0.75) * (0.35 + idx * 0.22);
+            seg.position.y = Math.cos(elapsed * 4.5 - idx * 0.6) * 0.28;
+          });
+        }
+        if (rig.halo) {
+          rig.halo.rotation.z = elapsed * 2.4;
+        }
+        if (e.shieldMesh && e.shieldMesh.visible) {
+          e.shieldMesh.rotation.y = elapsed * 1.4;
+        }
       }
 
       // Attack Telegraph & Execution (Aggressive multi-burst beasts; neutral 0-star cops hold fire!)

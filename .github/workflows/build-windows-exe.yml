@@ -21,7 +21,7 @@ jobs:
           node-version: '22'
 
       - name: Install dependencies
-        run: npm install --no-audit --no-fund
+        run: npm install --legacy-peer-deps --no-audit --no-fund
 
       - name: Build production web bundle
         run: npm run build
@@ -34,7 +34,7 @@ jobs:
           }
 
       - name: Install Electron & electron-builder on Windows runner
-        run: npm install --no-save --no-audit --no-fund electron electron-builder
+        run: npm install --no-save --legacy-peer-deps --no-audit --no-fund electron electron-builder
 
       - name: Package Portable Windows EXE
         run: npx electron-builder --win portable
