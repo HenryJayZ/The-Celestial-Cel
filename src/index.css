@@ -105,6 +105,12 @@
     0 0 18px rgba(var(--cel-tone), 0.32);
   touch-action: none;
   -webkit-touch-callout: none;
+  /* pointer-events is an inherited property: the HUD container is
+     pointer-events-none, so every control must explicitly opt back in
+     or phone taps fall straight through to the look zone (= punch). */
+  pointer-events: auto;
+  -webkit-user-select: none;
+  user-select: none;
   transition:
     transform 120ms cubic-bezier(0.22, 1, 0.36, 1),
     filter 140ms ease,
@@ -114,8 +120,7 @@
 }
 
 .cel-mobile-btn .cel-mobile-icon,
-.cel-mobile-dpad svg,
-.cel-mobile-stick svg {
+.cel-mobile-dpad svg {
   width: 62%;
   height: 62%;
   filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.65));
@@ -157,24 +162,26 @@
   opacity: 0.32;
 }
 
+/* Minimal movement cluster: one hairline ring, no glow, no gradients. */
 .cel-mobile-dpad {
   position: fixed;
-  width: clamp(124px, 26vw, 156px);
-  height: clamp(124px, 26vw, 156px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: clamp(122px, 25.5vw, 152px);
+  height: clamp(122px, 25.5vw, 152px);
   border-radius: 9999px;
-  background:
-    radial-gradient(120% 120% at 30% 20%, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0) 42%),
-    linear-gradient(165deg, rgba(24, 18, 43, 0.72), rgba(7, 6, 13, 0.88));
-  border: 2px solid rgba(196, 138, 255, 0.35);
-  box-shadow: 0 14px 28px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  background: rgba(9, 11, 18, 0.14);
+  border: 1.5px solid rgba(255, 255, 255, 0.14);
+  box-shadow: none;
   touch-action: none;
 }
 
 .cel-mobile-dpad-ring {
   position: absolute;
-  inset: 12px;
+  inset: 17px;
   border-radius: 9999px;
-  border: 1px dashed rgba(56, 189, 248, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.06);
 }
 
 .cel-mobile-pad-btn {
@@ -186,14 +193,18 @@
   width: clamp(38px, 8.4vw, 47px);
   height: clamp(38px, 8.4vw, 47px);
   border-radius: 9999px;
-  border: 1.5px solid rgba(56, 189, 248, 0.45);
-  background: linear-gradient(165deg, rgba(24, 18, 43, 0.86), rgba(7, 6, 13, 0.94));
-  color: #e9d5ff;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(11, 13, 20, 0.4);
+  color: rgba(255, 255, 255, 0.86);
   font-family: 'JetBrains Mono', ui-monospace, monospace;
   font-size: 8px;
   font-weight: 700;
   letter-spacing: 0.08em;
-  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  box-shadow: none;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    transform 120ms ease;
 }
 
 .cel-mobile-pad-btn.cel-mobile-pad-btn--up {
@@ -224,7 +235,7 @@
   left: 50%;
   top: 50%;
   transform: translate(-50%, -50%);
-  border-color: rgba(255, 61, 92, 0.72);
+  border-color: rgba(255, 255, 255, 0.3);
 }
 
 .cel-mobile-pad-btn.run span {
@@ -232,49 +243,66 @@
 }
 
 .cel-mobile-pad-btn.is-active {
-  filter: brightness(1.24) saturate(1.14);
-  border-color: #fff;
+  background: rgba(255, 255, 255, 0.22);
+  border-color: rgba(255, 255, 255, 0.62);
+}
+
+.cel-mobile-pad-btn.cel-mobile-pad-btn--run.is-active {
+  background: rgba(255, 61, 92, 0.2);
+  border-color: rgba(255, 92, 124, 0.82);
 }
 
 .cel-mobile-btn:active:not(.is-disabled) {
   transform: translate(-50%, -50%) scale(0.94) !important;
 }
 
+/* Minimal analog stick: translucent hairline base, flat opaque knob, no glow.
+   The base is a flex box so the idle knob is exactly centred (the inline
+   transform only offsets it by the drag delta; the floating knob is absolute). */
 .cel-mobile-stick {
   position: fixed;
-  width: clamp(122px, 26vw, 150px);
-  height: clamp(122px, 26vw, 150px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: clamp(118px, 25vw, 146px);
+  height: clamp(118px, 25vw, 146px);
   border-radius: 9999px;
-  border: 2px solid rgba(196, 138, 255, 0.42);
-  background:
-    radial-gradient(120% 120% at 30% 20%, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0) 42%),
-    linear-gradient(165deg, rgba(24, 18, 43, 0.72), rgba(7, 6, 13, 0.9));
-  box-shadow: 0 14px 28px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  border: 1.5px solid rgba(255, 255, 255, 0.2);
+  background: rgba(6, 8, 14, 0.2);
+  box-shadow: none;
+  touch-action: none;
 }
 
 .cel-mobile-stick-guide {
   position: absolute;
   inset: 0;
   margin: auto;
-  opacity: 0.66;
+  width: 26%;
+  height: 26%;
+  opacity: 0.2;
+  filter: none;
+  pointer-events: none;
 }
 
 .cel-mobile-stick-knob {
   position: relative;
-  width: clamp(46px, 10vw, 56px);
-  height: clamp(46px, 10vw, 56px);
+  width: clamp(40px, 8.6vw, 48px);
+  height: clamp(40px, 8.6vw, 48px);
   border-radius: 9999px;
-  border: 2px solid rgba(216, 180, 254, 0.85);
-  background:
-    radial-gradient(120% 120% at 30% 20%, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0) 42%),
-    linear-gradient(165deg, rgba(168, 85, 247, 0.62), rgba(56, 189, 248, 0.36));
-  box-shadow: 0 10px 22px rgba(0, 0, 0, 0.55), 0 0 22px rgba(168, 85, 247, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  background: rgba(242, 244, 252, 0.84);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.38);
   pointer-events: none;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    box-shadow 140ms ease;
 }
 
 .cel-mobile-stick-knob.is-active {
-  border-color: #ffffff;
-  filter: brightness(1.15);
+  border-color: rgba(255, 255, 255, 0.95);
+  background: #ffffff;
+  box-shadow: 0 3px 14px rgba(0, 0, 0, 0.45);
 }
 
 @keyframes celToastIn {

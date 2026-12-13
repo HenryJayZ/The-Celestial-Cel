@@ -7,8 +7,8 @@ android {
         applicationId "HenryJayZ.Celgames.The_Celestial_Cel"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 2612130
-        versionName "2612.13.0"
+        versionCode 2612131
+        versionName "2612.13.1"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

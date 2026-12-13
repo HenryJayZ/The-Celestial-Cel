@@ -3065,12 +3065,24 @@ export function createGameEngine(
     }
   };
 
+  // Android WebView replays a HUD tap as a synthetic mousedown a few hundred ms
+  // later. Without this shield that ghost click runs the melee branch below, so
+  // every button press also threw a punch.
+  let uiTouchShieldUntil = 0;
+  const onTouchStartShield = (e: TouchEvent) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest?.('[data-ui-interactive="true"]')) {
+      uiTouchShieldUntil = performance.now() + 650;
+    }
+  };
+
   const onMouseDown = (e: MouseEvent) => {
     if (e.button >= 3) {
       e.preventDefault();
     }
     if (document.hidden || uiBlocked) return;
     if (phase !== 'playing' || player.photoMode) return;
+    if (performance.now() < uiTouchShieldUntil) return;
     if ((e.target as HTMLElement)?.closest('[data-ui-interactive="true"]')) return;
     sound.unlock();
 
@@ -3195,6 +3207,7 @@ export function createGameEngine(
   window.addEventListener('mousedown', onMouseDown);
   window.addEventListener('mouseup', onMouseUp);
   window.addEventListener('mousemove', onMouseMove);
+  window.addEventListener('touchstart', onTouchStartShield, { passive: true, capture: true });
   window.addEventListener('contextmenu', onContextMenu);
   window.addEventListener('auxclick', onAuxClick);
   window.addEventListener('blur', onBlur);
@@ -7516,6 +7529,7 @@ export function createGameEngine(
       window.removeEventListener('mousedown', onMouseDown);
       window.removeEventListener('mouseup', onMouseUp);
       window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('touchstart', onTouchStartShield, { capture: true });
       window.removeEventListener('contextmenu', onContextMenu);
       window.removeEventListener('auxclick', onAuxClick);
       window.removeEventListener('blur', onBlur);

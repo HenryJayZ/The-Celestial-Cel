@@ -123,7 +123,7 @@ function CelMobileActionButton({
       data-ui-interactive="true"
       aria-label={ariaLabel ?? String(children)}
       disabled={disabled}
-      className={`cel-mobile-btn cel-mobile-btn--${tone} ${active ? 'is-active' : ''} ${disabled ? 'is-disabled' : ''} ${className}`}
+      className={`cel-mobile-btn cel-mobile-btn--${tone} pointer-events-auto ${active ? 'is-active' : ''} ${disabled ? 'is-disabled' : ''} ${className}`}
       style={slotStyle}
     >
       <svg className="cel-mobile-icon" viewBox="0 0 64 64" aria-hidden="true" focusable="false">
@@ -686,6 +686,125 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const parryLbl = formatKeybindLabel(hud.keybinds.parry);
   const tkLbl = formatKeybindLabel(hud.keybinds.telekinesis);
 
+  // Mobile HUD panel scale — mirrors the layout editor's ALL SCALE slider so the
+  // top-left info cards grow and shrink together with the controls.
+  const mobileLayoutScale = (() => {
+    const raw = sanitizeMobileHudLayout(hud.mobileHudLayout).globalScale;
+    return Math.max(0.9, Math.min(1.2, raw));
+  })();
+  // If the movement stick has been dragged into the top-left quadrant, collapse
+  // the mobile vitals card so the two never fight for the same space.
+  const mobileTopLeftCrowded = (() => {
+    if (!showMobileControls) return false;
+    const mv = sanitizeMobileHudLayout(hud.mobileHudLayout).slots.movement;
+    return mv.xPct < 52 && mv.yPct < 48;
+  })();
+
+  /** Cel vitality + vehicle armor card, shared by the desktop and mobile HUD. */
+  const renderCelVitals = (variant: 'desktop' | 'mobile') => {
+    const compact = variant === 'mobile' && mobileTopLeftCrowded;
+    return (
+      <>
+        {/* Prototype 2 Temporary Vehicle Armor Bar */}
+        {hud.isDriving && hud.vehicleMaxHp > 0 && (
+          <div
+            data-vehicle-armor="true"
+            className={`bg-[#0a1624]/92 border border-[#38bdf8]/65 cut-corner-sm px-3 ${compact ? 'py-1.5' : 'py-2'}`}
+          >
+            <div className="flex items-baseline justify-between mb-1">
+              <span className="font-mono-hud text-[9px] sm:text-[10px] tracking-[0.14em] text-[#7dd3fc] uppercase truncate">
+                {hud.vehicleLabel} ARMOR
+              </span>
+              <span className="font-mono-hud text-[11px] font-bold text-white shrink-0">
+                {hud.vehicleHp}/{hud.vehicleMaxHp}
+              </span>
+            </div>
+            <div className="h-2 w-full bg-black/80 overflow-hidden">
+              <div
+                className={`h-full transition-all duration-100 ${
+                  vehHpPct < 28 ? 'bg-[#ff244c]' : vehHpPct < 55 ? 'bg-[#f59e0b]' : 'bg-[#38bdf8]'
+                }`}
+                style={{ width: `${vehHpPct}%` }}
+              />
+            </div>
+            {hud.isPilotingHeli && !compact && (
+              <div className="mt-1.5 flex items-center justify-between font-mono-hud text-[9px] tracking-wider uppercase">
+                <span className="text-[#cbd5e1]">LMB ROCKETS</span>
+                <span className={hud.heliBigMissileCd > 0.05 ? 'text-[#f59e0b]' : 'text-[#38bdf8] font-bold'}>
+                  {hud.heliBigMissileCd > 0.05
+                    ? `BIG MISSILE ${hud.heliBigMissileCd.toFixed(1)}s`
+                    : 'RMB BIG MISSILE READY'}
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className={`villain-panel cut-corner px-3 xl:px-4 ${compact ? 'py-1.5' : 'py-2 xl:py-3'}`}>
+          <div className="flex items-baseline justify-between mb-1">
+            <span className="font-mono-hud text-[9px] sm:text-[10px] tracking-[0.18em] text-[#ff8fa3] uppercase">
+              VITALITY
+            </span>
+            <span className="font-mono-hud text-xs xl:text-sm font-bold text-white">
+              {hud.hp} <span className="text-[#9488ab] text-[10px] xl:text-xs">/ {hud.maxHp}</span>
+            </span>
+          </div>
+          <div className={`relative w-full bg-black/75 overflow-hidden ${compact ? 'h-1.5 mb-1' : 'h-2 xl:h-2.5 mb-2'}`}>
+            <div
+              className="absolute inset-y-0 left-0 bg-[#fb7185]/55 transition-all duration-300"
+              style={{ width: `${ghostPct}%` }}
+            />
+            <div
+              className="absolute inset-y-0 left-0 bg-[#ff244c] transition-all duration-100"
+              style={{ width: `${hpPct}%` }}
+            />
+          </div>
+
+          {/* Speedometer & Altitude / Cosmic Velocity (Bio-Surge removed) */}
+          <div className="flex items-baseline justify-between pt-1.5 border-t border-white/10">
+            {hud.inSpace ? (
+              <>
+                <div>
+                  <span className="font-display font-extrabold text-base xl:text-xl leading-none text-[#7dd3fc] font-mono-hud">
+                    {hud.spaceSpeedLabel || `${hud.speedMph} MPH`}
+                  </span>
+                </div>
+                {!compact && (
+                  <div className="text-right">
+                    <span className="font-mono-hud text-[9px] xl:text-[10px] tracking-wider text-[#c4b5fd] uppercase">
+                      ORBITAL
+                    </span>
+                  </div>
+                )}
+              </>
+            ) : (
+              <>
+                <div>
+                  <span className="font-display font-extrabold text-lg xl:text-2xl leading-none text-white font-mono-hud">
+                    {hud.speedMph}
+                  </span>
+                  <span className="ml-1 font-mono-hud text-[9px] xl:text-[10px] tracking-wider text-[#9d91b5]">
+                    MPH
+                  </span>
+                </div>
+                {!compact && (
+                  <div className="text-right">
+                    <span className="font-display font-bold text-base xl:text-xl leading-none text-[#c4b5fd] font-mono-hud">
+                      {hud.altitudeM}
+                    </span>
+                    <span className="ml-1 font-mono-hud text-[9px] xl:text-[10px] tracking-wider text-[#9d91b5]">
+                      ALT M
+                    </span>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      </>
+    );
+  };
+
   const hpPctNum = Math.max(0, Math.min(100, (hud.hp / Math.max(1, hud.maxHp)) * 100));
   const activeHeldOrMoving = Boolean(hud.hasActiveInput) || hud.speedMph > 1;
   const showVitalsHud = isHudWidgetVisible({
@@ -1018,6 +1137,38 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               {hud.villainArc.title}
             </div>
           </button>
+        )}
+
+        {/* Mobile vitals: kept inside the top-left flex stack, so it always sits
+            below the heat card and above every piece of info text. If the stick
+            has been dragged into the top-left corner the card hops to the
+            top-right instead of fighting it for space. */}
+        {showMobileControls && (
+          <div
+            data-hud-widget="vitals"
+            data-hud-vitals-variant="mobile"
+            data-hud-vitals-anchor={mobileTopLeftCrowded ? 'top-right' : 'top-left'}
+            data-hud-hidden={showVitalsHud ? 'false' : 'true'}
+            className={`transition-opacity duration-500 ${
+              mobileTopLeftCrowded ? 'fixed right-3 top-[78px] w-[150px] z-20' : 'w-[154px]'
+            } ${showVitalsHud ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
+            style={{ zoom: mobileLayoutScale }}
+          >
+            {renderCelVitals('mobile')}
+          </div>
+        )}
+
+        {/* Mobile info text: flows directly beneath the vitals card. */}
+        {showMobileControls && hud.bannerText && (
+          <div
+            data-hud-toast="true"
+            data-hud-toast-variant="mobile"
+            className="cel-toast-in w-[154px] pointer-events-none"
+          >
+            <div className="villain-panel-crimson cut-corner-sm px-2.5 py-1.5 font-mono-hud font-bold tracking-[0.1em] text-[10px] leading-snug text-white uppercase shadow-[0_6px_18px_rgba(0,0,0,0.6)]">
+              {hud.bannerText}
+            </div>
+          </div>
         )}
       </div>
 
@@ -1690,8 +1841,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           );
         })()}
 
-      {/* Top-Left Non-Blocking Notification Toast */}
-      {hud.bannerText && (
+      {/* Top-Left Non-Blocking Notification Toast (desktop — mobile flows it
+          under the vitals card inside the top-left stack) */}
+      {!showMobileControls && hud.bannerText && (
         <div
           data-hud-toast="true"
           className="fixed left-3 sm:left-4 top-[178px] sm:top-[206px] max-w-[270px] pointer-events-none z-20 cel-toast-in"
@@ -1742,110 +1894,19 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       {/* ===================================================================
           BOTTOM-LEFT CLUSTER: Prototype 2 Vehicle Armor + Cel Vitals
           =================================================================== */}
+      {/* Desktop: Cel vitals sit bottom-left. Mobile renders them in the
+          top-left stack instead so the movement stick can never cover them. */}
+      {!showMobileControls && (
       <div
         data-hud-widget="vitals"
         data-hud-hidden={showVitalsHud ? 'false' : 'true'}
         className={`fixed z-20 left-3 sm:left-4 flex flex-col gap-1.5 transition-opacity duration-500 ${
           showVitalsHud ? 'opacity-100' : 'opacity-0 pointer-events-none'
-        } ${
-          showMobileControls
-            ? 'bottom-[228px] sm:bottom-[158px] [@media(max-height:540px)]:bottom-[138px] w-[154px] sm:w-[196px] lg:w-[210px]'
-            : 'bottom-4 w-[196px] xl:w-[248px]'
-        }`}
+        } bottom-4 w-[196px] xl:w-[248px]`}
       >
-        {/* Prototype 2 Temporary Vehicle Armor Bar */}
-        {hud.isDriving && hud.vehicleMaxHp > 0 && (
-          <div
-            data-vehicle-armor="true"
-            className="bg-[#0a1624]/92 border border-[#38bdf8]/65 cut-corner-sm px-3 py-2"
-          >
-            <div className="flex items-baseline justify-between mb-1">
-              <span className="font-mono-hud text-[9px] sm:text-[10px] tracking-[0.14em] text-[#7dd3fc] uppercase truncate">
-                {hud.vehicleLabel} ARMOR
-              </span>
-              <span className="font-mono-hud text-[11px] font-bold text-white shrink-0">
-                {hud.vehicleHp}/{hud.vehicleMaxHp}
-              </span>
-            </div>
-            <div className="h-2 w-full bg-black/80 overflow-hidden">
-              <div
-                className={`h-full transition-all duration-100 ${
-                  vehHpPct < 28 ? 'bg-[#ff244c]' : vehHpPct < 55 ? 'bg-[#f59e0b]' : 'bg-[#38bdf8]'
-                }`}
-                style={{ width: `${vehHpPct}%` }}
-              />
-            </div>
-            {hud.isPilotingHeli && (
-              <div className="mt-1.5 flex items-center justify-between font-mono-hud text-[9px] tracking-wider uppercase">
-                <span className="text-[#cbd5e1]">LMB ROCKETS</span>
-                <span className={hud.heliBigMissileCd > 0.05 ? 'text-[#f59e0b]' : 'text-[#38bdf8] font-bold'}>
-                  {hud.heliBigMissileCd > 0.05
-                    ? `BIG MISSILE ${hud.heliBigMissileCd.toFixed(1)}s`
-                    : 'RMB BIG MISSILE READY'}
-                </span>
-              </div>
-            )}
-          </div>
-        )}
-
-        <div className="villain-panel cut-corner px-3 xl:px-4 py-2 xl:py-3">
-          <div className="flex items-baseline justify-between mb-1">
-            <span className="font-mono-hud text-[9px] sm:text-[10px] tracking-[0.18em] text-[#ff8fa3] uppercase">
-              VITALITY
-            </span>
-            <span className="font-mono-hud text-xs xl:text-sm font-bold text-white">
-              {hud.hp} <span className="text-[#9488ab] text-[10px] xl:text-xs">/ {hud.maxHp}</span>
-            </span>
-          </div>
-          <div className="relative h-2 xl:h-2.5 w-full bg-black/75 overflow-hidden mb-2">
-            <div
-              className="absolute inset-y-0 left-0 bg-[#fb7185]/55 transition-all duration-300"
-              style={{ width: `${ghostPct}%` }}
-            />
-            <div
-              className="absolute inset-y-0 left-0 bg-[#ff244c] transition-all duration-100"
-              style={{ width: `${hpPct}%` }}
-            />
-          </div>
-
-          {/* Speedometer & Altitude / Cosmic Velocity (Bio-Surge removed) */}
-          <div className="flex items-baseline justify-between pt-1.5 border-t border-white/10">
-            {hud.inSpace ? (
-              <>
-                <div>
-                  <span className="font-display font-extrabold text-base xl:text-xl leading-none text-[#7dd3fc] font-mono-hud">
-                    {hud.spaceSpeedLabel || `${hud.speedMph} MPH`}
-                  </span>
-                </div>
-                <div className="text-right">
-                  <span className="font-mono-hud text-[9px] xl:text-[10px] tracking-wider text-[#c4b5fd] uppercase">
-                    ORBITAL
-                  </span>
-                </div>
-              </>
-            ) : (
-              <>
-                <div>
-                  <span className="font-display font-extrabold text-lg xl:text-2xl leading-none text-white font-mono-hud">
-                    {hud.speedMph}
-                  </span>
-                  <span className="ml-1 font-mono-hud text-[9px] xl:text-[10px] tracking-wider text-[#9d91b5]">
-                    MPH
-                  </span>
-                </div>
-                <div className="text-right">
-                  <span className="font-display font-bold text-base xl:text-xl leading-none text-[#c4b5fd] font-mono-hud">
-                    {hud.altitudeM}
-                  </span>
-                  <span className="ml-1 font-mono-hud text-[9px] xl:text-[10px] tracking-wider text-[#9d91b5]">
-                    ALT M
-                  </span>
-                </div>
-              </>
-            )}
-          </div>
-        </div>
+        {renderCelVitals('desktop')}
       </div>
+      )}
 
       {/* ===================================================================
           BOTTOM-CENTER SUPERPOWER DOCK (Hidden on narrow mobile touch mode; locked in vehicles)
@@ -2120,7 +2181,13 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                       layout.movementMode === 'joystick_unlocked' && joyVisual.active && joyVisual.floatCenterY !== undefined
                         ? `${joyVisual.floatCenterY}px`
                         : undefined,
-                    transform: `translate(calc(-50% + ${joyVisual.dx}px), calc(-50% + ${joyVisual.dy}px))`,
+                    // Floating (unlocked) knob is absolutely placed, so it needs the
+                    // -50% centring offset. The idle/locked knob is flex-centred by
+                    // CSS and must only move by the drag delta.
+                    transform:
+                      layout.movementMode === 'joystick_unlocked' && joyVisual.active
+                        ? `translate(calc(-50% + ${joyVisual.dx}px), calc(-50% + ${joyVisual.dy}px))`
+                        : `translate(${joyVisual.dx}px, ${joyVisual.dy}px)`,
                   }}
                 />
               </div>
