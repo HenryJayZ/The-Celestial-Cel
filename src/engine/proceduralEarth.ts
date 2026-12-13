@@ -73,7 +73,7 @@ export interface ProceduralEarthWorld {
   getBiomeAt: (x: number, z: number) => ProceduralEarthBiome;
   damageBuilding: (id: string, amount: number, onCollapse?: (x: number, y: number, z: number) => void) => boolean;
   clearAll: () => void;
-  update: (dt: number, px: number, pz: number) => void;
+  update: (dt: number, px: number, pz: number, frustum?: THREE.Frustum | null) => void;
   dispose: () => void;
 }
 
@@ -680,7 +680,9 @@ export function createProceduralEarth(
     return false;
   };
 
-  const update = (dt: number, px: number, pz: number) => {
+  const _peChunkBox = new THREE.Box3();
+
+  const update = (dt: number, px: number, pz: number, frustum?: THREE.Frustum | null) => {
     if (!active) return;
 
     const pCx = Math.floor(px / CHUNK_SIZE);
@@ -722,8 +724,14 @@ export function createProceduralEarth(
         continue;
       }
 
-      // Animate nearby chunk traffic & pedestrians cleanly
-      if (Math.abs(ch.cx - pCx) <= 2 && Math.abs(ch.cz - pCz) <= 2) {
+      const minX = ch.cx * CHUNK_SIZE;
+      const minZ = ch.cz * CHUNK_SIZE;
+      _peChunkBox.min.set(minX - 8, -45, minZ - 8);
+      _peChunkBox.max.set(minX + CHUNK_SIZE + 8, 340, minZ + CHUNK_SIZE + 8);
+      ch.group.visible = !frustum || frustum.intersectsBox(_peChunkBox);
+
+      // Animate nearby visible chunk traffic & pedestrians cleanly (Sodium frustum-gated)
+      if (ch.group.visible && Math.abs(ch.cx - pCx) <= 2 && Math.abs(ch.cz - pCz) <= 2) {
         for (let i = 0; i < ch.cars.length; i++) {
           const car = ch.cars[i];
           if (car.axis === 'x') {

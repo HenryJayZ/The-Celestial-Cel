@@ -214,6 +214,7 @@ export type HeroAnimState =
   | 'vehicle_enter'
   | 'driving'
   | 'vehicle_exit'
+  | 'car_eject'
   | 'fallen'
   | 'panic_cower';
 
@@ -238,6 +239,9 @@ export interface KeyBindings {
   cameraView: string;
   photoMode: string;
   warp: string;
+  lookBehind: string;
+  vehLookLeft: string;
+  vehLookRight: string;
 }
 
 export const DEFAULT_KEYBINDS: KeyBindings = {
@@ -261,6 +265,9 @@ export const DEFAULT_KEYBINDS: KeyBindings = {
   cameraView: 'KeyV',
   photoMode: 'KeyU',
   warp: 'KeyX',
+  lookBehind: 'CapsLock',
+  vehLookLeft: 'KeyQ',
+  vehLookRight: 'KeyE',
 };
 
 export interface UpgradeState {
@@ -444,6 +451,7 @@ export interface ObjectiveMarkerInfo {
   y: number;
   distance: number;
   label: string;
+  isOffEarth?: boolean;
 }
 
 export interface MinimapBlip {
@@ -573,4 +581,5 @@ export interface HudSnapshot {
   miniTask: MiniTaskHudInfo | null;
   dailyBounties: DailyBountyState;
   hardwareSummary: string;
+  hasActiveInput?: boolean;
 }

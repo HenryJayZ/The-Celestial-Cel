@@ -208,3 +208,77 @@ export function stepAdaptivePerfController(
     state.shadowInterval !== prevShadow
   );
 }
+
+export interface FrustumPlane {
+  nx: number;
+  ny: number;
+  nz: number;
+  d: number;
+}
+
+export interface SodiumEntityLod {
+  visible: boolean;
+  animate: boolean;
+  detailSkipModulo: 1 | 2 | 4;
+}
+
+/**
+ * Pure plane-vs-sphere frustum check matching Three.js Plane (nx*x + ny*y + nz*z + d >= -r).
+ */
+export function isSphereInFrustumPlanes(
+  cx: number,
+  cy: number,
+  cz: number,
+  radius: number,
+  planes: readonly FrustumPlane[],
+): boolean {
+  if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(cz)) return false;
+  const r = Number.isFinite(radius) ? Math.max(0, radius) : 0;
+  for (let i = 0; i < planes.length; i++) {
+    const p = planes[i];
+    if (p.nx * cx + p.ny * cy + p.nz * cz + p.d < -r) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Sodium-inspired culling & simulation throttling:
+ * - Hides objects beyond maxRenderDist or outside the camera frustum.
+ * - Skips skeletal/wheel/rotor animations when off-screen or far away while keeping critical entities alive.
+ */
+export function evaluateSodiumEntityLod(params: {
+  distSq: number;
+  inFrustum: boolean;
+  maxRenderDist: number;
+  maxAnimDist: number;
+  isImportant?: boolean;
+}): SodiumEntityLod {
+  const { distSq, inFrustum, maxRenderDist, maxAnimDist, isImportant = false } = params;
+  const safeDistSq = Number.isFinite(distSq) ? Math.max(0, distSq) : 1e12;
+  const safeRender = Number.isFinite(maxRenderDist) ? Math.max(40, maxRenderDist) : 400;
+  const safeAnim = Number.isFinite(maxAnimDist) ? Math.max(20, maxAnimDist) : 140;
+
+  if (!isImportant && (!inFrustum || safeDistSq > safeRender * safeRender)) {
+    return { visible: false, animate: false, detailSkipModulo: 4 };
+  }
+
+  const animate = isImportant
+    ? safeDistSq <= (safeAnim * 2.5) * (safeAnim * 2.5)
+    : inFrustum && safeDistSq <= safeAnim * safeAnim;
+
+  let detailSkipModulo: 1 | 2 | 4 = 1;
+  if (safeDistSq > 210 * 210) {
+    detailSkipModulo = 4;
+  } else if (safeDistSq > 85 * 85) {
+    detailSkipModulo = 2;
+  }
+
+  return {
+    visible: inFrustum || isImportant,
+    animate,
+    detailSkipModulo,
+  };
+}
+

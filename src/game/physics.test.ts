@@ -16,7 +16,9 @@ import {
   claimDailyBountyReward,
   computeAttackDamage,
   computeBlackHoleGravitationalPull,
+  computeCameraLookOffsetRad,
   computeCosmicHazardDrainPerSec,
+  computeDistantStarBillboardScale,
   computeFlightBuildingSmash,
   computeNotorietyStars,
   computePlanetCutResistance,
@@ -25,13 +27,16 @@ import {
   computeSaveProgressScore,
   computeSpaceRenderDistance,
   computeStarProximityGlare,
+  computeSuperLaserCcCost,
   computeSuperLaserHealthDrain,
   DEFAULT_HUD_ALWAYS_SHOW,
   HUD_WIDGET_IDS,
+  HudWakeTrackState,
   createDefaultSave,
   declutterSpaceLabels,
   evalBridgeProfile,
   evalProceduralEarthBiome,
+  evaluateHudWakeTriggers,
   formatKeybindLabel,
   generateDailyBounties,
   generateInfiniteCosmicSector,
@@ -45,12 +50,21 @@ import {
   isBetterSaveCandidate,
   isHudWidgetVisible,
   isMissionImpossibleDueToDestroyedPlanets,
+  parseGraphicsDistanceInput,
+  resolvePostShadowCelObjective,
+  resolveVehicleBoxDepenetration,
   sanitizeGraphicsSettings,
   sanitizeHudAlwaysShow,
   sanitizeLoadedSave,
   sanitizeMobileHudLayout,
+  shouldEnemyStayAggro,
+  stepVehicleOverWater,
   syncDailyBountiesForDate,
 } from './worldMath.ts';
+import {
+  evaluateSodiumEntityLod,
+  isSphereInFrustumPlanes,
+} from './performanceMath.ts';
 import {
   computeChargedJump,
   computeFallImpact,
@@ -1254,6 +1268,346 @@ test('Sun & black-hole drain rates (3 HP/s normal vs 0.1 HP/s Dark Cel) and plan
   assert.equal(zeroSafe, 1.0);
   assert.equal(nanSafe, 1.0);
 });
+
+test('Held-key HUD wake triggers, distant star brightness scaling, and custom distance textbox parser', () => {
+  const baseTrack: HudWakeTrackState = {
+    hp: 100,
+    vehicleHp: 0,
+    isDriving: false,
+    damageFlash: 0,
+    speedMph: 0,
+    altitudeM: 0,
+    spaceSpeedLabel: '',
+    flightAccelTier: 0,
+    playerX: 0,
+    playerZ: 0,
+    notoriety: 0,
+    planetsDestroyed: 0,
+    darkCelActive: false,
+    combo: 1,
+    activeMissionId: null,
+    missionsCompleted: 0,
+    villainChapter: 1,
+    villainProgress: 0,
+    chaosPoints: 0,
+    district: 'APEX CORE',
+    interiorName: null,
+    earthMode: 'horizon_city',
+    inSpace: false,
+    isFlying: false,
+    isGliding: false,
+    isWallRunning: false,
+    isSwinging: false,
+    isHealing: false,
+    spacePowerMode: 'space',
+    nearestPlanetName: '',
+    nearestPlanetIntegrity: 100,
+    nearestPlanetSliced: false,
+    landedPlanetId: null,
+    spaceHazardRate: 0,
+    laserActive: false,
+    superLaserActive: false,
+    superLaserCharge: 0,
+    chargePct: 0,
+    parryFlash: 0,
+    telekinesisActive: false,
+    tendrilsCd: 0,
+    bioSlamCd: 0,
+    devastatorCd: 0,
+    superLaserCd: 0,
+    laserHeat: 0,
+    hasActiveInput: false,
+  };
+
+  // No changes and idle -> no wakes
+  assert.deepEqual(evaluateHudWakeTriggers(baseTrack, { ...baseTrack }), []);
+
+  // Holding W/Shift accelerates speed & shifts playerX/Z -> wakes vitals + minimap immediately without needing another key
+  const holdingMove = evaluateHudWakeTriggers(baseTrack, {
+    ...baseTrack,
+    speedMph: 28,
+    playerX: 3.4,
+    playerZ: -6.1,
+    hasActiveInput: true,
+  });
+  assert.ok(holdingMove.includes('vitals'));
+  assert.ok(holdingMove.includes('minimap'));
+
+  // Holding Space jump-charge on ground wakes vitals + powers immediately
+  const chargingJump = evaluateHudWakeTriggers(baseTrack, {
+    ...baseTrack,
+    chargePct: 0.42,
+    hasActiveInput: true,
+  });
+  assert.ok(chargingJump.includes('vitals'));
+  assert.ok(chargingJump.includes('powers'));
+
+  // Holding Space sprint/boost in Space wakes vitals + spaceBar
+  const spaceBase: HudWakeTrackState = { ...baseTrack, inSpace: true, spaceSpeedLabel: '1200 KM/S' };
+  const spaceBoost = evaluateHudWakeTriggers(spaceBase, {
+    ...spaceBase,
+    spaceSpeedLabel: '1.4c HYPER-WARP',
+    flightAccelTier: 2,
+    hasActiveInput: true,
+  });
+  assert.ok(spaceBoost.includes('vitals'));
+  assert.ok(spaceBoost.includes('spaceBar'));
+
+  // Distant star billboard scaling keeps Sol blazing even at 25,400m (Pluto) and 180,000m (Galactic)
+  const nearSun = computeDistantStarBillboardScale(900, 760, true, 0.34);
+  const plutoSun = computeDistantStarBillboardScale(25400, 760, true, 0.34);
+  const andromedaSun = computeDistantStarBillboardScale(180000, 760, true, 0.34);
+  assert.ok(plutoSun.spriteScale > nearSun.spriteScale);
+  assert.ok(andromedaSun.spriteScale > plutoSun.spriteScale * 4);
+  assert.ok(plutoSun.opacity > 0.9 && andromedaSun.opacity > 0.9);
+  assert.ok(plutoSun.spriteScale / 25400 > 0.06, 'Sol retains visible angular size from Pluto');
+
+  // Custom graphics distance textbox parser
+  assert.equal(parseGraphicsDistanceInput('15000', 320, 100000, 960), 15000);
+  assert.equal(parseGraphicsDistanceInput('15,000 m', 320, 100000, 960), 15000);
+  assert.equal(parseGraphicsDistanceInput('25km', 320, 100000, 960), 25000);
+  assert.equal(parseGraphicsDistanceInput('2.4k', 320, 100000, 960), 2400);
+  assert.equal(parseGraphicsDistanceInput('999999', 320, 100000, 960), 100000);
+  assert.equal(parseGraphicsDistanceInput('10', 320, 100000, 960), 320);
+  assert.equal(parseGraphicsDistanceInput('abc', 320, 100000, 2400), 2400);
+  assert.equal(parseGraphicsDistanceInput('', 200, 10000, 1400), 1400);
+});
+
+test('Super Alt -7 CC/ms cost, Q/E/CapsLock camera look, vehicle depenetration, water sinking, and 0-star police', () => {
+  // 1. Super Alt drains 7 CC per millisecond (7,000/s) and locks at 0 CC
+  const step1 = computeSuperLaserCcCost(1000, 0.05, 0); // 50ms -> 350 CC
+  assert.equal(step1.deducted, 350);
+  assert.equal(step1.nextCc, 650);
+  assert.equal(step1.depleted, false);
+
+  const subMs = computeSuperLaserCcCost(100, 0.0005, 0); // 0.5ms -> 3.5 CC -> deducts 3, carries 0.5
+  assert.equal(subMs.deducted, 3);
+  assert.ok(Math.abs(subMs.nextFrac - 0.5) < 1e-6);
+  const subMs2 = computeSuperLaserCcCost(subMs.nextCc, 0.0005, subMs.nextFrac); // 3.5 + 0.5 = 4 CC
+  assert.equal(subMs2.deducted, 4);
+
+  const empty = computeSuperLaserCcCost(0, 0.016, 0.5);
+  assert.equal(empty.deducted, 0);
+  assert.equal(empty.nextCc, 0);
+  assert.equal(empty.depleted, true);
+
+  // 2. Camera look offsets: Q (+90°), E (-90°), Q+E (180°), CapsLock on foot (180°)
+  assert.equal(computeCameraLookOffsetRad({ inVehicle: true, leftHeld: true, rightHeld: false, lookBehindHeld: false }), Math.PI * 0.5);
+  assert.equal(computeCameraLookOffsetRad({ inVehicle: true, leftHeld: false, rightHeld: true, lookBehindHeld: false }), -Math.PI * 0.5);
+  assert.equal(computeCameraLookOffsetRad({ inVehicle: true, leftHeld: true, rightHeld: true, lookBehindHeld: false }), Math.PI);
+  assert.equal(computeCameraLookOffsetRad({ inVehicle: false, leftHeld: true, rightHeld: false, lookBehindHeld: false }), 0);
+  assert.equal(computeCameraLookOffsetRad({ inVehicle: false, leftHeld: false, rightHeld: false, lookBehindHeld: true }), Math.PI);
+
+  // Keybind sanitization preserves new vehicle look & CapsLock binds
+  const savedKeys = sanitizeLoadedSave({
+    keybinds: { lookBehind: 'KeyB', vehLookLeft: 'KeyZ', vehLookRight: 'KeyC' } as any,
+  });
+  assert.equal(savedKeys.keybinds.lookBehind, 'KeyB');
+  assert.equal(savedKeys.keybinds.vehLookLeft, 'KeyZ');
+  assert.equal(savedKeys.keybinds.vehLookRight, 'KeyC');
+  const defaultKeys = sanitizeLoadedSave({});
+  assert.equal(defaultKeys.keybinds.lookBehind, 'CapsLock');
+  assert.equal(defaultKeys.keybinds.vehLookLeft, 'KeyQ');
+  assert.equal(defaultKeys.keybinds.vehLookRight, 'KeyE');
+
+  // 3. Car AABB depenetration + tangent slide prevents getting stuck on slight wall bumps
+  const wallBox = [{ minX: 10, maxX: 20, minY: 0, maxY: 18, minZ: -10, maxZ: 10, tag: 'building' }];
+  // Car slightly overlapping wall at x=9.1 (with radius 1.45 -> padded minX=8.55), angled into wall (+dx=+0.3, +dz=+0.5)
+  const slideRes = resolveVehicleBoxDepenetration(9.1, 2.0, 0.3, 0.5, 0.2, 2.2, 1.45, wallBox);
+  assert.equal(slideRes.pushed, true);
+  assert.ok(slideRes.x < 8.55, `Expected pushed outside padded minX=8.55, got ${slideRes.x}`);
+  assert.equal(slideRes.stepDx, 0, 'Inward X velocity clipped');
+  assert.ok(Math.abs(slideRes.stepDz - 0.5) < 1e-6, 'Parallel Z slide preserved cleanly');
+
+  // 4. Water sinking for cars and helicopters
+  const carSink = stepVehicleOverWater({
+    y: -1.9,
+    vy: 0,
+    speed: 12,
+    isOnLand: false,
+    oceanY: -1.3,
+    dt: 0.1,
+    isHeli: false,
+  });
+  assert.equal(carSink.inWater, true);
+  assert.ok(carSink.y < -1.9);
+  assert.equal(carSink.shouldEject, true);
+  assert.equal(carSink.submerged, true);
+
+  const heliHoverHigh = stepVehicleOverWater({
+    y: 25,
+    vy: 0,
+    speed: 20,
+    isOnLand: false,
+    oceanY: -1.3,
+    dt: 0.1,
+    isHeli: true,
+  });
+  assert.equal(heliHoverHigh.inWater, false);
+  assert.equal(heliHoverHigh.shouldEject, false);
+
+  const heliSplash = stepVehicleOverWater({
+    y: -1.1,
+    vy: -2,
+    speed: 14,
+    isOnLand: false,
+    oceanY: -1.3,
+    dt: 0.1,
+    isHeli: true,
+  });
+  assert.equal(heliSplash.inWater, true);
+  assert.equal(heliSplash.shouldEject, true);
+
+  // 5. Police disengage at 0 wanted stars; bosses stay aggro
+  assert.equal(shouldEnemyStayAggro({ aggroed: true, notoriety: 0, isBoss: false, hasMissionId: false }), false);
+  assert.equal(shouldEnemyStayAggro({ aggroed: true, notoriety: 1, isBoss: false, hasMissionId: false }), true);
+  assert.equal(shouldEnemyStayAggro({ aggroed: true, notoriety: 0, isBoss: true, hasMissionId: false }), true);
+});
+
+test('Post-Shadow-Cel multi-stage waypoints (Blue off-Earth, Orange Horizon City) and Sodium frustum culling', () => {
+  const spaceBodies = [
+    { id: 'earth', name: 'EARTH', category: 'planet', x: 0, y: 0, z: 0, sliced: false, shattered: false, isLandable: false },
+    { id: 'moon', name: 'THE MOON', category: 'moon', x: 1800, y: 200, z: -2200, sliced: false, shattered: false, isLandable: true },
+    { id: 'singularity', name: "CEL'S SINGULARITY", category: 'blackhole', x: 0, y: 1200, z: -15000, sliced: false, shattered: false, isLandable: false },
+  ];
+  const ch1 = SHADOW_CEL_MISSIONS[0]; // vm_01 slice Moon
+  const ch45 = SHADOW_CEL_MISSIONS[44]; // vm_45_singularity
+
+  // Earth Horizon story active -> Orange (isOffEarth: false)
+  const storyObj = resolvePostShadowCelObjective({
+    earthMode: 'horizon_city',
+    inSpace: false,
+    landedPlanetId: null,
+    singularityArenaActive: false,
+    playerX: 10,
+    playerZ: 10,
+    activeEarthMission: { title: 'CH.1 · TITAN BREAKER', spawnX: 120, spawnZ: -90 },
+    villainArcActive: false,
+    villainChapterDef: null,
+    spaceBodies,
+    nearestHostilePos: null,
+    nearestIntactBuildingPos: null,
+    singularityBossPos: null,
+  });
+  assert.equal(storyObj.active, true);
+  assert.equal(storyObj.isOffEarth, false);
+
+  // Story mission while player is outside Horizon City (Procedural Earth) -> Blue (isOffEarth: true)
+  const storyFromProc = resolvePostShadowCelObjective({
+    earthMode: 'procedural_earth',
+    inSpace: false,
+    landedPlanetId: null,
+    singularityArenaActive: false,
+    playerX: 4000,
+    playerZ: 0,
+    activeEarthMission: { title: 'CH.1 · TITAN BREAKER', spawnX: 120, spawnZ: -90 },
+    villainArcActive: false,
+    villainChapterDef: null,
+    spaceBodies,
+    nearestHostilePos: null,
+    nearestIntactBuildingPos: null,
+    singularityBossPos: null,
+  });
+  assert.equal(storyFromProc.isOffEarth, true);
+
+  // Post-Shadow-Cel Ch.1 on Earth -> points skyward to Space (Blue)
+  const vcEarthToSpace = resolvePostShadowCelObjective({
+    earthMode: 'horizon_city',
+    inSpace: false,
+    landedPlanetId: null,
+    singularityArenaActive: false,
+    playerX: 25,
+    playerZ: -40,
+    activeEarthMission: null,
+    villainArcActive: true,
+    villainChapterDef: ch1,
+    spaceBodies,
+    nearestHostilePos: null,
+    nearestIntactBuildingPos: null,
+    singularityBossPos: null,
+  });
+  assert.equal(vcEarthToSpace.isOffEarth, true);
+  assert.ok(vcEarthToSpace.y > 500);
+  assert.match(vcEarthToSpace.label, /SPACE/i);
+
+  // Post-Shadow-Cel Ch.1 in Space -> points directly to THE MOON (Blue)
+  const vcSpaceToMoon = resolvePostShadowCelObjective({
+    earthMode: 'horizon_city',
+    inSpace: true,
+    landedPlanetId: null,
+    singularityArenaActive: false,
+    playerX: 0,
+    playerZ: 0,
+    activeEarthMission: null,
+    villainArcActive: true,
+    villainChapterDef: ch1,
+    spaceBodies,
+    nearestHostilePos: null,
+    nearestIntactBuildingPos: null,
+    singularityBossPos: null,
+  });
+  assert.equal(vcSpaceToMoon.isOffEarth, true);
+  assert.equal(vcSpaceToMoon.spaceBodyId, 'moon');
+  assert.equal(vcSpaceToMoon.x, 1800);
+
+  // Post-Shadow-Cel Ch.45 inside Singularity Arena -> points to Singularity Boss (Blue)
+  const vcSingularity = resolvePostShadowCelObjective({
+    earthMode: 'horizon_city',
+    inSpace: true,
+    landedPlanetId: null,
+    singularityArenaActive: true,
+    playerX: 0,
+    playerZ: 50,
+    activeEarthMission: null,
+    villainArcActive: true,
+    villainChapterDef: ch45,
+    spaceBodies,
+    nearestHostilePos: null,
+    nearestIntactBuildingPos: null,
+    singularityBossPos: { x: 12, y: 14, z: -20 },
+  });
+  assert.equal(vcSingularity.isOffEarth, true);
+  assert.equal(vcSingularity.x, 12);
+  assert.equal(vcSingularity.z, -20);
+
+  // Sodium culling & LOD helpers
+  const frontHalfSpace = [{ nx: 0, ny: 0, nz: -1, d: 0 }]; // z <= radius visible
+  assert.equal(isSphereInFrustumPlanes(0, 0, -50, 2, frontHalfSpace), true);
+  assert.equal(isSphereInFrustumPlanes(0, 0, 15, 2, frontHalfSpace), false);
+
+  const offscreenStreetCar = evaluateSodiumEntityLod({
+    distSq: 40 * 40,
+    inFrustum: false,
+    maxRenderDist: 420,
+    maxAnimDist: 140,
+    isImportant: false,
+  });
+  assert.equal(offscreenStreetCar.visible, false);
+  assert.equal(offscreenStreetCar.animate, false);
+
+  const farVisibleCar = evaluateSodiumEntityLod({
+    distSq: 260 * 260,
+    inFrustum: true,
+    maxRenderDist: 420,
+    maxAnimDist: 140,
+    isImportant: false,
+  });
+  assert.equal(farVisibleCar.visible, true);
+  assert.equal(farVisibleCar.animate, false);
+  assert.equal(farVisibleCar.detailSkipModulo, 4);
+
+  const importantBoss = evaluateSodiumEntityLod({
+    distSq: 100 * 100,
+    inFrustum: false,
+    maxRenderDist: 420,
+    maxAnimDist: 140,
+    isImportant: true,
+  });
+  assert.equal(importantBoss.visible, true);
+  assert.equal(importantBoss.animate, true);
+});
+
+
 
 
 

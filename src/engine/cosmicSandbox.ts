@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { PlanetaryOpticsSpec, SpacePlanetLabel, SpaceWaypoint } from '../game/types';
 import {
   computeBlackHoleGravitationalPull,
+  computeDistantStarBillboardScale,
   computePlanetCutResistance,
   computeStarProximityGlare,
   COSMIC_SECTOR_SIZE,
@@ -55,6 +56,7 @@ export interface CosmicBody {
   starDirUniform?: { value: THREE.Vector3 };
   gasTimeUniform?: { value: number };
   ownedMaterials?: THREE.Material[];
+  flareSprite?: THREE.Sprite;
 }
 
 interface InteractiveStar {
@@ -65,6 +67,7 @@ interface InteractiveStar {
   seed: number;
   spawnedPlanets: boolean;
   mesh: THREE.Mesh;
+  flareSprite?: THREE.Sprite;
 }
 
 interface OrbitingSatellite {
@@ -190,7 +193,7 @@ export interface CosmicSandbox {
   restoreAllPlanets: () => void;
   getDestroyedBodyIds: () => string[];
   getProjectedLabels: (camera: THREE.Camera, width: number, height: number, playerPos: THREE.Vector3) => SpacePlanetLabel[];
-  update: (dt: number, elapsed: number, playerPos?: THREE.Vector3) => void;
+  update: (dt: number, elapsed: number, playerPos?: THREE.Vector3, frustum?: THREE.Frustum | null) => void;
   dispose: () => void;
 }
 
@@ -695,6 +698,46 @@ function createOrbitLoop(
   return new THREE.LineLoop(geo, mat);
 }
 
+function createStarFlareTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const half = size / 2;
+
+  const coreGrad = ctx.createRadialGradient(half, half, 0, half, half, half);
+  coreGrad.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+  coreGrad.addColorStop(0.11, 'rgba(255, 250, 232, 0.96)');
+  coreGrad.addColorStop(0.28, 'rgba(255, 230, 175, 0.56)');
+  coreGrad.addColorStop(0.55, 'rgba(255, 195, 110, 0.16)');
+  coreGrad.addColorStop(1.0, 'rgba(255, 160, 80, 0.0)');
+  ctx.fillStyle = coreGrad;
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle 4-point optical diffraction rays so distant stars sparkle clearly in deep space
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const hRay = ctx.createLinearGradient(0, half, size, half);
+  hRay.addColorStop(0, 'rgba(255,255,255,0)');
+  hRay.addColorStop(0.5, 'rgba(255,250,235,0.42)');
+  hRay.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = hRay;
+  ctx.fillRect(4, half - 1.5, size - 8, 3);
+
+  const vRay = ctx.createLinearGradient(half, 0, half, size);
+  vRay.addColorStop(0, 'rgba(255,255,255,0)');
+  vRay.addColorStop(0.5, 'rgba(255,250,235,0.42)');
+  vRay.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = vRay;
+  ctx.fillRect(half - 1.5, 4, 3, size - 8);
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 // =========================================================================
 // MAIN COSMIC SANDBOX FACTORY
 // =========================================================================
@@ -723,6 +766,7 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
   const ioTex = createPlanetTexture('io');
   const pyrosTex = createPlanetTexture('pyros');
   const cryoTex = createPlanetTexture('cryo');
+  const starFlareTex = createStarFlareTexture();
 
   const solarMat = createSolarShaderMaterial(0xfff4c9, 0xff5a08);
   const blueStarMat = createSolarShaderMaterial(0xe0f2fe, 0x0284c7);
@@ -747,6 +791,7 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
   let maxViewDistance = 120000;
   let showOrbitLines = true;
   let optimizedDestruction = false;
+  let lastBloomIntensity = 0.34;
   let onDestructionEvent: ((ev: CosmicDestructionEvent) => void) | null = null;
   const shatteredIds = new Set<string>();
 
@@ -1104,18 +1149,44 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
     group.position.copy(initPos);
 
     const mesh = new THREE.Mesh(new THREE.SphereGeometry(cfg.radius, 32, 24), cfg.mat);
+    const coronaMat = new THREE.MeshBasicMaterial({
+      color: cfg.coronaHex,
+      transparent: true,
+      opacity: 0.24,
+      side: THREE.BackSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+    });
     const corona = new THREE.Mesh(
       new THREE.SphereGeometry(cfg.radius * 1.24, 24, 18),
-      new THREE.MeshBasicMaterial({
-        color: cfg.coronaHex,
-        transparent: true,
-        opacity: 0.24,
-        side: THREE.BackSide,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      }),
+      coronaMat,
     );
-    group.add(mesh, corona);
+    const flareColor = new THREE.Color(cfg.baseHex).lerp(new THREE.Color(cfg.coronaHex), 0.28);
+    if (cfg.id === 'sun') {
+      flareColor.lerp(new THREE.Color(0xffffff), 0.36);
+    }
+    const flareMat = new THREE.SpriteMaterial({
+      map: starFlareTex,
+      color: flareColor,
+      transparent: true,
+      opacity: cfg.id === 'sun' ? 0.9 : 0.78,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+    });
+    const flareSprite = new THREE.Sprite(flareMat);
+    const initScale = computeDistantStarBillboardScale(
+      cfg.radius * 4,
+      cfg.radius,
+      cfg.id === 'sun',
+      lastBloomIntensity,
+    ).spriteScale;
+    flareSprite.scale.setScalar(initScale);
+    flareSprite.frustumCulled = false;
+    flareSprite.renderOrder = 2;
+
+    group.add(mesh, corona, flareSprite);
     root.add(group);
 
     let orbitLine: THREE.LineLoop | undefined;
@@ -1157,6 +1228,8 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
       orbitAngle,
       orbitSpeed: cfg.orbitSpeed ?? 0,
       orbitLine,
+      ownedMaterials: [coronaMat, flareMat],
+      flareSprite,
     };
     bodies.push(body);
     return body;
@@ -1359,10 +1432,27 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
       const col = colors[i % colors.length];
       const mesh = new THREE.Mesh(
         starGeo,
-        new THREE.MeshBasicMaterial({ color: col }),
+        new THREE.MeshBasicMaterial({ color: col, fog: false }),
       );
       mesh.position.copy(pos);
-      root.add(mesh);
+      const flareSprite = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: starFlareTex,
+          color: col,
+          transparent: true,
+          opacity: 0.82,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          fog: false,
+        }),
+      );
+      flareSprite.position.copy(pos);
+      flareSprite.scale.setScalar(
+        computeDistantStarBillboardScale(dist, 240, false, lastBloomIntensity).spriteScale,
+      );
+      flareSprite.frustumCulled = false;
+      flareSprite.renderOrder = 2;
+      root.add(mesh, flareSprite);
       interactiveStars.push({
         id: `star_${i + 1}`,
         name: `KEPLER-${110 + i * 7} STAR`,
@@ -1371,6 +1461,7 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
         seed: i + 1,
         spawnedPlanets: false,
         mesh,
+        flareSprite,
       });
     }
 
@@ -1423,7 +1514,14 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
     }
     for (const s of satellites) root.remove(s.group);
     satellites.length = 0;
-    for (const is of interactiveStars) root.remove(is.mesh);
+    for (const is of interactiveStars) {
+      root.remove(is.mesh);
+      (is.mesh.material as THREE.Material).dispose();
+      if (is.flareSprite) {
+        root.remove(is.flareSprite);
+        (is.flareSprite.material as THREE.Material).dispose();
+      }
+    }
     interactiveStars.length = 0;
     if (asteroidBeltMesh) {
       root.remove(asteroidBeltMesh);
@@ -2293,6 +2391,7 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
       baseHex: st.colorHex,
     });
     st.mesh.visible = false;
+    if (st.flareSprite) st.flareSprite.visible = false;
 
     const texChoices = [pyrosTex, cryoTex, marsTex, earthTex, venusTex, neptuneTex];
     const count = 2 + (st.seed % 2);
@@ -3082,6 +3181,7 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
     playerPos: THREE.Vector3,
     bloomIntensity: number,
   ): { bloomBoost: number; exposureBoost: number } => {
+    lastBloomIntensity = Number.isFinite(bloomIntensity) ? Math.max(0, bloomIntensity) : 0;
     let bestGlare = 0;
     let bestBloomBoost = 0;
     let bestExposureBoost = 0;
@@ -3336,20 +3436,23 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
   };
 
   const _beltDum = new THREE.Object3D();
-  const update = (dt: number, elapsed: number, playerPos?: THREE.Vector3) => {
+  const _csCullSphere = new THREE.Sphere();
+  const _csCullCenter = new THREE.Vector3();
+  let _cosmicFrameTick = 0;
+
+  const update = (dt: number, elapsed: number, playerPos?: THREE.Vector3, frustum?: THREE.Frustum | null) => {
     if (!root.visible) return;
+    _cosmicFrameTick = (_cosmicFrameTick + 1) & 1023;
     solarMat.uniforms.uTime.value = elapsed;
     blueStarMat.uniforms.uTime.value = elapsed;
     goldStarMat.uniforms.uTime.value = elapsed;
     accretionMat.uniforms.uTime.value = elapsed;
     ultraAccretionMat.uniforms.uTime.value = elapsed;
 
-    // 1. Advance Keplerian orbits + parent-following orbit lines + spin + per-body host-star terminator direction
+    // 1. Advance Keplerian orbits + Sodium frustum/distance visibility + spin + terminator direction
+    const maxVisDistSq = maxViewDistance * maxViewDistance;
     for (const b of bodies) {
       if (b.shattered) continue;
-      if (!b.sliced && b.mesh) {
-        b.mesh.rotation.y += b.spinRate * dt;
-      }
 
       if (b.orbitA > 0 && !b.tkDetached) {
         b.orbitAngle += b.orbitSpeed * dt;
@@ -3362,16 +3465,46 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
         b.group.position.copy(b.pos);
       }
 
-      if (b.gasTimeUniform) {
-        b.gasTimeUniform.value = elapsed;
+      const distSq = playerPos ? b.pos.distanceToSquared(playerPos) : 0;
+      const inFrustum =
+        !frustum ||
+        b.kind === 'star' ||
+        b.id === 'earth' ||
+        b.kind === 'blackhole' ||
+        frustum.intersectsSphere(_csCullSphere.set(_csCullCenter.set(b.pos.x, b.pos.y, b.pos.z), b.radius * 1.45 + 140));
+      const isVisible =
+        b.kind === 'star' || b.id === 'earth' || b.kind === 'blackhole' || (inFrustum && distSq <= maxVisDistSq);
+      b.group.visible = isVisible;
+
+      if (!b.sliced && b.mesh && (isVisible || distSq < 6000 * 6000)) {
+        b.mesh.rotation.y += b.spinRate * dt;
       }
-      if (b.starDirUniform) {
-        getHostStarPos(b, _hostStarTmp);
-        b.starDirUniform.value.copy(_hostStarTmp).sub(b.pos);
-        if (b.starDirUniform.value.lengthSq() < 1e-6) {
-          b.starDirUniform.value.set(-1, 0, 0);
-        } else {
-          b.starDirUniform.value.normalize();
+
+      if (b.kind === 'star' && b.flareSprite) {
+        const starDist = playerPos ? Math.sqrt(distSq) : Math.max(b.radius * 4, 24000);
+        const flare = computeDistantStarBillboardScale(
+          starDist,
+          b.radius,
+          b.id === 'sun',
+          lastBloomIntensity,
+        );
+        const pulse = 1 + Math.sin(elapsed * 2.1 + b.pos.x * 0.001) * 0.035;
+        b.flareSprite.scale.setScalar(flare.spriteScale * pulse);
+        (b.flareSprite.material as THREE.SpriteMaterial).opacity = flare.opacity;
+      }
+
+      if (isVisible || distSq < 8000 * 8000) {
+        if (b.gasTimeUniform) {
+          b.gasTimeUniform.value = elapsed;
+        }
+        if (b.starDirUniform) {
+          getHostStarPos(b, _hostStarTmp);
+          b.starDirUniform.value.copy(_hostStarTmp).sub(b.pos);
+          if (b.starDirUniform.value.lengthSq() < 1e-6) {
+            b.starDirUniform.value.set(-1, 0, 0);
+          } else {
+            b.starDirUniform.value.normalize();
+          }
         }
       }
 
@@ -3459,6 +3592,13 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
         if (sm.uniforms.uTime) sm.uniforms.uTime.value = elapsed;
       }
     }
+    for (const st of interactiveStars) {
+      if (st.spawnedPlanets || !st.flareSprite) continue;
+      const dist = playerPos ? st.pos.distanceTo(playerPos) : 120000;
+      const flare = computeDistantStarBillboardScale(dist, 240, false, lastBloomIntensity);
+      st.flareSprite.scale.setScalar(flare.spriteScale);
+      (st.flareSprite.material as THREE.SpriteMaterial).opacity = flare.opacity;
+    }
 
     // 2. Orbit Earth Satellites / ISS cleanly around Earth's live position
     const earth = getBodyById('earth');
@@ -3492,11 +3632,12 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
       }
       asteroidBeltMesh.instanceMatrix.needsUpdate = true;
     }
-    if (kuiperBeltMesh && kuiperOrbitData) {
+    if (kuiperBeltMesh && kuiperOrbitData && (_cosmicFrameTick & 1) === 0) {
+      const effBeltDt = dt * 2;
       const cnt = kuiperBeltMesh.count;
       for (let i = 0; i < cnt; i++) {
         const a = kuiperOrbitData[i * 5];
-        let ang = kuiperOrbitData[i * 5 + 1] + kuiperOrbitData[i * 5 + 2] * dt;
+        let ang = kuiperOrbitData[i * 5 + 1] + kuiperOrbitData[i * 5 + 2] * effBeltDt;
         if (ang > Math.PI * 2) ang -= Math.PI * 2;
         kuiperOrbitData[i * 5 + 1] = ang;
         const yOff = kuiperOrbitData[i * 5 + 3];
@@ -3675,6 +3816,11 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
           for (const m of b.ownedMaterials) m.dispose();
         }
       }
+      for (const is of interactiveStars) {
+        (is.mesh.material as THREE.Material).dispose();
+        if (is.flareSprite) (is.flareSprite.material as THREE.Material).dispose();
+      }
+      starFlareTex.dispose();
       moltenCoreTex.dispose();
       saturnRingTex.dispose();
       uranusRingTex.dispose();

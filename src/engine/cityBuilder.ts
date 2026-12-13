@@ -154,6 +154,7 @@ export interface CityWorld {
     onDebrisBurst: (x: number, y: number, z: number, count: number, color: number, explosive?: boolean) => void,
     focusX?: number,
     focusZ?: number,
+    frustum?: THREE.Frustum | null,
   ) => void;
   dispose: () => void;
 }
@@ -4420,28 +4421,40 @@ export function buildCityWorld(
     return empty;
   };
 
+  let birdAnimTick = 0;
+  const _cityCullSphere = new THREE.Sphere();
+  const _cityCullCenter = new THREE.Vector3();
+
   const update = (
     dt: number,
     elapsed: number,
     onDebrisBurst: (x: number, y: number, z: number, count: number, color: number, explosive?: boolean) => void,
     focusX?: number,
     focusZ?: number,
+    frustum?: THREE.Frustum | null,
   ) => {
     tunnelRingMat.opacity = 0.24 + Math.sin(elapsed * 3.2) * 0.12;
 
-    for (let i = 0; i < birdCount; i++) {
-      const o = birdOrbits[i];
-      const a = o.phase + elapsed * o.speed;
-      const bx = o.cx + Math.cos(a) * o.r;
-      const bz = o.cz + Math.sin(a) * o.r;
-      const by = o.y + Math.sin(elapsed * 2.2 + i) * 1.4;
-      dummy.position.set(bx, by, bz);
-      dummy.rotation.set(0, -a, Math.sin(elapsed * 12 + i) * 0.35);
-      dummy.scale.set(1.4, 0.35, 1.0);
-      dummy.updateMatrix();
-      birdInst.setMatrixAt(i, dummy.matrix);
+    birdAnimTick = (birdAnimTick + 1) & 1;
+    if (birdAnimTick === 0) {
+      for (let i = 0; i < birdCount; i++) {
+        const o = birdOrbits[i];
+        const a = o.phase + elapsed * o.speed;
+        const bx = o.cx + Math.cos(a) * o.r;
+        const bz = o.cz + Math.sin(a) * o.r;
+        const by = o.y + Math.sin(elapsed * 2.2 + i) * 1.4;
+        if (frustum && !frustum.intersectsSphere(_cityCullSphere.set(_cityCullCenter.set(bx, by, bz), 3.0))) {
+          dummy.scale.set(0, 0, 0);
+        } else {
+          dummy.position.set(bx, by, bz);
+          dummy.rotation.set(0, -a, Math.sin(elapsed * 12 + i) * 0.35);
+          dummy.scale.set(1.4, 0.35, 1.0);
+        }
+        dummy.updateMatrix();
+        birdInst.setMatrixAt(i, dummy.matrix);
+      }
+      birdInst.instanceMatrix.needsUpdate = true;
     }
-    birdInst.instanceMatrix.needsUpdate = true;
 
     const hasFocus = focusX !== undefined && focusZ !== undefined;
     if (hasFocus) {
@@ -4460,11 +4473,14 @@ export function buildCityWorld(
         }
       }
     }
-    // Lightweight core crystal hover animation (only a handful of active cores)
+    // Lightweight core crystal hover animation (only visible cores inside frustum)
     for (let di = 0; di < destructibles.length; di++) {
       const prop = destructibles[di];
       if (prop.destroyed || prop.kind !== 'core') continue;
-      if (!hasFocus || (prop.x - focusX!) * (prop.x - focusX!) + (prop.z - focusZ!) * (prop.z - focusZ!) < 116 * 116) {
+      if (
+        (!hasFocus || (prop.x - focusX!) * (prop.x - focusX!) + (prop.z - focusZ!) * (prop.z - focusZ!) < 116 * 116) &&
+        (!frustum || frustum.intersectsSphere(_cityCullSphere.set(_cityCullCenter.set(prop.x, prop.y, prop.z), 3.0)))
+      ) {
         prop.mesh.rotation.y = elapsed * 2.2;
         prop.mesh.position.y = 2.7 + Math.sin(elapsed * 3.4) * 0.25;
       }

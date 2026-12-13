@@ -27,6 +27,7 @@ import {
   getUpgradeCost,
   isMissionImpossibleDueToDestroyedPlanets,
   LIMIT_BREAK_COST,
+  parseGraphicsDistanceInput,
   SHADOW_CEL_MISSIONS,
   UPGRADE_CAP_STEP,
 } from '../game/worldMath';
@@ -176,7 +177,7 @@ export const PauseOutcomeModal: React.FC<PauseOutcomeModalProps> = ({
                 TITLE SCREEN
               </button>
             </>
-            )}
+          )}
           </div>
         </div>
       </div>
@@ -1029,7 +1030,7 @@ const RES_SCALES: Array<{ val: number; label: string }> = [
   { val: 1.25, label: '125%' },
 ];
 
-const KEY_LABELS: Array<{ key: keyof KeyBindings; label: string }> = [
+const KEY_LABELS: Array<{ key: keyof KeyBindings; label: string; group?: 'vehicle' }> = [
   { key: 'forward', label: 'Move Forward' },
   { key: 'backward', label: 'Move Backward' },
   { key: 'left', label: 'Strafe Left' },
@@ -1038,7 +1039,7 @@ const KEY_LABELS: Array<{ key: keyof KeyBindings; label: string }> = [
   { key: 'sprint', label: 'Sprint / Supersonic Boost' },
   { key: 'flight', label: 'Toggle Superman Flight' },
   { key: 'laserEyes', label: 'Twin Laser Eyes (Hold)' },
-  { key: 'superLaser', label: 'Super Beam (Hold Alt — 1.1% HP/s)' },
+  { key: 'superLaser', label: 'Super Beam (Hold Alt — -7 CC/ms)' },
   { key: 'tendrils', label: 'Whip Lash (Long-Range)' },
   { key: 'bioSlam', label: 'Smash Shockwave (Homing Leap)' },
   { key: 'devastator', label: 'Thorns Eruption (Targeted)' },
@@ -1049,7 +1050,10 @@ const KEY_LABELS: Array<{ key: keyof KeyBindings; label: string }> = [
   { key: 'warp', label: 'Warp to Aimed Planet / Star / Galaxy (Space)' },
   { key: 'lockOn', label: 'Lock-On / Untarget' },
   { key: 'cameraView', label: '1st / 3rd Person Toggle' },
+  { key: 'lookBehind', label: 'Look Behind (On-Foot / Flight)' },
   { key: 'photoMode', label: 'Photo Mode Orbit' },
+  { key: 'vehLookLeft', label: 'Vehicle: Look Left (Hold L+R = Look Behind)', group: 'vehicle' },
+  { key: 'vehLookRight', label: 'Vehicle: Look Right (Hold L+R = Look Behind)', group: 'vehicle' },
 ];
 
 export const ControlsModal: React.FC<ControlsModalProps> = ({
@@ -1094,7 +1098,33 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
   const [tab, setTab] = useState<'graphics' | 'world' | 'keybinds'>('graphics');
   const [listening, setListening] = useState<keyof KeyBindings | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [renderDistDraft, setRenderDistDraft] = useState(String(Math.round(graphics.renderDistance)));
+  const [textureDistDraft, setTextureDistDraft] = useState(String(Math.round(graphics.textureRenderDistance)));
   const confirmBoxRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setRenderDistDraft(String(Math.round(graphics.renderDistance)));
+  }, [graphics.renderDistance]);
+
+  useEffect(() => {
+    setTextureDistDraft(String(Math.round(graphics.textureRenderDistance)));
+  }, [graphics.textureRenderDistance]);
+
+  const commitRenderDistanceDraft = () => {
+    const next = parseGraphicsDistanceInput(renderDistDraft, 320, 100000, Math.round(graphics.renderDistance));
+    setRenderDistDraft(String(next));
+    if (next !== Math.round(graphics.renderDistance)) {
+      onUpdateGraphics({ renderDistance: next });
+    }
+  };
+
+  const commitTextureDistanceDraft = () => {
+    const next = parseGraphicsDistanceInput(textureDistDraft, 200, 10000, Math.round(graphics.textureRenderDistance));
+    setTextureDistDraft(String(next));
+    if (next !== Math.round(graphics.textureRenderDistance)) {
+      onUpdateGraphics({ textureRenderDistance: next });
+    }
+  };
 
   useEffect(() => {
     if (confirmReset) {
@@ -1424,14 +1454,38 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                 </label>
 
                 <div className="block">
-                  <div className="flex justify-between font-mono-hud text-[11px] text-[#d8c9f0] mb-1">
+                  <div className="flex items-center justify-between gap-2 font-mono-hud text-[11px] text-[#d8c9f0] mb-1">
                     <span>RENDER DISTANCE (WORLD HORIZON)</span>
-                    <span className="text-white font-bold">
-                      {Math.round(graphics.renderDistance).toLocaleString()}m
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        aria-label="Custom Render Distance (meters)"
+                        data-render-distance-input="true"
+                        data-ui-interactive="true"
+                        value={renderDistDraft}
+                        onChange={(e) => setRenderDistDraft(e.target.value)}
+                        onBlur={commitRenderDistanceDraft}
+                        onKeyDown={(e) => {
+                          e.stopPropagation();
+                          if (e.key === 'Enter') {
+                            commitRenderDistanceDraft();
+                            (e.target as HTMLInputElement).blur();
+                          } else if (e.key === 'Escape') {
+                            setRenderDistDraft(String(Math.round(graphics.renderDistance)));
+                            (e.target as HTMLInputElement).blur();
+                          }
+                        }}
+                        placeholder="320-100000"
+                        className="w-24 px-2 py-0.5 bg-[#090712] border border-[#38bdf8]/45 cut-corner-sm font-mono-hud text-[11px] font-bold text-white text-right focus:outline-none focus:border-[#38bdf8]"
+                      />
+                      <span className="text-[#7dd3fc] font-bold text-[10.5px]">
+                        ({Math.round(graphics.renderDistance).toLocaleString()}m)
+                      </span>
+                    </div>
                   </div>
                   <div className="text-[10px] text-[#7dd3fc] mb-1.5">
-                    Space mode multiplies draw range x100 ({(computeSpaceRenderDistance(graphics.renderDistance) / 1000).toLocaleString()} km cosmic frustum).
+                    Type any value (320–100000m or e.g. 25km) or drag slider · Space mode multiplies x100 ({(computeSpaceRenderDistance(graphics.renderDistance) / 1000).toLocaleString()} km frustum).
                   </div>
                   <input
                     type="range"
@@ -1469,16 +1523,43 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                   </div>
                 </div>
 
-                <label className="block">
-                  <div className="flex justify-between font-mono-hud text-[11px] text-[#d8c9f0] mb-1">
+                <div className="block">
+                  <div className="flex items-center justify-between gap-2 font-mono-hud text-[11px] text-[#d8c9f0] mb-1">
                     <span>BUILDING TEXTURE DETAIL DISTANCE</span>
-                    <span className="text-white font-bold">{Math.round(graphics.textureRenderDistance).toLocaleString()}m</span>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        aria-label="Custom Building Distance (meters)"
+                        data-texture-distance-input="true"
+                        data-ui-interactive="true"
+                        value={textureDistDraft}
+                        onChange={(e) => setTextureDistDraft(e.target.value)}
+                        onBlur={commitTextureDistanceDraft}
+                        onKeyDown={(e) => {
+                          e.stopPropagation();
+                          if (e.key === 'Enter') {
+                            commitTextureDistanceDraft();
+                            (e.target as HTMLInputElement).blur();
+                          } else if (e.key === 'Escape') {
+                            setTextureDistDraft(String(Math.round(graphics.textureRenderDistance)));
+                            (e.target as HTMLInputElement).blur();
+                          }
+                        }}
+                        placeholder="200-10000"
+                        className="w-24 px-2 py-0.5 bg-[#090712] border border-[#38bdf8]/45 cut-corner-sm font-mono-hud text-[11px] font-bold text-white text-right focus:outline-none focus:border-[#38bdf8]"
+                      />
+                      <span className="text-white font-bold text-[10.5px]">
+                        ({Math.round(graphics.textureRenderDistance).toLocaleString()}m)
+                      </span>
+                    </div>
                   </div>
                   <div className="text-[10px] text-[#b5aac9] mb-1">
-                    Keeps distant skyscrapers &amp; city structures crisp up to 10,000m without blurry proxy textures.
+                    Type any custom value (200–10000m) or drag slider · Keeps skyscrapers &amp; city structures crisp without blurry proxy textures.
                   </div>
                   <input
                     type="range"
+                    aria-label="Building Texture Detail Distance"
                     data-texture-distance-slider="true"
                     min={200}
                     max={10000}
@@ -1487,7 +1568,7 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                     onChange={(e) => onUpdateGraphics({ textureRenderDistance: Number(e.target.value) })}
                     className="w-full accent-[#38bdf8] cursor-pointer"
                   />
-                </label>
+                </div>
 
                 <label className="block">
                   <div className="flex justify-between font-mono-hud text-[11px] text-[#d8c9f0] mb-1">
@@ -2037,7 +2118,7 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
               </div>
 
               <div className="grid gap-1.5">
-                {KEY_LABELS.map((row) => (
+                {KEY_LABELS.filter((row) => row.group !== 'vehicle').map((row) => (
                   <div
                     key={row.key}
                     className="flex items-center justify-between gap-2 bg-[#120e21] border border-white/10 px-3.5 py-2"
@@ -2077,6 +2158,58 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                     </div>
                   </div>
                 ))}
+              </div>
+
+              {/* Dedicated Vehicle Controls Subsection */}
+              <div
+                data-vehicle-controls-section="true"
+                className="pt-2 space-y-1.5"
+              >
+                <div className="font-mono-hud text-[11px] font-bold tracking-[0.16em] text-[#7dd3fc] uppercase px-1">
+                  VEHICLE CONTROLS (LOOK SIDE &amp; HOLD LEFT + RIGHT = LOOK BEHIND)
+                </div>
+                <div className="grid gap-1.5">
+                  {KEY_LABELS.filter((row) => row.group === 'vehicle').map((row) => (
+                    <div
+                      key={row.key}
+                      className="flex items-center justify-between gap-2 bg-[#0d1426] border border-[#38bdf8]/25 px-3.5 py-2"
+                    >
+                      <span className="text-sm text-[#e0f2fe]">{row.label}</span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          data-bind-action={row.key}
+                          data-ui-interactive="true"
+                          onClick={() => setListening(row.key)}
+                          className={`cut-corner-sm min-w-[92px] px-3 py-1 font-mono-hud text-xs font-bold tracking-wider cursor-pointer ${
+                            listening === row.key
+                              ? 'bg-[#ff244c] text-white'
+                              : 'bg-[#16233b] text-[#7dd3fc] hover:bg-[#1e3152]'
+                          }`}
+                        >
+                          {listening === row.key ? 'PRESS KEY/MOUSE' : formatKeybindLabel(keybinds[row.key])}
+                        </button>
+                        <button
+                          type="button"
+                          title={`Reset ${row.label} to default`}
+                          aria-label={`Reset ${row.label}`}
+                          data-reset-bind={row.key}
+                          data-ui-interactive="true"
+                          onClick={() => {
+                            setListening(null);
+                            onResetSingleKeybind(row.key);
+                          }}
+                          className="cut-corner-sm w-7 h-7 flex items-center justify-center bg-[#121a2d] hover:bg-[#ff244c] text-[#7dd3fc] hover:text-white border border-[#38bdf8]/20 cursor-pointer transition-colors"
+                        >
+                          <svg viewBox="0 0 24 24" className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2.2">
+                            <path d="M3 12a9 9 0 1 0 3-6.7L3 8" strokeLinecap="round" strokeLinejoin="round" />
+                            <path d="M3 3v5h5" strokeLinecap="round" strokeLinejoin="round" />
+                          </svg>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
             </>
           )}

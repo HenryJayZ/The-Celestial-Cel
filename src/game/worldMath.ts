@@ -7,6 +7,7 @@ import {
   DEFAULT_KEYBINDS,
   DifficultyMode,
   DistrictId,
+  EarthZoneMode,
   EnemyKind,
   GraphicsSettings,
   HudAlwaysShowMap,
@@ -1665,6 +1666,9 @@ export function sanitizeLoadedSave(parsed?: Partial<SaveData> | null): SaveData 
       ...DEFAULT_KEYBINDS,
       ...(parsed.keybinds ?? {}),
       warp: typeof parsed.keybinds?.warp === 'string' && parsed.keybinds.warp.length > 0 ? parsed.keybinds.warp : DEFAULT_KEYBINDS.warp,
+      lookBehind: typeof parsed.keybinds?.lookBehind === 'string' && parsed.keybinds.lookBehind.length > 0 ? parsed.keybinds.lookBehind : DEFAULT_KEYBINDS.lookBehind,
+      vehLookLeft: typeof parsed.keybinds?.vehLookLeft === 'string' && parsed.keybinds.vehLookLeft.length > 0 ? parsed.keybinds.vehLookLeft : DEFAULT_KEYBINDS.vehLookLeft,
+      vehLookRight: typeof parsed.keybinds?.vehLookRight === 'string' && parsed.keybinds.vehLookRight.length > 0 ? parsed.keybinds.vehLookRight : DEFAULT_KEYBINDS.vehLookRight,
     },
     atmosphere: parsed.atmosphere ?? 'dusk',
     quality: validQuality,
@@ -2913,6 +2917,717 @@ export function computePlanetaryDaylightFactor(entryNormal: Vec3Like, toSunDir: 
   return t * t * (3 - 2 * t);
 }
 
+export interface HudWakeTrackState {
+  hp: number;
+  vehicleHp: number;
+  isDriving: boolean;
+  damageFlash: number;
+  speedMph: number;
+  altitudeM: number;
+  spaceSpeedLabel: string;
+  flightAccelTier: number;
+  playerX: number;
+  playerZ: number;
+  notoriety: number;
+  planetsDestroyed: number;
+  darkCelActive: boolean;
+  combo: number;
+  activeMissionId: string | null;
+  missionsCompleted: number;
+  villainChapter: number;
+  villainProgress: number;
+  chaosPoints: number;
+  district: string;
+  interiorName: string | null;
+  earthMode: string;
+  inSpace: boolean;
+  isFlying: boolean;
+  isGliding: boolean;
+  isWallRunning: boolean;
+  isSwinging: boolean;
+  isHealing: boolean;
+  spacePowerMode: string;
+  nearestPlanetName: string;
+  nearestPlanetIntegrity: number;
+  nearestPlanetSliced: boolean;
+  landedPlanetId: string | null;
+  spaceHazardRate: number;
+  laserActive: boolean;
+  superLaserActive: boolean;
+  superLaserCharge: number;
+  chargePct: number;
+  parryFlash: number;
+  telekinesisActive: boolean;
+  tendrilsCd: number;
+  bioSlamCd: number;
+  devastatorCd: number;
+  superLaserCd: number;
+  laserHeat: number;
+  hasActiveInput: boolean;
+}
 
+/**
+ * Pure detector returning all HUD widget IDs that should wake immediately on state,
+ * motion, or held-key input changes so the HUD updates live while holding keys.
+ */
+export function evaluateHudWakeTriggers(
+  prev: HudWakeTrackState,
+  curr: HudWakeTrackState,
+): HudWidgetId[] {
+  const wakeSet = new Set<HudWidgetId>();
 
+  const movedDist = Math.hypot(curr.playerX - prev.playerX, curr.playerZ - prev.playerZ);
+  if (
+    curr.hp !== prev.hp ||
+    curr.vehicleHp !== prev.vehicleHp ||
+    curr.isDriving !== prev.isDriving ||
+    curr.damageFlash > 0.05 ||
+    Math.abs(curr.speedMph - prev.speedMph) >= 1 ||
+    Math.abs(curr.altitudeM - prev.altitudeM) >= 1 ||
+    curr.spaceSpeedLabel !== prev.spaceSpeedLabel ||
+    curr.isFlying !== prev.isFlying ||
+    curr.isGliding !== prev.isGliding ||
+    curr.isWallRunning !== prev.isWallRunning ||
+    curr.isSwinging !== prev.isSwinging ||
+    curr.chargePct > 0.04 ||
+    curr.superLaserCharge > 0.02 ||
+    curr.hasActiveInput
+  ) {
+    wakeSet.add('vitals');
+  }
+
+  if (
+    curr.notoriety !== prev.notoriety ||
+    curr.planetsDestroyed !== prev.planetsDestroyed ||
+    curr.darkCelActive !== prev.darkCelActive ||
+    (curr.combo > 1 && curr.combo !== prev.combo)
+  ) {
+    wakeSet.add('heat');
+  }
+
+  if (
+    curr.activeMissionId !== prev.activeMissionId ||
+    curr.missionsCompleted !== prev.missionsCompleted ||
+    curr.villainChapter !== prev.villainChapter ||
+    curr.villainProgress !== prev.villainProgress ||
+    curr.chaosPoints !== prev.chaosPoints
+  ) {
+    wakeSet.add('mission');
+  }
+
+  if (
+    curr.district !== prev.district ||
+    curr.interiorName !== prev.interiorName ||
+    curr.earthMode !== prev.earthMode ||
+    curr.isDriving !== prev.isDriving ||
+    curr.inSpace !== prev.inSpace ||
+    movedDist > 0.25 ||
+    (curr.hasActiveInput && !curr.inSpace)
+  ) {
+    wakeSet.add('minimap');
+  }
+
+  if (
+    curr.laserActive ||
+    curr.superLaserActive ||
+    curr.superLaserCharge > 0.03 ||
+    curr.chargePct > 0.04 ||
+    curr.parryFlash > 0.05 ||
+    curr.telekinesisActive ||
+    curr.tendrilsCd > 0.05 ||
+    curr.bioSlamCd > 0.05 ||
+    curr.devastatorCd > 0.05 ||
+    curr.superLaserCd > 0.05 ||
+    curr.laserHeat > 10 ||
+    curr.isFlying !== prev.isFlying ||
+    curr.isGliding !== prev.isGliding ||
+    curr.isWallRunning !== prev.isWallRunning ||
+    curr.isHealing ||
+    curr.spacePowerMode !== prev.spacePowerMode
+  ) {
+    wakeSet.add('powers');
+  }
+
+  if (
+    curr.inSpace !== prev.inSpace ||
+    curr.nearestPlanetName !== prev.nearestPlanetName ||
+    curr.nearestPlanetIntegrity !== prev.nearestPlanetIntegrity ||
+    curr.nearestPlanetSliced !== prev.nearestPlanetSliced ||
+    curr.landedPlanetId !== prev.landedPlanetId ||
+    curr.spacePowerMode !== prev.spacePowerMode ||
+    curr.spaceSpeedLabel !== prev.spaceSpeedLabel ||
+    curr.flightAccelTier !== prev.flightAccelTier ||
+    curr.spaceHazardRate !== prev.spaceHazardRate ||
+    (curr.inSpace && curr.hasActiveInput)
+  ) {
+    wakeSet.add('spaceBar');
+  }
+
+  return Array.from(wakeSet);
+}
+
+/**
+ * Computes world-space billboard corona/flare sprite scale and opacity for stars
+ * so stars (especially Sol) stay vividly luminous even from outer planets or other galaxies,
+ * without blinding close-range photosphere detail.
+ */
+export function computeDistantStarBillboardScale(
+  distToCenter: number,
+  starRadius: number,
+  isPrimarySun = false,
+  bloomIntensity = 0.34,
+): { spriteScale: number; opacity: number } {
+  const safeR = Number.isFinite(starRadius) ? Math.max(40, starRadius) : 600;
+  const safeDist = Number.isFinite(distToCenter) ? Math.max(safeR, distToCenter) : safeR * 10;
+  const bloomBoost = Number.isFinite(bloomIntensity)
+    ? Math.max(0, Math.min(0.45, bloomIntensity * 0.55))
+    : 0;
+
+  const baseNearScale = safeR * (isPrimarySun ? 2.55 : 2.35);
+  const angularFactor = (isPrimarySun ? 0.088 : 0.052) * (1 + bloomBoost);
+  const angularScale = safeDist * angularFactor;
+  const maxScale = Math.max(baseNearScale, safeDist * (isPrimarySun ? 0.16 : 0.11));
+  const spriteScale = Math.min(maxScale, Math.max(baseNearScale, angularScale));
+
+  const farRatio = Math.max(0, Math.min(1, (safeDist - safeR * 1.8) / (safeR * 5.2)));
+  const smoothFar = farRatio * farRatio * (3 - 2 * farRatio);
+  const minOp = isPrimarySun ? 0.56 : 0.42;
+  const maxOp = isPrimarySun ? 0.96 : 0.86;
+  const opacity = minOp + (maxOp - minOp) * smoothFar;
+
+  return { spriteScale, opacity };
+}
+
+/**
+ * Parses custom distance textbox entries (e.g. "15000", "15,000", "25km", "2.5k")
+ * and clamps into [min, max], returning fallback when empty or non-numeric.
+ */
+export function parseGraphicsDistanceInput(
+  raw: string,
+  min: number,
+  max: number,
+  fallback: number,
+): number {
+  if (typeof raw !== 'string') return fallback;
+  let cleaned = raw.trim().toLowerCase().replace(/[\s,]+/g, '');
+  if (!cleaned) return fallback;
+  let mult = 1;
+  if (cleaned.endsWith('km')) {
+    mult = 1000;
+    cleaned = cleaned.slice(0, -2);
+  } else if (cleaned.endsWith('k')) {
+    mult = 1000;
+    cleaned = cleaned.slice(0, -1);
+  } else if (cleaned.endsWith('m')) {
+    cleaned = cleaned.slice(0, -1);
+  }
+  if (!cleaned || !/^[+-]?(\d+\.?\d*|\.\d+)$/.test(cleaned)) {
+    return fallback;
+  }
+  const num = Number(cleaned) * mult;
+  if (!Number.isFinite(num) || num <= 0) return fallback;
+  return Math.round(Math.max(min, Math.min(max, num)));
+}
+
+/**
+ * Super Alt hyper-beam drains 7 CC coins per millisecond (7,000 CC/s).
+ * Carries fractional ticks across fast frames so 60Hz/120Hz drain totals match identically.
+ */
+export function computeSuperLaserCcCost(
+  currentCc: number,
+  dt: number,
+  fracCarry = 0,
+): { deducted: number; nextCc: number; nextFrac: number; depleted: boolean } {
+  const safeCc = Number.isFinite(currentCc) ? Math.max(0, Math.floor(currentCc)) : 0;
+  if (safeCc <= 0) {
+    return { deducted: 0, nextCc: 0, nextFrac: 0, depleted: true };
+  }
+  const safeDt = Number.isFinite(dt) ? Math.max(0, dt) : 0;
+  const safeCarry = Number.isFinite(fracCarry) ? Math.max(0, fracCarry) : 0;
+  const rawCost = safeDt * 7000 + safeCarry;
+  const wholeCost = Math.floor(rawCost);
+  const deducted = Math.min(safeCc, wholeCost);
+  const nextCc = Math.max(0, safeCc - deducted);
+  const nextFrac = nextCc <= 0 ? 0 : rawCost - wholeCost;
+  return {
+    deducted,
+    nextCc,
+    nextFrac,
+    depleted: nextCc <= 0,
+  };
+}
+
+/**
+ * Computes GTA Vice City vehicle look-side/behind angle (+90° left, -90° right, 180° Q+E behind)
+ * and normal on-foot/flight CapsLock look-behind angle (180° behind).
+ */
+export function computeCameraLookOffsetRad(params: {
+  inVehicle: boolean;
+  leftHeld: boolean;
+  rightHeld: boolean;
+  lookBehindHeld: boolean;
+}): number {
+  const { inVehicle, leftHeld, rightHeld, lookBehindHeld } = params;
+  if (inVehicle) {
+    if (leftHeld && rightHeld) return Math.PI;
+    if (leftHeld) return Math.PI * 0.5;
+    if (rightHeld) return -Math.PI * 0.5;
+    if (lookBehindHeld) return Math.PI;
+    return 0;
+  }
+  return lookBehindHeld ? Math.PI : 0;
+}
+
+export interface SimpleBox3D {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  minZ: number;
+  maxZ: number;
+  tag?: string;
+}
+
+/**
+ * Minimum-translation AABB depenetration + velocity tangent slide for vehicles
+ * so a slight angled wall bump smoothly slides past instead of wedging permanently at t = 0.
+ */
+export function resolveVehicleBoxDepenetration(
+  posX: number,
+  posZ: number,
+  stepDx: number,
+  stepDz: number,
+  carBottomY: number,
+  carTopY: number,
+  carRadius: number,
+  boxes: readonly SimpleBox3D[],
+): { x: number; z: number; stepDx: number; stepDz: number; pushed: boolean } {
+  let x = posX;
+  let z = posZ;
+  let dx = stepDx;
+  let dz = stepDz;
+  let pushed = false;
+  const r = Math.max(0.5, carRadius);
+
+  for (let i = 0; i < boxes.length; i++) {
+    const b = boxes[i];
+    if (b.tag === 'glass') continue;
+    if (b.maxY <= carBottomY + 0.12 || b.minY >= carTopY) continue;
+    const minX = b.minX - r;
+    const maxX = b.maxX + r;
+    const minZ = b.minZ - r;
+    const maxZ = b.maxZ + r;
+    if (x <= minX || x >= maxX || z <= minZ || z >= maxZ) continue;
+
+    const penLeft = x - minX;
+    const penRight = maxX - x;
+    const penFront = z - minZ;
+    const penBack = maxZ - z;
+
+    const minPen = Math.min(penLeft, penRight, penFront, penBack);
+    let nx = 0;
+    let nz = 0;
+    if (minPen === penLeft) {
+      x = minX - 0.03;
+      nx = -1;
+    } else if (minPen === penRight) {
+      x = maxX + 0.03;
+      nx = 1;
+    } else if (minPen === penFront) {
+      z = minZ - 0.03;
+      nz = -1;
+    } else {
+      z = maxZ + 0.03;
+      nz = 1;
+    }
+    pushed = true;
+
+    const intoWall = dx * nx + dz * nz;
+    if (intoWall < 0) {
+      dx -= intoWall * nx;
+      dz -= intoWall * nz;
+    }
+  }
+
+  return { x, z, stepDx: dx, stepDz: dz, pushed };
+}
+
+/**
+ * Water sinking physics for driven/abandoned cars and helicopters over ocean water.
+ */
+export function stepVehicleOverWater(params: {
+  y: number;
+  vy: number;
+  speed: number;
+  isOnLand: boolean;
+  oceanY: number;
+  dt: number;
+  isHeli: boolean;
+  submerged?: boolean;
+}): {
+  y: number;
+  vy: number;
+  speed: number;
+  inWater: boolean;
+  shouldEject: boolean;
+  submerged: boolean;
+  pitchRad: number;
+} {
+  const { y, vy, speed, isOnLand, oceanY, dt, isHeli, submerged = false } = params;
+  const safeDt = Math.max(0, Math.min(0.1, Number.isFinite(dt) ? dt : 0.016));
+  if (isOnLand) {
+    return { y, vy, speed, inWater: false, shouldEject: false, submerged, pitchRad: 0 };
+  }
+
+  if (isHeli) {
+    const enterThreshold = oceanY + 1.65;
+    if (y > enterThreshold && !submerged) {
+      return { y, vy, speed, inWater: false, shouldEject: false, submerged, pitchRad: 0 };
+    }
+    const nextVy = Math.min(vy, -5.2);
+    const nextY = Math.max(oceanY - 9.5, y + nextVy * safeDt);
+    const nextSpeed = speed * Math.exp(-3.6 * safeDt);
+    const shouldEject = nextY <= oceanY - 0.25;
+    return {
+      y: nextY,
+      vy: nextVy,
+      speed: nextSpeed,
+      inWater: true,
+      shouldEject,
+      submerged: submerged || shouldEject,
+      pitchRad: 0.22,
+    };
+  }
+
+  if (y > oceanY + 1.0 && !submerged) {
+    return { y, vy, speed, inWater: false, shouldEject: false, submerged, pitchRad: 0 };
+  }
+
+  const sinkRate = submerged ? -2.8 : -3.8;
+  const nextY = Math.max(oceanY - 11.0, y + sinkRate * safeDt);
+  const nextSpeed = speed * Math.exp(-3.4 * safeDt);
+  const shouldEject = nextY <= oceanY - 0.85;
+  return {
+    y: nextY,
+    vy: sinkRate,
+    speed: nextSpeed,
+    inWater: true,
+    shouldEject,
+    submerged: submerged || shouldEject,
+    pitchRad: 0.34,
+  };
+}
+
+/**
+ * Pure policy: street cops & interceptors drop aggro immediately when player notoriety returns to 0 stars.
+ */
+export function shouldEnemyStayAggro(params: {
+  aggroed: boolean;
+  notoriety: number;
+  isBoss: boolean;
+  hasMissionId: boolean;
+}): boolean {
+  if (!params.aggroed) return false;
+  if (params.isBoss || params.hasMissionId) return true;
+  return params.notoriety > 0;
+}
+
+export interface PostShadowObjectiveBody {
+  id: string;
+  name: string;
+  category: string;
+  x: number;
+  y: number;
+  z: number;
+  sliced: boolean;
+  shattered: boolean;
+  isLandable: boolean;
+}
+
+export interface PostShadowObjectiveInput {
+  earthMode: EarthZoneMode;
+  inSpace: boolean;
+  landedPlanetId: string | null;
+  singularityArenaActive: boolean;
+  playerX: number;
+  playerZ: number;
+  activeEarthMission: { title: string; spawnX: number; spawnZ: number } | null;
+  villainArcActive: boolean;
+  villainChapterDef: VillainMissionDef | null;
+  spaceBodies: readonly PostShadowObjectiveBody[];
+  nearestHostilePos: { x: number; y: number; z: number; name?: string } | null;
+  nearestIntactBuildingPos: { x: number; y: number; z: number } | null;
+  singularityBossPos: { x: number; y: number; z: number } | null;
+}
+
+export interface ResolvedObjectiveTarget {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  label: string;
+  isOffEarth: boolean;
+  spaceBodyId?: string;
+}
+
+/**
+ * Resolves unified objective waypoints across all 4 zones (Horizon City, Procedural Earth,
+ * Deep Space, and Landed Planets), including post-Shadow-Cel Villain Arc multi-stage routes.
+ * Any objective outside Horizon City sets isOffEarth = true so the HUD renders a Blue waypoint.
+ */
+export function resolvePostShadowCelObjective(
+  input: PostShadowObjectiveInput,
+): ResolvedObjectiveTarget {
+  const {
+    earthMode,
+    inSpace,
+    landedPlanetId,
+    singularityArenaActive,
+    playerX,
+    playerZ,
+    activeEarthMission,
+    villainArcActive,
+    villainChapterDef,
+    spaceBodies,
+    nearestHostilePos,
+    nearestIntactBuildingPos,
+    singularityBossPos,
+  } = input;
+
+  if (activeEarthMission) {
+    if (inSpace) {
+      const earth = spaceBodies.find((b) => b.id === 'earth');
+      return {
+        active: true,
+        x: earth?.x ?? 0,
+        y: earth?.y ?? 0,
+        z: earth?.z ?? 0,
+        label: `RETURN TO EARTH · ${activeEarthMission.title}`,
+        isOffEarth: true,
+        spaceBodyId: 'earth',
+      };
+    }
+    if (earthMode === 'procedural_earth') {
+      return {
+        active: true,
+        x: 0,
+        y: 65,
+        z: 0,
+        label: `HORIZON CITY · ${activeEarthMission.title}`,
+        isOffEarth: true,
+      };
+    }
+    return {
+      active: true,
+      x: activeEarthMission.spawnX,
+      y: 12,
+      z: activeEarthMission.spawnZ,
+      label: activeEarthMission.title,
+      isOffEarth: false,
+    };
+  }
+
+  if (!villainArcActive || !villainChapterDef) {
+    return { active: false, x: 0, y: 0, z: 0, label: '', isOffEarth: false };
+  }
+
+  const pickSpaceTarget = (): PostShadowObjectiveBody | undefined => {
+    if (villainChapterDef.kind === 'singularity_boss') {
+      return (
+        spaceBodies.find((b) => b.id === 'singularity') ??
+        spaceBodies.find((b) => b.category === 'blackhole')
+      );
+    }
+    if (villainChapterDef.targetPlanetId) {
+      const exact = spaceBodies.find((b) => b.id === villainChapterDef.targetPlanetId && !b.shattered);
+      if (exact) {
+        if (villainChapterDef.kind !== 'slice_planets' || !exact.sliced) {
+          return exact;
+        }
+      }
+    }
+    let best: PostShadowObjectiveBody | undefined;
+    let bestScore = Infinity;
+    for (const b of spaceBodies) {
+      if (b.shattered || b.id === 'earth') continue;
+      if (b.category === 'star' || b.category === 'blackhole' || b.category === 'galaxy') continue;
+      if (villainChapterDef.kind === 'slice_planets' && b.sliced) continue;
+      if (villainChapterDef.kind === 'land_planets' && !b.isLandable) continue;
+      const d = Math.hypot(b.x - playerX, b.z - playerZ);
+      if (d < bestScore) {
+        bestScore = d;
+        best = b;
+      }
+    }
+    return best;
+  };
+
+  if (villainChapterDef.kind === 'singularity_boss') {
+    if (singularityArenaActive) {
+      return {
+        active: true,
+        x: singularityBossPos?.x ?? 0,
+        y: singularityBossPos?.y ?? 14,
+        z: singularityBossPos?.z ?? 0,
+        label: 'SINGULARITY · DEFEAT ENTITY',
+        isOffEarth: true,
+      };
+    }
+    if (!inSpace) {
+      return {
+        active: true,
+        x: playerX,
+        y: 620,
+        z: playerZ,
+        label: "FLY TO SPACE · CEL'S SINGULARITY",
+        isOffEarth: true,
+      };
+    }
+    if (landedPlanetId) {
+      return {
+        active: true,
+        x: playerX,
+        y: 260,
+        z: playerZ,
+        label: "ASCEND TO ORBIT -> CEL'S SINGULARITY",
+        isOffEarth: true,
+      };
+    }
+    const bh = pickSpaceTarget();
+    return {
+      active: true,
+      x: bh?.x ?? 0,
+      y: bh?.y ?? 2000,
+      z: bh?.z ?? -16000,
+      label: `ENTER ${bh?.name ?? "CEL'S SINGULARITY"}`,
+      isOffEarth: true,
+      spaceBodyId: bh?.id,
+    };
+  }
+
+  if (
+    villainChapterDef.kind === 'slice_planets' ||
+    villainChapterDef.kind === 'destroy_planets' ||
+    villainChapterDef.kind === 'land_planets'
+  ) {
+    const targetBody = pickSpaceTarget();
+    const targetName = targetBody?.name ?? (villainChapterDef.targetPlanetId ? villainChapterDef.targetPlanetId.toUpperCase() : 'SPACE WORLD');
+    if (!inSpace) {
+      return {
+        active: true,
+        x: playerX,
+        y: 620,
+        z: playerZ,
+        label: `FLY TO SPACE · ${targetName}`,
+        isOffEarth: true,
+      };
+    }
+    if (landedPlanetId) {
+      if (villainChapterDef.kind === 'land_planets' && landedPlanetId === targetBody?.id) {
+        return {
+          active: true,
+          x: playerX,
+          y: 24,
+          z: playerZ,
+          label: `EXPLORE ${targetName}`,
+          isOffEarth: true,
+          spaceBodyId: targetBody.id,
+        };
+      }
+      return {
+        active: true,
+        x: playerX,
+        y: 260,
+        z: playerZ,
+        label: `ASCEND TO ORBIT -> ${targetName}`,
+        isOffEarth: true,
+      };
+    }
+    if (targetBody) {
+      return {
+        active: true,
+        x: targetBody.x,
+        y: targetBody.y,
+        z: targetBody.z,
+        label: `${targetBody.name} · ${villainChapterDef.title}`,
+        isOffEarth: true,
+        spaceBodyId: targetBody.id,
+      };
+    }
+    return {
+      active: true,
+      x: 0,
+      y: 0,
+      z: -4200,
+      label: villainChapterDef.title,
+      isOffEarth: true,
+    };
+  }
+
+  // Earth-focused Villain Arc chapters (destroy_buildings, defeat_enemies, super_beam_kills)
+  if (inSpace) {
+    if (landedPlanetId) {
+      return {
+        active: true,
+        x: playerX,
+        y: 260,
+        z: playerZ,
+        label: `ASCEND TO ORBIT -> EARTH`,
+        isOffEarth: true,
+      };
+    }
+    const earth = spaceBodies.find((b) => b.id === 'earth');
+    return {
+      active: true,
+      x: earth?.x ?? 0,
+      y: earth?.y ?? 0,
+      z: earth?.z ?? 0,
+      label: `RETURN TO EARTH · ${villainChapterDef.title}`,
+      isOffEarth: true,
+      spaceBodyId: 'earth',
+    };
+  }
+
+  if (earthMode === 'procedural_earth') {
+    return {
+      active: true,
+      x: 0,
+      y: 65,
+      z: 0,
+      label: `HORIZON CITY · ${villainChapterDef.title}`,
+      isOffEarth: true,
+    };
+  }
+
+  if (villainChapterDef.kind === 'destroy_buildings') {
+    return {
+      active: true,
+      x: nearestIntactBuildingPos?.x ?? 0,
+      y: nearestIntactBuildingPos?.y ?? 24,
+      z: nearestIntactBuildingPos?.z ?? 0,
+      label: `TOPPLE TOWER · ${villainChapterDef.title}`,
+      isOffEarth: false,
+    };
+  }
+
+  if (nearestHostilePos) {
+    return {
+      active: true,
+      x: nearestHostilePos.x,
+      y: nearestHostilePos.y,
+      z: nearestHostilePos.z,
+      label: `${nearestHostilePos.name ?? 'COALITION'} · ${villainChapterDef.title}`,
+      isOffEarth: false,
+    };
+  }
+
+  return {
+    active: true,
+    x: 0,
+    y: 12,
+    z: 0,
+    label: `APEX CORE · ${villainChapterDef.title}`,
+    isOffEarth: false,
+  };
+}
 

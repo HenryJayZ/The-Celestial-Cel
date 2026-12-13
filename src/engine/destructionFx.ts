@@ -90,7 +90,7 @@ export interface DestructionFxSystem {
   ) => void;
   spawnCarExplosionParts: (x: number, y: number, z: number, bodyColorHex: number) => void;
   sampleCameraShake: (elapsed: number) => { ox: number; oy: number; oz: number; roll: number };
-  update: (dt: number) => void;
+  update: (dt: number, frustum?: THREE.Frustum | null, playerPos?: THREE.Vector3) => void;
   dispose: () => void;
 }
 
@@ -650,7 +650,10 @@ export function createDestructionFx(scene: THREE.Scene): DestructionFxSystem {
     };
   };
 
-  const update = (dt: number) => {
+  const _dfxCullSphere = new THREE.Sphere();
+  const _dfxCullCenter = new THREE.Vector3();
+
+  const updateDfx = (dt: number, frustum?: THREE.Frustum | null, playerPos?: THREE.Vector3) => {
     trauma = Math.max(0, trauma - dt * 1.65);
     if (hitstopTimer > 0) {
       hitstopTimer = Math.max(0, hitstopTimer - dt);
@@ -777,18 +780,27 @@ export function createDestructionFx(scene: THREE.Scene): DestructionFxSystem {
       swInst.instanceMatrix.needsUpdate = true;
     }
 
-    // Update Physical Tumbling Debris with gravity & asphalt bounce
+    // Update Physical Tumbling Debris with gravity & asphalt bounce (Sodium off-screen skip for distant pieces)
     let debDirty = false;
     for (let i = 0; i < MAX_DEBRIS; i++) {
       const d = debris[i];
       if (!d.active) continue;
-      debDirty = true;
       d.age += dt;
       if (d.age >= d.life) {
         d.active = false;
         debInst.setMatrixAt(i, hiddenMat);
+        debDirty = true;
         continue;
       }
+      const distSqP = playerPos
+        ? (d.x - playerPos.x) * (d.x - playerPos.x) + (d.z - playerPos.z) * (d.z - playerPos.z)
+        : 0;
+      const inFrustum = !frustum || frustum.intersectsSphere(_dfxCullSphere.set(_dfxCullCenter.set(d.x, d.y, d.z), 2.0));
+      if (!inFrustum && distSqP > 40 * 40) {
+        d.age += dt;
+        continue;
+      }
+      debDirty = true;
       d.vy -= 26 * dt;
       d.x += d.vx * dt;
       d.y += d.vy * dt;
@@ -822,14 +834,26 @@ export function createDestructionFx(scene: THREE.Scene): DestructionFxSystem {
       for (let i = 0; i < pool.length; i++) {
         const r = pool[i];
         if (!r.active) continue;
-        dirty = true;
-        r.age += dt;
+        const distSqR = playerPos
+          ? (r.x - playerPos.x) * (r.x - playerPos.x) + (r.z - playerPos.z) * (r.z - playerPos.z)
+          : 0;
+        r.age += r.settled && physicsMode === 'optimized' && distSqR > 110 * 110 ? dt * 2.5 : dt;
         if (r.age >= r.life) {
           r.active = false;
           inst.setMatrixAt(i, hiddenMat);
+          dirty = true;
+          continue;
+        }
+        const isFading = r.age > r.life - 2.2;
+        const inFrustum = !frustum || frustum.intersectsSphere(_dfxCullSphere.set(_dfxCullCenter.set(r.x, r.y, r.z), 2.5));
+        if (r.settled && !isFading && (!inFrustum || distSqR > 125 * 125)) {
           continue;
         }
         const floorY = sampleGroundHeight(r.x, r.z) + r.halfH;
+        if (r.settled && !isFading && r.y <= floorY + 0.08) {
+          continue;
+        }
+        dirty = true;
         if (!r.settled) {
           r.vy -= 28 * dt;
           r.x += r.vx * dt;
@@ -861,7 +885,7 @@ export function createDestructionFx(scene: THREE.Scene): DestructionFxSystem {
           // If a new crater opens beneath resting rubble, wake it up so it tumbles down into the pit!
           r.settled = false;
         }
-        const fade = r.age > r.life - 2.2 ? Math.max(0.01, (r.life - r.age) / 2.2) : 1;
+        const fade = isFading ? Math.max(0.01, (r.life - r.age) / 2.2) : 1;
         dummy.position.set(r.x, Math.max(floorY, r.y), r.z);
         dummy.rotation.set(r.rx, r.ry, r.rz);
         dummy.scale.set(r.sx * fade, r.sy * fade, r.sz * fade);
@@ -889,7 +913,7 @@ export function createDestructionFx(scene: THREE.Scene): DestructionFxSystem {
     spawnBuildingCollapseRubble,
     spawnCarExplosionParts,
     sampleCameraShake,
-    update,
+    update: updateDfx,
     dispose: () => {
       scene.remove(coreInst, fireInst, smokeInst, swInst, debInst, rubbleBoxInst, carWheelInst, flashLight);
       sphereGeo.dispose();

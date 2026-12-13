@@ -1603,6 +1603,21 @@ export function createVillainRig(
       rHipX = -0.32;
       lKneeX = 0.48;
       rKneeX = 0.65;
+    } else if (animState === 'car_eject') {
+      // High-G dramatic explosion ejection tumble & flail pose before slamming down!
+      targetPelvisY = 0.88;
+      targetTiltX = elapsed * 14.0;
+      targetTiltZ = Math.sin(elapsed * 9.5) * 0.92;
+      lShoulderX = -1.65 + Math.sin(elapsed * 22) * 0.45;
+      rShoulderX = -1.25 - Math.cos(elapsed * 20) * 0.45;
+      lShoulderZ = -1.15;
+      rShoulderZ = 1.15;
+      lElbowX = -0.35;
+      rElbowX = -0.45;
+      lHipX = -0.85 + Math.sin(elapsed * 18) * 0.35;
+      rHipX = 0.45 - Math.cos(elapsed * 18) * 0.35;
+      lKneeX = 1.1;
+      rKneeX = 0.8;
     } else if (animState === 'kneel_heal') {
       // Vulnerable kneeling meditation pose absorbing emerald healing energy
       const pulse = Math.sin(elapsed * 4.5) * 0.03;

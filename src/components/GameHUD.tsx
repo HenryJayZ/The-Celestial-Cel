@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   HudSnapshot,
   HudWidgetId,
@@ -11,7 +11,9 @@ import {
 import {
   computeDefaultMobileHudLayout,
   declutterSpaceLabels,
+  evaluateHudWakeTriggers,
   formatKeybindLabel,
+  HudWakeTrackState,
   isHudWidgetVisible,
   sanitizeMobileHudLayout,
 } from '../game/worldMath';
@@ -169,8 +171,15 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     onMobileMove(mx, my);
   };
 
+  const attachMinimapCanvas = useCallback(
+    (el: HTMLCanvasElement | null) => {
+      minimapRef.current = el;
+      onAttachMinimap(el);
+    },
+    [onAttachMinimap],
+  );
+
   useEffect(() => {
-    onAttachMinimap(minimapRef.current);
     return () => onAttachMinimap(null);
   }, [onAttachMinimap]);
 
@@ -206,33 +215,60 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     hints: 0,
     fps: 0,
   });
-  const prevTrackRef = useRef<{
-    initialized: boolean;
-    hp: number;
-    vehicleHp: number;
-    isDriving: boolean;
-    notoriety: number;
-    planetsDestroyed: number;
-    darkCelActive: boolean;
-    activeMissionId: string | null;
-    missionsCompleted: number;
-    villainChapter: number;
-    villainProgress: number;
-    chaosPoints: number;
-    district: string;
-    interiorName: string | null;
-    earthMode: string;
-    inSpace: boolean;
-    isFlying: boolean;
-    spacePowerMode: string;
-    nearestPlanetName: string;
-    nearestPlanetSliced: boolean;
-    landedPlanetId: string | null;
-  } | null>(null);
+  const prevTrackRef = useRef<HudWakeTrackState | null>(null);
 
   const nowMs = Date.now();
   const wake = (id: HudWidgetId, holdMs: number = HUD_WAKE_HOLD_MS) => {
     wakeUntilRef.current[id] = Math.max(wakeUntilRef.current[id], nowMs + holdMs);
+  };
+
+  const currTrack: HudWakeTrackState = {
+    hp: hud.hp,
+    vehicleHp: hud.vehicleHp,
+    isDriving: hud.isDriving,
+    damageFlash: hud.damageFlash,
+    speedMph: hud.speedMph,
+    altitudeM: hud.altitudeM,
+    spaceSpeedLabel: hud.spaceSpeedLabel,
+    flightAccelTier: hud.flightAccelTier,
+    playerX: hud.playerX,
+    playerZ: hud.playerZ,
+    notoriety: hud.notoriety,
+    planetsDestroyed: hud.planetsDestroyed,
+    darkCelActive: hud.darkCelActive,
+    combo: hud.combo,
+    activeMissionId: hud.activeMissionId,
+    missionsCompleted: hud.missionsCompleted,
+    villainChapter: hud.villainArc.chapter,
+    villainProgress: hud.villainArc.progress,
+    chaosPoints: hud.chaosPoints,
+    district: hud.district,
+    interiorName: hud.interiorName,
+    earthMode: hud.earthMode,
+    inSpace: hud.inSpace,
+    isFlying: hud.isFlying,
+    isGliding: hud.isGliding,
+    isWallRunning: hud.isWallRunning,
+    isSwinging: hud.isSwinging,
+    isHealing: hud.isHealing,
+    spacePowerMode: hud.spacePowerMode,
+    nearestPlanetName: hud.nearestPlanetName,
+    nearestPlanetIntegrity: hud.nearestPlanetIntegrity,
+    nearestPlanetSliced: hud.nearestPlanetSliced,
+    landedPlanetId: hud.landedPlanetId,
+    spaceHazardRate: hud.spaceHazardRate ?? 0,
+    laserActive: hud.cooldowns.laserActive,
+    superLaserActive: hud.superLaserActive,
+    superLaserCharge: hud.superLaserCharge,
+    chargePct: hud.chargePct,
+    parryFlash: hud.parryFlash,
+    telekinesisActive: hud.telekinesisActive,
+    tendrilsCd: hud.cooldowns.tendrils,
+    bioSlamCd: hud.cooldowns.bioSlam,
+    devastatorCd: hud.cooldowns.devastator,
+    superLaserCd: hud.cooldowns.superLaserCd,
+    laserHeat: hud.cooldowns.laserHeat,
+    hasActiveInput: Boolean(hud.hasActiveInput),
   };
 
   const prevT = prevTrackRef.current;
@@ -241,111 +277,13 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     wake('vitals', 2600);
     wake('minimap', 2800);
     wake('spaceBar', 3200);
-    prevTrackRef.current = {
-      initialized: true,
-      hp: hud.hp,
-      vehicleHp: hud.vehicleHp,
-      isDriving: hud.isDriving,
-      notoriety: hud.notoriety,
-      planetsDestroyed: hud.planetsDestroyed,
-      darkCelActive: hud.darkCelActive,
-      activeMissionId: hud.activeMissionId,
-      missionsCompleted: hud.missionsCompleted,
-      villainChapter: hud.villainArc.chapter,
-      villainProgress: hud.villainArc.progress,
-      chaosPoints: hud.chaosPoints,
-      district: hud.district,
-      interiorName: hud.interiorName,
-      earthMode: hud.earthMode,
-      inSpace: hud.inSpace,
-      isFlying: hud.isFlying,
-      spacePowerMode: hud.spacePowerMode,
-      nearestPlanetName: hud.nearestPlanetName,
-      nearestPlanetSliced: hud.nearestPlanetSliced,
-      landedPlanetId: hud.landedPlanetId,
-    };
   } else {
-    if (
-      hud.hp !== prevT.hp ||
-      hud.vehicleHp !== prevT.vehicleHp ||
-      hud.isDriving !== prevT.isDriving ||
-      hud.damageFlash > 0.05
-    ) {
-      wake('vitals');
+    const triggered = evaluateHudWakeTriggers(prevT, currTrack);
+    for (let i = 0; i < triggered.length; i++) {
+      wake(triggered[i]);
     }
-    if (
-      hud.notoriety !== prevT.notoriety ||
-      hud.planetsDestroyed !== prevT.planetsDestroyed ||
-      hud.darkCelActive !== prevT.darkCelActive
-    ) {
-      wake('heat');
-    }
-    if (
-      hud.activeMissionId !== prevT.activeMissionId ||
-      hud.missionsCompleted !== prevT.missionsCompleted ||
-      hud.villainArc.chapter !== prevT.villainChapter ||
-      hud.villainArc.progress !== prevT.villainProgress ||
-      hud.chaosPoints !== prevT.chaosPoints
-    ) {
-      wake('mission');
-    }
-    if (
-      hud.district !== prevT.district ||
-      hud.interiorName !== prevT.interiorName ||
-      hud.earthMode !== prevT.earthMode ||
-      hud.isDriving !== prevT.isDriving ||
-      hud.inSpace !== prevT.inSpace
-    ) {
-      wake('minimap');
-    }
-    if (
-      hud.cooldowns.laserActive ||
-      hud.superLaserActive ||
-      hud.superLaserCharge > 0.03 ||
-      hud.chargePct > 0.04 ||
-      hud.parryFlash > 0.05 ||
-      hud.telekinesisActive ||
-      hud.cooldowns.tendrils > 0.05 ||
-      hud.cooldowns.bioSlam > 0.05 ||
-      hud.cooldowns.devastator > 0.05 ||
-      hud.cooldowns.superLaserCd > 0.05 ||
-      hud.cooldowns.laserHeat > 10 ||
-      hud.isFlying !== prevT.isFlying ||
-      hud.spacePowerMode !== prevT.spacePowerMode
-    ) {
-      wake('powers');
-    }
-    if (
-      hud.inSpace !== prevT.inSpace ||
-      hud.nearestPlanetName !== prevT.nearestPlanetName ||
-      hud.nearestPlanetSliced !== prevT.nearestPlanetSliced ||
-      hud.landedPlanetId !== prevT.landedPlanetId ||
-      hud.spacePowerMode !== prevT.spacePowerMode
-    ) {
-      wake('spaceBar');
-    }
-
-    prevT.hp = hud.hp;
-    prevT.vehicleHp = hud.vehicleHp;
-    prevT.isDriving = hud.isDriving;
-    prevT.notoriety = hud.notoriety;
-    prevT.planetsDestroyed = hud.planetsDestroyed;
-    prevT.darkCelActive = hud.darkCelActive;
-    prevT.activeMissionId = hud.activeMissionId;
-    prevT.missionsCompleted = hud.missionsCompleted;
-    prevT.villainChapter = hud.villainArc.chapter;
-    prevT.villainProgress = hud.villainArc.progress;
-    prevT.chaosPoints = hud.chaosPoints;
-    prevT.district = hud.district;
-    prevT.interiorName = hud.interiorName;
-    prevT.earthMode = hud.earthMode;
-    prevT.inSpace = hud.inSpace;
-    prevT.isFlying = hud.isFlying;
-    prevT.spacePowerMode = hud.spacePowerMode;
-    prevT.nearestPlanetName = hud.nearestPlanetName;
-    prevT.nearestPlanetSliced = hud.nearestPlanetSliced;
-    prevT.landedPlanetId = hud.landedPlanetId;
   }
+  prevTrackRef.current = currTrack;
 
   let earliestPendingMs = Infinity;
   if (hud.autoHideHud) {
@@ -696,6 +634,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const tkLbl = formatKeybindLabel(hud.keybinds.telekinesis);
 
   const hpPctNum = Math.max(0, Math.min(100, (hud.hp / Math.max(1, hud.maxHp)) * 100));
+  const activeHeldOrMoving = Boolean(hud.hasActiveInput) || hud.speedMph > 1;
   const showVitalsHud = isHudWidgetVisible({
     widget: 'vitals',
     autoHideHud: hud.autoHideHud,
@@ -703,7 +642,12 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     nowMs,
     wokeUntilMs: wakeUntilRef.current.vitals,
     persistentActive:
-      hpPctNum < 45 || hud.isHealing || hud.spaceChoking || Boolean(hud.boss),
+      hpPctNum < 45 ||
+      hud.isHealing ||
+      hud.spaceChoking ||
+      Boolean(hud.boss) ||
+      activeHeldOrMoving ||
+      hud.chargePct > 0.03,
   });
   const showPowersHud = isHudWidgetVisible({
     widget: 'powers',
@@ -716,7 +660,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       hud.superLaserActive ||
       hud.superLaserCharge > 0.03 ||
       hud.chargePct > 0.04 ||
-      hud.telekinesisActive,
+      hud.telekinesisActive ||
+      hud.isHealing,
   });
   const showMinimapHud = isHudWidgetVisible({
     widget: 'minimap',
@@ -725,7 +670,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     nowMs,
     wokeUntilMs: wakeUntilRef.current.minimap,
     persistentActive:
-      hud.notoriety > 0 || Boolean(hud.miniTask) || Boolean(hud.interiorName) || hud.earthMode === 'procedural_earth',
+      hud.notoriety > 0 ||
+      Boolean(hud.miniTask) ||
+      Boolean(hud.interiorName) ||
+      hud.earthMode === 'procedural_earth' ||
+      (!hud.inSpace && activeHeldOrMoving),
   });
   const showMissionHud = isHudWidgetVisible({
     widget: 'mission',
@@ -757,7 +706,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     alwaysShow: hud.hudAlwaysShow,
     nowMs,
     wokeUntilMs: wakeUntilRef.current.spaceBar,
-    persistentActive: waypointsOpen || hud.spaceReentryCooldown > 0.1 || hud.spaceChoking,
+    persistentActive:
+      waypointsOpen ||
+      hud.spaceReentryCooldown > 0.1 ||
+      hud.spaceChoking ||
+      (hud.inSpace && activeHeldOrMoving),
   });
   const showAllSpaceLabels = isHudWidgetVisible({
     widget: 'spaceLabels',
@@ -1490,7 +1443,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </button>
         </div>
 
-        {/* Circular GTA Radar Minimap (City Mode) or Deep Space Sector Tag */}
+        {/* Circular GTA Radar Minimap (Always mounted across City, Procedural Earth, Deep Space & Landed Planets) */}
         <div
           data-hud-widget="minimap"
           data-hud-hidden={showMinimapHud ? 'false' : 'true'}
@@ -1498,50 +1451,61 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             showMinimapHud ? 'opacity-100' : 'opacity-0 pointer-events-none'
           }`}
         >
-          {!hud.inSpace ? (
-            <div className="relative flex flex-col items-center">
-              <div className="rounded-full p-1 bg-[#0a0814]/90 border border-[#c084fc]/35 shadow-[0_10px_28px_rgba(0,0,0,0.65)]">
-                <canvas
-                  ref={minimapRef}
-                  width={132}
-                  height={132}
-                  className="block rounded-full w-[92px] h-[92px] sm:w-[126px] sm:h-[126px]"
-                />
-              </div>
-              <div className="mt-1 villain-panel cut-corner-sm px-2.5 py-0.5 font-mono-hud text-[9px] sm:text-[10px] font-bold tracking-[0.18em] text-[#e9d5ff] uppercase">
-                {hud.earthMode === 'procedural_earth' ? 'PROCEDURAL EARTH' : hud.district}
-              </div>
-              {hud.earthMode === 'procedural_earth' && (
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  data-procedural-quick-return="true"
-                  data-ui-interactive="true"
-                  onClick={(e) => {
-                    e.currentTarget.blur();
-                    onReturnToCity();
-                  }}
-                  className={`mt-1 cut-corner-sm bg-[#ff244c]/90 hover:bg-[#ff3d61] px-2.5 py-0.5 font-mono-hud text-[9px] font-bold tracking-[0.14em] text-white uppercase cursor-pointer ${
-                    showMinimapHud ? 'pointer-events-auto' : 'pointer-events-none'
-                  }`}
-                >
-                  WAYPOINT: HORIZON CITY
-                </button>
-              )}
-              {hud.interiorName && (
-                <div
-                  data-interior-badge="true"
-                  className="mt-1 bg-[#1e1036]/95 border border-[#fbbf24]/80 cut-corner-sm px-2.5 py-0.5 font-mono-hud text-[9px] sm:text-[10px] font-bold tracking-[0.12em] text-[#fde68a] uppercase shadow-[0_0_16px_rgba(251,191,36,0.3)]"
-                >
-                  INSIDE · {hud.interiorName}
-                </div>
-              )}
+          <div className="relative flex flex-col items-center">
+            <div
+              className={`rounded-full p-1 bg-[#0a0814]/90 border shadow-[0_10px_28px_rgba(0,0,0,0.65)] ${
+                hud.inSpace || hud.earthMode === 'procedural_earth'
+                  ? 'border-[#38bdf8]/55'
+                  : 'border-[#c084fc]/35'
+              }`}
+            >
+              <canvas
+                ref={attachMinimapCanvas}
+                data-minimap-canvas="true"
+                width={132}
+                height={132}
+                className="block rounded-full w-[92px] h-[92px] sm:w-[126px] sm:h-[126px]"
+              />
             </div>
-          ) : (
-            <div className="villain-panel cut-corner-sm px-3 py-1 font-mono-hud text-[10px] font-bold tracking-[0.18em] text-[#7dd3fc] uppercase">
-              {hud.district}
+            <div
+              className={`mt-1 villain-panel cut-corner-sm px-2.5 py-0.5 font-mono-hud text-[9px] sm:text-[10px] font-bold tracking-[0.18em] uppercase ${
+                hud.inSpace || hud.earthMode === 'procedural_earth' ? 'text-[#7dd3fc]' : 'text-[#e9d5ff]'
+              }`}
+            >
+              {hud.inSpace
+                ? hud.landedPlanetId
+                  ? hud.landedPlanetName || 'PLANET SURFACE'
+                  : hud.district
+                : hud.earthMode === 'procedural_earth'
+                  ? 'PROCEDURAL EARTH'
+                  : hud.district}
             </div>
-          )}
+            {!hud.inSpace && hud.earthMode === 'procedural_earth' && (
+              <button
+                type="button"
+                tabIndex={-1}
+                data-procedural-quick-return="true"
+                data-ui-interactive="true"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onReturnToCity();
+                }}
+                className={`mt-1 cut-corner-sm bg-[#ff244c]/90 hover:bg-[#ff3d61] px-2.5 py-0.5 font-mono-hud text-[9px] font-bold tracking-[0.14em] text-white uppercase cursor-pointer ${
+                  showMinimapHud ? 'pointer-events-auto' : 'pointer-events-none'
+                }`}
+              >
+                WAYPOINT: HORIZON CITY
+              </button>
+            )}
+            {!hud.inSpace && hud.interiorName && (
+              <div
+                data-interior-badge="true"
+                className="mt-1 bg-[#1e1036]/95 border border-[#fbbf24]/80 cut-corner-sm px-2.5 py-0.5 font-mono-hud text-[9px] sm:text-[10px] font-bold tracking-[0.12em] text-[#fde68a] uppercase shadow-[0_0_16px_rgba(251,191,36,0.3)]"
+              >
+                INSIDE · {hud.interiorName}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -1636,31 +1600,42 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       )}
 
-      {hud.objective.active && (hud.earthMode === 'procedural_earth' || hud.objective.distance > 18) && (
-        <div
-          data-objective-waypoint="true"
-          className="fixed -translate-x-1/2 -translate-y-1/2 pointer-events-none flex flex-col items-center"
-          style={{ left: `${hud.objective.x * 100}%`, top: `${hud.objective.y * 100}%` }}
-        >
-          <div
-            className={`w-3.5 h-3.5 rotate-45 border border-white ${
-              hud.earthMode === 'procedural_earth'
-                ? 'bg-[#38bdf8] shadow-[0_0_14px_rgba(56,189,248,0.9)]'
-                : 'bg-[#f59e0b] shadow-[0_0_12px_rgba(245,158,11,0.8)]'
-            }`}
-          />
-          {hud.earthMode === 'procedural_earth' && hud.objective.label && (
-            <div className="mt-1 bg-[#081b2e]/90 border border-[#38bdf8]/70 px-1.5 py-0.5 font-mono-hud text-[9px] font-bold tracking-wider text-[#7dd3fc] whitespace-nowrap">
-              {hud.objective.label} · {hud.objective.distance}M
+      {hud.objective.active &&
+        (hud.objective.isOffEarth || hud.earthMode === 'procedural_earth' || hud.objective.distance > 18) &&
+        (() => {
+          const isBlue = Boolean(hud.objective.isOffEarth || hud.earthMode === 'procedural_earth');
+          const distLabel =
+            hud.objective.distance >= 1000
+              ? `${(hud.objective.distance / 1000).toFixed(1)}KM`
+              : `${hud.objective.distance}M`;
+          return (
+            <div
+              data-objective-waypoint="true"
+              data-waypoint-color={isBlue ? 'blue' : 'orange'}
+              className="fixed -translate-x-1/2 -translate-y-1/2 pointer-events-none flex flex-col items-center"
+              style={{ left: `${hud.objective.x * 100}%`, top: `${hud.objective.y * 100}%` }}
+            >
+              <div
+                className={`w-3.5 h-3.5 rotate-45 border border-white ${
+                  isBlue
+                    ? 'bg-[#38bdf8] shadow-[0_0_14px_rgba(56,189,248,0.95)]'
+                    : 'bg-[#f59e0b] shadow-[0_0_12px_rgba(245,158,11,0.8)]'
+                }`}
+              />
+              {isBlue && hud.objective.label && (
+                <div className="mt-1 bg-[#081b2e]/92 border border-[#38bdf8]/75 px-1.5 py-0.5 font-mono-hud text-[9px] font-bold tracking-wider text-[#7dd3fc] whitespace-nowrap">
+                  {hud.objective.label} · {distLabel}
+                </div>
+              )}
+              {!isBlue && (
+                <div className="mt-1 font-mono-hud text-[10px] font-bold tracking-wider text-[#fde68a] hud-stroke whitespace-nowrap">
+                  {hud.objective.label ? `${hud.objective.label} · ` : ''}
+                  {distLabel}
+                </div>
+              )}
             </div>
-          )}
-          {hud.earthMode !== 'procedural_earth' && (
-            <div className="mt-1 font-mono-hud text-[10px] font-bold tracking-wider text-[#fde68a] hud-stroke whitespace-nowrap">
-              {hud.objective.distance}M
-            </div>
-          )}
-        </div>
-      )}
+          );
+        })()}
 
       {/* Top-Left Non-Blocking Notification Toast */}
       {hud.bannerText && (
@@ -1820,14 +1795,19 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       </div>
 
       {/* ===================================================================
-          BOTTOM-CENTER SUPERPOWER DOCK (Hidden on narrow mobile touch mode)
+          BOTTOM-CENTER SUPERPOWER DOCK (Hidden on narrow mobile touch mode; locked in vehicles)
           =================================================================== */}
       {!showMobileControls && (
         <div
           data-hud-widget="powers"
           data-hud-hidden={showPowersHud ? 'false' : 'true'}
+          data-powers-vehicle-locked={hud.isDriving || hud.isPilotingHeli ? 'true' : 'false'}
           className={`fixed bottom-4 left-1/2 -translate-x-1/2 flex items-end gap-1.5 xl:gap-2 transition-opacity duration-500 ${
-            showPowersHud ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0'
+            hud.isDriving || hud.isPilotingHeli
+              ? 'pointer-events-none opacity-30 grayscale'
+              : showPowersHud
+                ? 'pointer-events-auto opacity-100'
+                : 'pointer-events-none opacity-0'
           }`}
         >
           {powerSlots.map((slot) => {
@@ -2112,7 +2092,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               type="button"
               data-mobile-slot="laser"
               data-ui-interactive="true"
+              disabled={hud.isDriving}
               onPointerDown={(e) => {
+                if (hud.isDriving) return;
                 e.preventDefault();
                 e.currentTarget.setPointerCapture(e.pointerId);
                 laserAimRef.current = { pointerId: e.pointerId, x: e.clientX, y: e.clientY };
@@ -2140,7 +2122,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 }
               }}
               style={slotStyle('laser')}
-              className="cel-btn fixed pointer-events-auto w-11 h-10 sm:w-12 sm:h-11 bg-[#2a0c1b]/88 border border-[#ff244c]/75 font-mono-hud text-[8.5px] font-bold text-white"
+              className={`cel-btn fixed pointer-events-auto w-11 h-10 sm:w-12 sm:h-11 bg-[#2a0c1b]/88 border border-[#ff244c]/75 font-mono-hud text-[8.5px] font-bold text-white ${
+                hud.isDriving ? 'opacity-30 pointer-events-none' : ''
+              }`}
             >
               LASER
             </button>
@@ -2149,7 +2133,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               type="button"
               data-mobile-slot="superLaser"
               data-ui-interactive="true"
+              disabled={hud.isDriving}
               onPointerDown={(e) => {
+                if (hud.isDriving) return;
                 e.preventDefault();
                 e.currentTarget.setPointerCapture(e.pointerId);
                 superAimRef.current = { pointerId: e.pointerId, x: e.clientX, y: e.clientY };
@@ -2177,7 +2163,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 }
               }}
               style={slotStyle('superLaser')}
-              className="cel-btn fixed pointer-events-auto w-11 h-10 sm:w-12 sm:h-11 bg-[#0a233b]/88 border border-[#38bdf8]/75 font-mono-hud text-[8.5px] font-bold text-[#7dd3fc]"
+              className={`cel-btn fixed pointer-events-auto w-11 h-10 sm:w-12 sm:h-11 bg-[#0a233b]/88 border border-[#38bdf8]/75 font-mono-hud text-[8.5px] font-bold text-[#7dd3fc] ${
+                hud.isDriving ? 'opacity-30 pointer-events-none' : ''
+              }`}
             >
               SUPER
             </button>
@@ -2186,9 +2174,12 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               type="button"
               data-mobile-slot="flight"
               data-ui-interactive="true"
+              disabled={hud.isDriving}
               onClick={() => onTriggerPower('flight')}
               style={slotStyle('flight')}
               className={`cel-btn fixed pointer-events-auto w-11 h-10 sm:w-12 sm:h-11 border font-mono-hud text-[8.5px] font-bold ${
+                hud.isDriving ? 'opacity-30 pointer-events-none ' : ''
+              }${
                 hud.isFlying
                   ? 'bg-[#38bdf8] text-[#07060d] border-white'
                   : 'bg-[#120e21]/88 text-[#e9d5ff] border-[#c084fc]/55'
@@ -2201,7 +2192,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               type="button"
               data-mobile-slot="swing"
               data-ui-interactive="true"
+              disabled={hud.isDriving && !hud.isPilotingHeli}
               onPointerDown={(e) => {
+                if (hud.isDriving && !hud.isPilotingHeli) return;
                 e.preventDefault();
                 e.currentTarget.setPointerCapture(e.pointerId);
                 onMobileAction('swing', true);
@@ -2209,16 +2202,20 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               onPointerUp={() => onMobileAction('swing', false)}
               onPointerCancel={() => onMobileAction('swing', false)}
               style={slotStyle('swing')}
-              className="cel-btn fixed pointer-events-auto w-11 h-10 sm:w-12 sm:h-11 bg-[#1e1233]/88 border border-[#c084fc]/70 font-mono-hud text-[8.5px] font-bold text-[#e9d5ff]"
+              className={`cel-btn fixed pointer-events-auto w-11 h-10 sm:w-12 sm:h-11 bg-[#1e1233]/88 border border-[#c084fc]/70 font-mono-hud text-[8.5px] font-bold text-[#e9d5ff] ${
+                hud.isDriving && !hud.isPilotingHeli ? 'opacity-30 pointer-events-none' : ''
+              }`}
             >
-              SWING
+              {hud.isPilotingHeli ? 'MISSILE' : 'SWING'}
             </button>
 
             <button
               type="button"
               data-mobile-slot="melee"
               data-ui-interactive="true"
+              disabled={hud.isDriving && !hud.isPilotingHeli}
               onPointerDown={(e) => {
+                if (hud.isDriving && !hud.isPilotingHeli) return;
                 e.preventDefault();
                 e.currentTarget.setPointerCapture(e.pointerId);
                 onMobileAction('melee', true);
@@ -2226,16 +2223,20 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               onPointerUp={() => onMobileAction('melee', false)}
               onPointerCancel={() => onMobileAction('melee', false)}
               style={slotStyle('melee')}
-              className="cel-btn fixed pointer-events-auto w-11 h-10 sm:w-12 sm:h-11 bg-[#ff244c]/90 border border-white/65 font-mono-hud text-[8.5px] font-bold text-white"
+              className={`cel-btn fixed pointer-events-auto w-11 h-10 sm:w-12 sm:h-11 bg-[#ff244c]/90 border border-white/65 font-mono-hud text-[8.5px] font-bold text-white ${
+                hud.isDriving && !hud.isPilotingHeli ? 'opacity-30 pointer-events-none' : ''
+              }`}
             >
-              PUNCH
+              {hud.isPilotingHeli ? 'ROCKET' : 'PUNCH'}
             </button>
 
             <button
               type="button"
               data-mobile-slot="heal"
               data-ui-interactive="true"
+              disabled={hud.isDriving}
               onPointerDown={(e) => {
+                if (hud.isDriving) return;
                 e.preventDefault();
                 e.currentTarget.setPointerCapture(e.pointerId);
                 onMobileAction('heal', true);
@@ -2244,6 +2245,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               onPointerCancel={() => onMobileAction('heal', false)}
               style={slotStyle('heal')}
               className={`cel-btn fixed pointer-events-auto w-12 h-10 sm:w-13 sm:h-11 border font-mono-hud text-[7.5px] leading-[1.05] font-bold px-0.5 text-center ${
+                hud.isDriving ? 'opacity-30 pointer-events-none ' : ''
+              }${
                 hud.isHealing
                   ? 'bg-[#10b981] text-[#052e16] border-white'
                   : 'bg-[#0a2920]/88 text-[#6ee7b7] border-[#34d399]/70'
@@ -2256,9 +2259,12 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               type="button"
               data-mobile-slot="tk"
               data-ui-interactive="true"
+              disabled={hud.isDriving && hud.darkCelActive}
               onClick={() => onTriggerPower(hud.darkCelActive || hud.telekinesisActive ? 'telekinesis' : 'lockOn')}
               style={slotStyle('tk')}
               className={`cel-btn fixed pointer-events-auto w-11 h-10 sm:w-12 sm:h-11 border font-mono-hud text-[8.5px] font-bold ${
+                hud.isDriving && hud.darkCelActive ? 'opacity-30 pointer-events-none ' : ''
+              }${
                 hud.telekinesisActive
                   ? 'bg-[#f43f5e] text-white border-white'
                   : 'bg-[#1b1028]/88 text-[#f9a8d4] border-[#f43f5e]/60'
@@ -2271,9 +2277,12 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               type="button"
               data-mobile-slot="smash"
               data-ui-interactive="true"
+              disabled={hud.isDriving}
               onClick={() => onTriggerPower('bioSlam')}
               style={slotStyle('smash')}
-              className="cel-btn fixed pointer-events-auto w-11 h-10 sm:w-12 sm:h-11 bg-[#120e21]/88 border border-[#a855f7]/65 font-mono-hud text-[8.5px] font-bold text-[#e9d5ff]"
+              className={`cel-btn fixed pointer-events-auto w-11 h-10 sm:w-12 sm:h-11 bg-[#120e21]/88 border border-[#a855f7]/65 font-mono-hud text-[8.5px] font-bold text-[#e9d5ff] ${
+                hud.isDriving ? 'opacity-30 pointer-events-none' : ''
+              }`}
             >
               SMASH
             </button>

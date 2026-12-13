@@ -151,7 +151,7 @@ function buildPlanetarySpec(body: CosmicBody): PlanetarySurfaceSpec {
       groundLow: 0x44403c,
       groundMid: 0x78716c,
       groundPeak: 0xb8b2ac,
-      mountainScale: 34,
+      mountainScale: 96,
       craterStrength: 1.05,
       rainKind: 'none',
       hasAtmosphere: false,
@@ -170,7 +170,7 @@ function buildPlanetarySpec(body: CosmicBody): PlanetarySurfaceSpec {
       groundLow: 0x52525b,
       groundMid: 0x9ca3af,
       groundPeak: 0xe5e7eb,
-      mountainScale: 30,
+      mountainScale: 92,
       craterStrength: 1.25,
       rainKind: 'none',
       hasAtmosphere: false,
@@ -189,7 +189,7 @@ function buildPlanetarySpec(body: CosmicBody): PlanetarySurfaceSpec {
       groundLow: 0x3f3936,
       groundMid: 0x78716c,
       groundPeak: 0xa8a29e,
-      mountainScale: 24,
+      mountainScale: 74,
       craterStrength: 1.15,
       rainKind: 'none',
       hasAtmosphere: false,
@@ -208,7 +208,7 @@ function buildPlanetarySpec(body: CosmicBody): PlanetarySurfaceSpec {
       groundLow: 0x451a03,
       groundMid: 0xb45309,
       groundPeak: 0xfde047,
-      mountainScale: 46,
+      mountainScale: 138,
       craterStrength: 0.35,
       rainKind: 'acid',
       hasAtmosphere: true,
@@ -227,7 +227,7 @@ function buildPlanetarySpec(body: CosmicBody): PlanetarySurfaceSpec {
       groundLow: 0x521d0c,
       groundMid: 0xb84c27,
       groundPeak: 0xeeb085,
-      mountainScale: 84,
+      mountainScale: 215,
       craterStrength: 0.68,
       rainKind: 'dust',
       hasAtmosphere: true,
@@ -246,7 +246,7 @@ function buildPlanetarySpec(body: CosmicBody): PlanetarySurfaceSpec {
       groundLow: 0x6b240b,
       groundMid: 0xd97706,
       groundPeak: 0xfef3c7,
-      mountainScale: 46,
+      mountainScale: 130,
       craterStrength: 0.0,
       rainKind: 'diamond',
       hasAtmosphere: true,
@@ -265,7 +265,7 @@ function buildPlanetarySpec(body: CosmicBody): PlanetarySurfaceSpec {
       groundLow: 0x2e1706,
       groundMid: 0xca8a04,
       groundPeak: 0xfef08a,
-      mountainScale: 42,
+      mountainScale: 128,
       craterStrength: 0.65,
       rainKind: 'ash',
       hasAtmosphere: false,
@@ -284,7 +284,7 @@ function buildPlanetarySpec(body: CosmicBody): PlanetarySurfaceSpec {
       groundLow: 0x1d3b4d,
       groundMid: 0x76b0c4,
       groundPeak: 0xf1f5f9,
-      mountainScale: 44,
+      mountainScale: 140,
       craterStrength: 0.25,
       rainKind: 'snow',
       hasAtmosphere: false,
@@ -303,7 +303,7 @@ function buildPlanetarySpec(body: CosmicBody): PlanetarySurfaceSpec {
       groundLow: 0x6b5226,
       groundMid: 0xcba967,
       groundPeak: 0xfef3c7,
-      mountainScale: 42,
+      mountainScale: 122,
       craterStrength: 0.0,
       rainKind: 'diamond',
       hasAtmosphere: true,
@@ -322,7 +322,7 @@ function buildPlanetarySpec(body: CosmicBody): PlanetarySurfaceSpec {
       groundLow: 0x2e1204,
       groundMid: 0x92400e,
       groundPeak: 0xfcd34d,
-      mountainScale: 44,
+      mountainScale: 136,
       craterStrength: 0.3,
       rainKind: 'methane',
       hasAtmosphere: true,
@@ -341,7 +341,7 @@ function buildPlanetarySpec(body: CosmicBody): PlanetarySurfaceSpec {
       groundLow: 0x143947,
       groundMid: 0x4fa3b5,
       groundPeak: 0xe6f7fa,
-      mountainScale: 54,
+      mountainScale: 152,
       craterStrength: 0.0,
       rainKind: 'diamond',
       hasAtmosphere: true,
@@ -360,7 +360,7 @@ function buildPlanetarySpec(body: CosmicBody): PlanetarySurfaceSpec {
       groundLow: 0x14224a,
       groundMid: 0x3b7dd8,
       groundPeak: 0xe0f2fe,
-      mountainScale: 58,
+      mountainScale: 160,
       craterStrength: 0.0,
       rainKind: 'diamond',
       hasAtmosphere: true,
@@ -379,7 +379,7 @@ function buildPlanetarySpec(body: CosmicBody): PlanetarySurfaceSpec {
       groundLow: 0x293b4d,
       groundMid: 0x7c9eb2,
       groundPeak: 0xf1f5f9,
-      mountainScale: 40,
+      mountainScale: 118,
       craterStrength: 0.45,
       rainKind: 'snow',
       hasAtmosphere: false,
@@ -398,7 +398,7 @@ function buildPlanetarySpec(body: CosmicBody): PlanetarySurfaceSpec {
       groundLow: 0x45352c,
       groundMid: 0xb09989,
       groundPeak: 0xf8fafc,
-      mountainScale: 46,
+      mountainScale: 134,
       craterStrength: 0.55,
       rainKind: 'snow',
       hasAtmosphere: false,
@@ -417,7 +417,7 @@ function buildPlanetarySpec(body: CosmicBody): PlanetarySurfaceSpec {
       groundLow: 0x0e3630,
       groundMid: 0x2c8c78,
       groundPeak: 0xdcfce7,
-      mountainScale: 54,
+      mountainScale: 165,
       craterStrength: 0.15,
       rainKind: 'snow',
       hasAtmosphere: true,
@@ -436,7 +436,7 @@ function buildPlanetarySpec(body: CosmicBody): PlanetarySurfaceSpec {
       groundLow: 0x1f0a0a,
       groundMid: 0xb91c1c,
       groundPeak: 0xfbbf24,
-      mountainScale: 60,
+      mountainScale: 180,
       craterStrength: 0.55,
       rainKind: 'ash',
       hasAtmosphere: true,
@@ -455,7 +455,7 @@ function buildPlanetarySpec(body: CosmicBody): PlanetarySurfaceSpec {
       groundLow: 0x0b3a47,
       groundMid: 0x267485,
       groundPeak: 0xdff4f7,
-      mountainScale: 86,
+      mountainScale: 224,
       craterStrength: 0.12,
       rainKind: 'snow',
       hasAtmosphere: true,
@@ -474,7 +474,7 @@ function buildPlanetarySpec(body: CosmicBody): PlanetarySurfaceSpec {
       groundLow: 0x181542,
       groundMid: 0x4f46e5,
       groundPeak: 0xe0e7ff,
-      mountainScale: 54,
+      mountainScale: 155,
       craterStrength: 0.0,
       rainKind: 'diamond',
       hasAtmosphere: true,
@@ -493,7 +493,7 @@ function buildPlanetarySpec(body: CosmicBody): PlanetarySurfaceSpec {
       groundLow: 0x2c0933,
       groundMid: 0xa21caf,
       groundPeak: 0xf5d0fe,
-      mountainScale: 62,
+      mountainScale: 186,
       craterStrength: 0.25,
       rainKind: 'diamond',
       hasAtmosphere: true,
@@ -556,7 +556,7 @@ function buildPlanetarySpec(body: CosmicBody): PlanetarySurfaceSpec {
     groundLow: preset.groundLow ?? lowFallback,
     groundMid: preset.groundMid ?? midFallback,
     groundPeak: preset.groundPeak ?? peakFallback,
-    mountainScale: preset.mountainScale ?? 50,
+    mountainScale: preset.mountainScale ?? 145,
     craterStrength: preset.craterStrength ?? (body.kind === 'gas' ? 0 : 0.55),
     rainKind,
     hasAtmosphere,
@@ -714,7 +714,7 @@ export function createPlanetaryWorld(scene: THREE.Scene, isSoftwareGl: boolean):
     `,
   });
   const eclipseMesh = new THREE.Mesh(eclipseGeo, eclipseMat);
-  eclipseMesh.position.set(14, 90, -214);
+  eclipseMesh.position.set(14, 140, -214);
   eclipseMesh.frustumCulled = false;
   eclipseMesh.renderOrder = -9985;
   skyDioramaGroup.add(eclipseMesh);
@@ -1002,42 +1002,42 @@ export function createPlanetaryWorld(scene: THREE.Scene, isSoftwareGl: boolean):
       ? Math.pow(frac2 / 0.76, 2.15)
       : Math.pow((1.0 - frac2) / 0.24, 0.52);
 
-    // Macro massif modulation opens wide mist-filled abyssal basins between monumental mountain waves
-    const massifNoise = fbm2(x * 0.0015 + 11.2, z * 0.0015 - 6.8, seed + 13, 3);
-    const massifMask = 0.08 + smoothstep01(0.28, 0.74, massifNoise) * 1.28;
+    // Macro massif modulation opens wide mist-filled abyssal basins between colossal mountain ranges
+    const massifNoise = fbm2(x * 0.00125 + 11.2, z * 0.00125 - 6.8, seed + 13, 3);
+    const massifMask = 0.08 + smoothstep01(0.24, 0.72, massifNoise) * 1.42;
 
     // Secondary jagged crag spine + geological strata shelves
-    const crag = ridgedFbm(wx * 0.0052 + 2.3, wz * 0.0052 - 4.1, seed + 19);
-    const rawHeight = (Math.max(wave1, wave2 * 0.85) * 0.74 + crag * 0.34) * massifMask;
-    const terraceStep = Math.floor(rawHeight * 6.5) / 6.5;
-    const terraced = rawHeight * 0.86 + terraceStep * 0.14;
+    const crag = ridgedFbm(wx * 0.0046 + 2.3, wz * 0.0046 - 4.1, seed + 19);
+    const rawHeight = (Math.max(wave1, wave2 * 0.85) * 0.76 + crag * 0.36) * massifMask;
+    const terraceStep = Math.floor(rawHeight * 7.0) / 7.0;
+    const terraced = rawHeight * 0.88 + terraceStep * 0.12;
 
     // Micro rocky surface relief
-    const micro = (noise2(x * 0.036, z * 0.036, seed + 31) * 2 - 1) * 2.1;
-    let h = terraced * mScale * 1.48 + micro - 8.0;
+    const micro = (noise2(x * 0.036, z * 0.036, seed + 31) * 2 - 1) * 2.4;
+    let h = terraced * mScale * 1.56 + micro - 12.0;
 
-    // Scenic vista framing near spawn (0, 12): foreground rocky overlook ledge -> misty chasm -> twin sweeping peaks beyond
+    // Scenic vista framing near spawn (0, 12): foreground rocky overlook ledge -> misty chasm -> colossal twin alpine peaks framing the corona
     const dLanding = Math.hypot(x, z - 12);
-    const dChasm = Math.hypot(x * 0.75, z + 82);
-    if (dChasm < 155) {
-      const chasmMask = smoothstep01(155, 58, dChasm);
-      h = h * (1 - chasmMask * 0.85) + (-4.0 + micro * 0.8) * chasmMask;
+    const dChasm = Math.hypot(x * 0.72, z + 96);
+    if (dChasm < 175) {
+      const chasmMask = smoothstep01(175, 64, dChasm);
+      h = h * (1 - chasmMask * 0.86) + (-6.0 + micro * 0.8) * chasmMask;
     }
     if (dLanding < 38) {
       const ledgeMask = smoothstep01(38, 12, dLanding);
       const ledgeDetail = (noise2(x * 0.055, z * 0.055, seed + 61) - 0.5) * 2.8;
-      h = h * (1 - ledgeMask * 0.9) + (15.5 + ledgeDetail) * ledgeMask;
+      h = h * (1 - ledgeMask * 0.92) + (15.5 + ledgeDetail) * ledgeMask;
     }
-    // Colossal hero twin wave massifs rising dramatically beyond the chasm to frame the eclipsed corona
-    const dLeftPeak = Math.hypot((x + 175) * 0.72, z + 265);
-    if (dLeftPeak < 165) {
-      const pk = Math.pow(smoothstep01(165, 12, dLeftPeak), 1.55);
-      h += pk * mScale * 1.38;
+    // Colossal hero twin alpine massifs flanking the central chasm so the eclipsed corona shines above the saddle
+    const dLeftPeak = Math.hypot((x + 225) * 0.68, z + 310);
+    if (dLeftPeak < 225) {
+      const pk = Math.pow(smoothstep01(225, 16, dLeftPeak), 1.45);
+      h += pk * mScale * 1.28;
     }
-    const dRightPeak = Math.hypot((x - 95) * 0.58 - (z + 245) * 0.42, z + 245);
-    if (dRightPeak < 190) {
-      const pk = Math.pow(smoothstep01(190, 16, dRightPeak), 1.5);
-      h += pk * mScale * 1.54;
+    const dRightPeak = Math.hypot((x - 185) * 0.62 - (z + 295) * 0.34, z + 295);
+    if (dRightPeak < 245) {
+      const pk = Math.pow(smoothstep01(245, 20, dRightPeak), 1.42);
+      h += pk * mScale * 1.42;
     }
 
     h += samplePlanetaryCraterDent(x, z, currentSpec.craterStrength);
@@ -1078,9 +1078,9 @@ export function createPlanetaryWorld(scene: THREE.Scene, isSoftwareGl: boolean):
       const wy = sampleHeight(wx, wz);
       baseHeights[i] = wy;
 
-      const hNorm = THREE.MathUtils.clamp((wy + 8) / Math.max(24, mScale * 1.4), 0, 1);
-      const centerProtect = Math.min(1, Math.hypot(wx, wz - 12) / 48);
-      const leanDist = Math.pow(hNorm, 2.2) * 30.0 * centerProtect;
+      const hNorm = THREE.MathUtils.clamp((wy + 12) / Math.max(40, mScale * 2.2), 0, 1);
+      const centerProtect = Math.min(1, Math.hypot(wx, wz - 12) / 56);
+      const leanDist = Math.pow(hNorm, 2.3) * 38.0 * centerProtect;
       posAttr.setXYZ(i, lx + leanDirX * leanDist, wy, lz + leanDirZ * leanDist);
     }
 
@@ -1098,7 +1098,7 @@ export function createPlanetaryWorld(scene: THREE.Scene, isSoftwareGl: boolean):
       const wz = centerZ + posAttr.getZ(i);
       const ny = THREE.MathUtils.clamp(normAttr.getY(i), 0, 1);
 
-      const hNorm = THREE.MathUtils.clamp((wy + 4) / Math.max(16, mScale * 1.25), 0, 1);
+      const hNorm = THREE.MathUtils.clamp((wy + 8) / Math.max(36, mScale * 2.05), 0, 1);
       const steepness = THREE.MathUtils.clamp((1 - ny) * 2.25, 0, 1);
 
       // Base elevation blend
@@ -1375,8 +1375,8 @@ export function createPlanetaryWorld(scene: THREE.Scene, isSoftwareGl: boolean):
 
     // Update low-lying valley mist sheets
     if (valleyMistLow.visible) {
-      valleyMistLow.position.set(px, 7.5 + Math.sin(elapsed * 0.28) * 1.4, pz);
-      valleyMistHigh.position.set(px, 17.5 + Math.cos(elapsed * 0.22) * 1.8, pz);
+      valleyMistLow.position.set(px, 14.0 + Math.sin(elapsed * 0.28) * 1.6, pz);
+      valleyMistHigh.position.set(px, 46.0 + Math.cos(elapsed * 0.22) * 2.4, pz);
       valleyMistUniforms.uTime.value = elapsed;
       valleyMistUniforms.uFocusOffset.value.set(px, pz);
     }

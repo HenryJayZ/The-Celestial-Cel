@@ -15,6 +15,7 @@ import {
   MISSIONS,
   resolveCopVehicleSeparation,
   SHADOW_CEL_MISSIONS,
+  shouldEnemyStayAggro,
 } from '../game/worldMath';
 import { LivingWorld } from './livingWorld';
 import { SoundEngine } from './audio';
@@ -136,6 +137,8 @@ export interface CombatSystem {
     playerParryActive: boolean;
     playerInvuln: boolean;
     notoriety?: number;
+    frustum?: THREE.Frustum | null;
+    renderDistance?: number;
     onPlayerHit: (damage: number, parried: boolean, attacker: EnemyUnit | null) => void;
     onMissionComplete: (mission: MissionDef) => void;
   }) => void;
@@ -1937,6 +1940,9 @@ export function createCombatSystem(
     });
   };
 
+  const _combatCullSphere = new THREE.Sphere();
+  const _combatCullCenter = new THREE.Vector3();
+
   const update: CombatSystem['update'] = ({
     dt,
     elapsed,
@@ -1946,6 +1952,8 @@ export function createCombatSystem(
     playerParryActive,
     playerInvuln,
     notoriety = 0,
+    frustum,
+    renderDistance,
     onPlayerHit,
     onMissionComplete,
   }) => {
@@ -2097,9 +2105,14 @@ export function createCombatSystem(
       const targetYaw = Math.atan2(dx, dz);
       let moveAmt = 0;
 
-      // 0-Star Neutrality: Street police & drones gently patrol unless provoked, mission-bound, or Heat >= 1!
-      const hostile = e.isBoss || Boolean(e.missionId) || e.aggroed || notoriety >= 1;
-      if (notoriety >= 1 && !e.aggroed) e.aggroed = true;
+      // 0-Star Neutrality: Street police & drones stand down immediately when Notoriety drops to 0!
+      e.aggroed = shouldEnemyStayAggro({
+        isBoss: e.isBoss,
+        hasMissionId: Boolean(e.missionId),
+        aggroed: e.aggroed,
+        notoriety,
+      });
+      const hostile = e.isBoss || Boolean(e.missionId) || e.aggroed;
 
       if (!hostile) {
         e.telegraph = 'none';
@@ -2231,10 +2244,19 @@ export function createCombatSystem(
       e.group.position.set(e.x, e.y, e.z);
       e.group.rotation.y = e.yaw;
 
+      const inFrustum =
+        e.isBoss ||
+        !frustum ||
+        frustum.intersectsSphere(
+          _combatCullSphere.set(_combatCullCenter.set(e.x, e.y + 1.2, e.z), Math.max(2.5, e.radius + 1.5)),
+        );
+      const maxVisDist = Math.max(220, renderDistance ?? 420);
+      e.group.visible = inFrustum && (e.isBoss || distXZ <= maxVisDist);
+
       // =====================================================================
-      // HEAVY ARTICULATED BEAST & TROOPER ANIMATIONS (Culled beyond 135m for non-bosses)
+      // HEAVY ARTICULATED BEAST & TROOPER ANIMATIONS (Sodium Frustum + 135m Culled)
       // =====================================================================
-      if (e.isBoss || distXZ <= 135) {
+      if (e.isBoss || (inFrustum && distXZ <= 135)) {
         const rig = e.rig;
         if (moveAmt > 0.3) {
           e.walkPhase += dt * (e.isBoss ? 5.8 : 9.5);

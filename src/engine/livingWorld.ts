@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { PedestrianAiState } from '../game/types';
 import { stepPedestrianAi } from '../game/mechanics';
-import { createSeededRng, getRoadSurface } from '../game/worldMath';
+import { createSeededRng, getRoadSurface, stepVehicleOverWater } from '../game/worldMath';
 import { CityTextures } from './textures';
 
 export interface TrafficVehicle {
@@ -29,6 +29,7 @@ export interface TrafficVehicle {
   burning: boolean;
   burnTimer: number;
   destroyed: boolean;
+  submerged?: boolean;
   despawnTimer: number; // 300s (5 minutes) persistence before automatic cleanup
   thrown: boolean;
   hijacked: boolean;
@@ -65,6 +66,8 @@ export interface HelicopterUnit {
   destroyed: boolean;
   respawnTimer: number;
   hijacked: boolean;
+  playerParked?: boolean;
+  submerged?: boolean;
 }
 
 export interface PedestrianUnit {
@@ -146,6 +149,8 @@ export interface LivingWorld {
     notoriety: number,
     onCivilianSnitch?: (x: number, z: number) => void,
     onVehicleExplode?: (x: number, y: number, z: number, colorHex: number) => void,
+    frustum?: THREE.Frustum | null,
+    renderDistance?: number,
   ) => void;
   dispose: () => void;
 }
@@ -1422,6 +1427,7 @@ export function createLivingWorld(
 
   const respawnVehicleClean = (v: TrafficVehicle) => {
     v.destroyed = false;
+    v.submerged = false;
     v.burning = false;
     v.burnTimer = 0;
     v.fireGroup.visible = false;
@@ -1471,6 +1477,7 @@ export function createLivingWorld(
 
       slot.standby = false;
       slot.destroyed = false;
+      slot.submerged = false;
       slot.burning = false;
       slot.burnTimer = 0;
       slot.fireGroup.visible = false;
@@ -1501,6 +1508,7 @@ export function createLivingWorld(
   const detonateVehicle = (v: TrafficVehicle) => {
     if (v.destroyed) return;
     v.destroyed = true;
+    v.submerged = false;
     v.burning = false;
     v.burnTimer = 0;
     v.fireGroup.visible = false;
@@ -1712,6 +1720,8 @@ export function createLivingWorld(
   };
 
   let livingWorldFrameTick = 0;
+  const _lwCullSphere = new THREE.Sphere();
+  const _lwCullCenter = new THREE.Vector3();
 
   const update: LivingWorld['update'] = (
     dt,
@@ -1723,6 +1733,8 @@ export function createLivingWorld(
     notoriety,
     onCivilianSnitch,
     onVehicleExplode,
+    frustum,
+    renderDistance,
   ) => {
     // Drain any chain-reaction vehicle explosion callbacks
     while (pendingExplosions.length > 0) {
@@ -1730,10 +1742,11 @@ export function createLivingWorld(
       onVehicleExplode?.(ex.x, ex.y, ex.z, ex.color);
     }
 
-    // 1. Update Traffic Vehicles (GTA 4s Burning Fuse, Spatial-Gated Physics & 2-Tier LOD!)
+    // 1. Update Traffic Vehicles (GTA 4s Burning Fuse, Spatial-Gated Physics & 2-Tier Sodium Frustum/Distance LOD!)
     livingWorldFrameTick = (livingWorldFrameTick + 1) & 1023;
     const VEH_HD_SQ = 42 * 42;
-    const VEH_LOD_SQ = 155 * 155;
+    const maxRenderDist = Math.max(120, renderDistance ?? 260);
+    const VEH_LOD_SQ = Math.min(maxRenderDist, 185) * Math.min(maxRenderDist, 185);
     for (let vi = 0; vi < vehicles.length; vi++) {
       const v = vehicles[vi];
       if (v.standby) {
@@ -1745,9 +1758,13 @@ export function createLivingWorld(
       const dxV = playerX - v.x;
       const dzV = playerZ - v.z;
       const distVSq = dxV * dxV + dzV * dzV;
-      const isHd = v.hijacked || v.burning || v.isInterceptor || distVSq < VEH_HD_SQ;
-      const isLod = !isHd && distVSq < VEH_LOD_SQ;
-      v.group.visible = isHd;
+      const inFrustum =
+        v.hijacked ||
+        !frustum ||
+        frustum.intersectsSphere(_lwCullSphere.set(_lwCullCenter.set(v.x, v.y + 1.0, v.z), v.kind === 'bus' ? 5.6 : 3.5));
+      const isHd = (v.hijacked || v.burning || v.isInterceptor || distVSq < VEH_HD_SQ) && inFrustum;
+      const isLod = !isHd && inFrustum && distVSq < VEH_LOD_SQ;
+      v.group.visible = isHd || v.hijacked;
 
       // GTA Vice City 4-Second Burning Fuse Countdown!
       if (v.burning && !v.destroyed) {
@@ -1777,32 +1794,63 @@ export function createLivingWorld(
         continue;
       }
 
-      if (v.thrown || v.destroyed) {
-        v.vy -= 26 * dt;
-        v.x += v.vx * dt;
-        v.y += v.vy * dt;
-        v.z += v.vz * dt;
+      if (v.thrown || v.destroyed || v.submerged) {
         const surf = getRoadSurface(v.x, v.z);
-        const floorY = surf.onLand ? surf.y : -3.5;
-        if (v.y <= floorY) {
-          v.y = floorY;
-          if (Math.abs(v.vy) > 5.5) {
-            v.vy = -v.vy * 0.3;
-            v.vx *= 0.65;
-            v.vz *= 0.65;
-            if (isHd) spawnBurst(v.x, v.y + 0.5, v.z, 8, 0xffaa33, 0.85);
-          } else {
-            v.vy = 0;
-            v.vx *= Math.pow(0.08, dt);
-            v.vz *= Math.pow(0.08, dt);
+        if (!surf.onLand && (v.submerged || v.y <= -0.35)) {
+          v.submerged = true;
+          const sink = stepVehicleOverWater({
+            y: v.y,
+            vy: v.vy,
+            speed: Math.hypot(v.vx, v.vz),
+            isOnLand: false,
+            oceanY: -1.3,
+            isHeli: false,
+            submerged: true,
+            dt,
+          });
+          v.y = sink.y;
+          v.vy = sink.vy;
+          v.x += v.vx * dt;
+          v.z += v.vz * dt;
+          v.vx *= Math.pow(0.18, dt);
+          v.vz *= Math.pow(0.18, dt);
+          if (v.burning) {
+            v.burning = false;
+            v.fireGroup.visible = false;
+          }
+          if (isHd) {
+            v.group.position.set(v.x, v.y, v.z);
+            v.group.rotation.x = Math.min(0.45, v.group.rotation.x + dt * 0.45);
+          }
+        } else {
+          v.vy -= 26 * dt;
+          v.x += v.vx * dt;
+          v.y += v.vy * dt;
+          v.z += v.vz * dt;
+          const postSurf = getRoadSurface(v.x, v.z);
+          const floorY = postSurf.onLand ? postSurf.y : -12.5;
+          if (v.y <= floorY) {
+            v.y = floorY;
+            if (Math.abs(v.vy) > 5.5) {
+              v.vy = -v.vy * 0.3;
+              v.vx *= 0.65;
+              v.vz *= 0.65;
+              if (isHd) spawnBurst(v.x, v.y + 0.5, v.z, 8, 0xffaa33, 0.85);
+            } else {
+              v.vy = 0;
+              v.vx *= Math.pow(0.08, dt);
+              v.vz *= Math.pow(0.08, dt);
+            }
+          }
+          if (isHd) {
+            v.group.position.set(v.x, v.y, v.z);
+            if (Math.hypot(v.vx, v.vz) > 1.2) {
+              v.group.rotation.x += dt * 3.8;
+              v.group.rotation.z += dt * 2.5;
+            }
           }
         }
         if (isHd) {
-          v.group.position.set(v.x, v.y, v.z);
-          if (Math.hypot(v.vx, v.vz) > 1.2) {
-            v.group.rotation.x += dt * 3.8;
-            v.group.rotation.z += dt * 2.5;
-          }
           vehLodBodyInst.setMatrixAt(vi, zeroMat);
           vehLodCabinInst.setMatrixAt(vi, zeroMat);
         } else if (isLod) {
@@ -1827,6 +1875,18 @@ export function createLivingWorld(
       }
 
       if (v.isInterceptor) {
+        if (notoriety <= 0) {
+          // 0-Star Neutrality: police interceptors immediately stand down and stop chasing!
+          v.isInterceptor = false;
+          v.disembarked = true;
+          v.parked = true;
+          v.speed = 0;
+          if (v.sirenBar) {
+            const m = v.sirenBar.material as THREE.MeshStandardMaterial;
+            m.emissiveIntensity = 0.4;
+          }
+          continue;
+        }
         const distP = Math.sqrt(distVSq);
         if (!v.disembarked) {
           if (distP > 19.5) {
@@ -1858,7 +1918,9 @@ export function createLivingWorld(
         }
         v.group.position.set(v.x, v.y, v.z);
         v.group.rotation.set(0, v.yaw, 0);
-        for (const w of v.wheels) w.rotation.x += v.speed * dt * 2.4;
+        if (inFrustum && distVSq < VEH_HD_SQ) {
+          for (const w of v.wheels) w.rotation.x += v.speed * dt * 2.4;
+        }
         vehLodBodyInst.setMatrixAt(vi, zeroMat);
         vehLodCabinInst.setMatrixAt(vi, zeroMat);
         continue;
@@ -1982,7 +2044,9 @@ export function createLivingWorld(
     vehLodBodyInst.instanceMatrix.needsUpdate = true;
     vehLodCabinInst.instanceMatrix.needsUpdate = true;
 
-    // 2. Update Patrolling & Crashing Helicopters
+    // 2. Update Patrolling, Player-Parked & Crashing Helicopters
+    const heliMaxDist = Math.max(520, renderDistance ?? 960);
+    const heliMaxDistSq = heliMaxDist * heliMaxDist;
     for (const h of helicopters) {
       if (h.destroyed) {
         h.respawnTimer -= dt;
@@ -1995,7 +2059,7 @@ export function createLivingWorld(
           h.group.rotation.x += dt * 2.8;
           h.group.rotation.y += dt * 5.2;
           h.group.rotation.z += dt * 3.1;
-          h.group.visible = true;
+          h.group.visible = !frustum || frustum.intersectsSphere(_lwCullSphere.set(_lwCullCenter.set(h.x, h.y, h.z), 6.5));
           if (h.y <= 0.6) {
             spawnBurst(h.x, 1.4, h.z, 36, 0xff4d1f, 1.7, 1.5);
             spawnShockwave(h.x, 0.4, h.z, 18, 0xff5a1f);
@@ -2005,6 +2069,8 @@ export function createLivingWorld(
         }
         if (h.respawnTimer <= 0) {
           h.destroyed = false;
+          h.submerged = false;
+          h.playerParked = false;
           h.hp = h.maxHp;
           h.x = h.orbitCx + h.orbitRadius;
           h.y = h.orbitBaseY;
@@ -2018,12 +2084,48 @@ export function createLivingWorld(
       }
 
       const hDistSq = (h.x - playerX) * (h.x - playerX) + (h.z - playerZ) * (h.z - playerZ);
-      h.group.visible = h.hijacked || hDistSq < 380 * 380;
-      if (h.group.visible) {
+      const heliInFrustum = !frustum || frustum.intersectsSphere(_lwCullSphere.set(_lwCullCenter.set(h.x, h.y + 1.0, h.z), 7.0));
+      h.group.visible = h.hijacked || (hDistSq < heliMaxDistSq && heliInFrustum);
+      if (h.group.visible && !h.submerged && (h.hijacked || hDistSq < 190 * 190)) {
         h.mainRotor.rotation.y += dt * 26;
         h.tailRotor.rotation.x += dt * 32;
       }
       if (h.hijacked) continue;
+
+      const hSurf = getRoadSurface(h.x, h.z);
+      if (h.submerged || (!hSurf.onLand && h.y <= 0.45)) {
+        h.submerged = true;
+        const sink = stepVehicleOverWater({
+          y: h.y,
+          vy: h.vy,
+          speed: Math.hypot(h.vx, h.vz),
+          isOnLand: false,
+          oceanY: -1.3,
+          isHeli: true,
+          submerged: true,
+          dt,
+        });
+        h.y = sink.y;
+        h.vy = sink.vy;
+        if (h.group.visible) {
+          h.group.position.set(h.x, h.y, h.z);
+          h.group.rotation.set(0.28, h.yaw, 0.14);
+        }
+        if (h.y <= -11.5) {
+          h.destroyed = true;
+          h.respawnTimer = 18;
+        }
+        continue;
+      }
+
+      if (h.playerParked) {
+        // Keep helicopter parked right where Cel disembarked (never snap it back to district orbit!)
+        if (h.group.visible) {
+          h.group.position.set(h.x, h.y, h.z);
+          h.group.rotation.set(0, h.yaw, 0);
+        }
+        continue;
+      }
 
       h.orbitAngle += dt * 0.22;
       const nx = h.orbitCx + Math.cos(h.orbitAngle) * h.orbitRadius;
@@ -2068,11 +2170,16 @@ export function createLivingWorld(
         }
         continue;
       }
+      const pedInFrustum =
+        !frustum || frustum.intersectsSphere(_lwCullSphere.set(_lwCullCenter.set(p.x, p.y + 1.0, p.z), 1.8));
       if (pDistSq > PED_HD_SQ) {
-        // Mid-distance Instanced LOD silhouette: 2 draw calls total, staggered cleanly across frames
+        // Mid-distance Instanced LOD silhouette: 2 draw calls total, Sodium frustum-culled
         p.group.visible = false;
         if (p.aiState === 'dead' || p.deadTimer > 0) {
           p.deadTimer = Math.max(0, p.deadTimer - dt);
+          pedLodBodyInst.setMatrixAt(pi, zeroMat);
+          pedLodHeadInst.setMatrixAt(pi, zeroMat);
+        } else if (!pedInFrustum) {
           pedLodBodyInst.setMatrixAt(pi, zeroMat);
           pedLodHeadInst.setMatrixAt(pi, zeroMat);
         } else if ((pi & 1) === (livingWorldFrameTick & 1)) {
@@ -2105,7 +2212,7 @@ export function createLivingWorld(
 
       pedLodBodyInst.setMatrixAt(pi, zeroMat);
       pedLodHeadInst.setMatrixAt(pi, zeroMat);
-      p.group.visible = true;
+      p.group.visible = pedInFrustum;
       const surf = getRoadSurface(p.x, p.z);
       const floorY = surf.onLand ? surf.y : 0;
 
@@ -2238,8 +2345,10 @@ export function createLivingWorld(
         p.umbrella.visible = false;
       }
 
-      // Ground-anchored natural articulated animation (knees, torso lean/bob, expressive arms!)
-      if (ai.state === 'snitch_call') {
+      // Ground-anchored natural articulated animation (Sodium culled when behind camera!)
+      if (!pedInFrustum) {
+        if (spd > 0.05) p.walkPhase += dt * spd * 3.1;
+      } else if (ai.state === 'snitch_call') {
         // Witness holds glowing phone right up to ear, nervously glancing at Cel!
         p.torsoGroup.position.y = 0.84 + Math.sin(elapsed * 5 + p.walkPhase) * 0.012;
         p.torsoGroup.rotation.x = -0.05;

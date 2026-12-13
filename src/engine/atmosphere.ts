@@ -1142,9 +1142,9 @@ export function createAtmosphere(
 
     // Landed on an alien NASA planet or exoplanet: use its authentic sky, gravity, fog & atmospheric clouds
     if (planetaryOverride) {
-      skyUniforms.uSpaceAmt.value = THREE.MathUtils.clamp((focusY - 340) / 220, 0, 1);
+      skyUniforms.uSpaceAmt.value = THREE.MathUtils.clamp((focusY - 620) / 320, 0, 1);
       fogExp.color.copy(baseFogColor);
-      const pAltFade = 1 - THREE.MathUtils.clamp((focusY - 260) / 240, 0, 1);
+      const pAltFade = 1 - THREE.MathUtils.clamp((focusY - 560) / 360, 0, 1);
       fogExp.density = planetaryOverride.fogDensity * distFogScale * pAltFade;
       skyUniforms.uFogAmt.value = (planetaryOverride.hasAtmosphere ? 0.58 : 0.08) * pAltFade;
       skyUniforms.uFogColor.value.copy(baseFogColor);
@@ -1190,12 +1190,12 @@ export function createAtmosphere(
         cosmicDustMesh.visible = false;
         cosmicStreakMesh.visible = false;
       }
-      const pCloudFade = planetaryOverride.hasAtmosphere ? 1 - THREE.MathUtils.clamp((focusY - 400) / 140, 0, 1) : 0;
+      const pCloudFade = planetaryOverride.hasAtmosphere ? 1 - THREE.MathUtils.clamp((focusY - 660) / 260, 0, 1) : 0;
       cloudDeckLow.visible = cloudsEnabled && pCloudFade > 0.02;
       cloudDeckHigh.visible = cloudsEnabled && pCloudFade > 0.02;
       if (cloudDeckLow.visible) {
-        cloudDeckLow.position.set(focusX, 185, focusZ);
-        cloudDeckHigh.position.set(focusX, 240, focusZ);
+        cloudDeckLow.position.set(focusX, 285, focusZ);
+        cloudDeckHigh.position.set(focusX, 375, focusZ);
         cloudDeckLowMat.uniforms.uTime.value = elapsed;
         cloudDeckLowMat.uniforms.uFocusOffset.value.set(focusX, focusZ);
         cloudDeckLowMat.uniforms.uOpacity.value = (0.14 + 0.54 * pDay) * pCloudFade;
