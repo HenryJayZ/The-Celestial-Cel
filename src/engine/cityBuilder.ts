@@ -11,6 +11,7 @@ import {
 } from '../game/worldMath';
 import { CityTextures } from './textures';
 import { buildOldTownDistrict } from './oldTownDistrict';
+import { createCityChunker } from './cityChunker';
 import { patchMaterialWithCraterClip } from './craterSystem';
 
 function mergeStaticGeometries(parts: THREE.BufferGeometry[]): THREE.BufferGeometry | null {
@@ -30,6 +31,116 @@ function mergeStaticGeometries(parts: THREE.BufferGeometry[]): THREE.BufferGeome
   const merged = mergeGeometries(normalized, false);
   for (let i = 0; i < normalized.length; i++) normalized[i].dispose();
   return merged;
+}
+
+/**
+ * Merge static meshes by material without changing a single triangle.
+ * Destructible/animated/GLB-swappable subtrees are explicitly excluded, so
+ * gameplay state keeps its original objects while static decoration submits
+ * far fewer draw calls. Transforms, UVs, normals and shadow flags are preserved.
+ */
+function batchStaticMeshes(
+  root: THREE.Object3D,
+  excluded: ReadonlySet<THREE.Object3D>,
+): { batches: number; savedDrawCalls: number } {
+  interface Bucket {
+    material: THREE.Material;
+    castShadow: boolean;
+    receiveShadow: boolean;
+    parts: THREE.BufferGeometry[];
+    sources: THREE.Mesh[];
+  }
+  const buckets = new Map<string, Bucket>();
+  root.updateWorldMatrix(true, true);
+  const rootInverse = root.matrixWorld.clone().invert();
+
+  const visit = (obj: THREE.Object3D) => {
+    if (obj !== root && (excluded.has(obj) || obj.userData.noStaticBatch === true)) return;
+    const mesh = obj as THREE.Mesh;
+    if (mesh.isMesh) {
+      const geometry = mesh.geometry;
+      const material = mesh.material;
+      const canMerge =
+        !Array.isArray(material) &&
+        !material.transparent &&
+        !(mesh instanceof THREE.InstancedMesh) &&
+        !(mesh as THREE.SkinnedMesh).isSkinnedMesh &&
+        mesh.visible &&
+        mesh.renderOrder === 0 &&
+        geometry.attributes.position &&
+        geometry.drawRange.count === Infinity &&
+        Object.keys(geometry.morphAttributes).length === 0;
+      if (canMerge) {
+        const transform = new THREE.Matrix4().multiplyMatrices(rootInverse, mesh.matrixWorld);
+        // Negative determinant would reverse winding after baking into geometry.
+        if (transform.determinant() >= 0) {
+          const attributeKey = Object.keys(geometry.attributes).sort().join(',');
+          const key = `${material.uuid}|${mesh.castShadow ? 1 : 0}|${mesh.receiveShadow ? 1 : 0}|${attributeKey}`;
+          let bucket = buckets.get(key);
+          if (!bucket) {
+            bucket = { material, castShadow: mesh.castShadow, receiveShadow: mesh.receiveShadow, parts: [], sources: [] };
+            buckets.set(key, bucket);
+          }
+          const part = geometry.clone();
+          part.applyMatrix4(transform);
+          bucket.parts.push(part);
+          bucket.sources.push(mesh);
+        }
+      }
+      return;
+    }
+    // Copy the child list: merged sources are detached only after traversal.
+    for (const child of [...obj.children]) visit(child);
+  };
+  visit(root);
+
+  let batches = 0;
+  let savedDrawCalls = 0;
+  for (const bucket of buckets.values()) {
+    if (bucket.sources.length < 2) {
+      for (const part of bucket.parts) part.dispose();
+      continue;
+    }
+    const merged = mergeStaticGeometries(bucket.parts);
+    if (!merged) continue;
+    merged.computeBoundingSphere();
+    const mesh = new THREE.Mesh(merged, bucket.material);
+    mesh.castShadow = bucket.castShadow;
+    mesh.receiveShadow = bucket.receiveShadow;
+    mesh.name = 'static_material_batch';
+    for (const source of bucket.sources) source.removeFromParent();
+    root.add(mesh);
+    batches++;
+    savedDrawCalls += bucket.sources.length - 1;
+  }
+  return { batches, savedDrawCalls };
+}
+
+/** Freeze transforms for static city objects; dynamic roots opt out explicitly. */
+function freezeStaticMatrices(root: THREE.Object3D, dynamicRoots: ReadonlySet<THREE.Object3D>) {
+  root.updateMatrixWorld(true);
+  const visit = (obj: THREE.Object3D) => {
+    if (dynamicRoots.has(obj)) {
+      obj.traverse((child) => {
+        child.matrixAutoUpdate = true;
+        child.matrixWorldNeedsUpdate = true;
+      });
+      return;
+    }
+    obj.matrixAutoUpdate = false;
+    obj.matrixWorldNeedsUpdate = false;
+    for (const child of obj.children) visit(child);
+  };
+  visit(root);
+}
+
+interface StaticInstanceCullEntry {
+  mesh: THREE.InstancedMesh;
+  matrices: Float32Array;
+  colors: Float32Array | null;
+  centers: Float32Array;
+  radii: Float32Array;
+  count: number;
 }
 
 export interface BuildingSection {
@@ -86,6 +197,10 @@ export interface DestructibleBuilding {
   slodBatchIdx?: number;
   hasDamagedSection?: boolean;
   hasNeonCrown?: boolean;
+  /** Intact buildings are rendered by the spatial chunker until damaged. */
+  chunked?: boolean;
+  /** Damage evicted this building from its merged chunk; use original meshes. */
+  detailRequired?: boolean;
 }
 
 export interface EnterableZone {
@@ -141,6 +256,8 @@ export interface CityWorld {
   getInteriorAt: (x: number, y: number, z: number) => EnterableZone | null;
   deformGroundAtCrater: (cx: number, cz: number, radius: number, depth: number) => void;
   setTextureRenderDistance: (dist: number) => void;
+  /** Restore an intact chunked building to destructible individual meshes. */
+  activateBuildingDetail: (id: string) => void;
   damageBuilding: (
     id: string,
     amount: number,
@@ -4073,6 +4190,15 @@ export function buildCityWorld(
   }
 
   // =========================================================================
+  // 10C. SPATIAL CHUNK RE-MESHING (MINECRAFT-STYLE, DAMAGE-AWARE)
+  // Intact buildings render as material-deduplicated chunk batches. Any damage
+  // evicts that building back to its original destructible hierarchy.
+  // =========================================================================
+  const chunker = createCityChunker(root, buildings, () => {
+    slodDirty = true;
+  });
+
+  // =========================================================================
   // 11. ROCKSTAR RAGE GPU-INSTANCED SLOD SKYLINE STREAMING ENGINE
   //     Renders ALL ~220+ distant buildings across all 5 islands in 6 DRAW CALLS!
   //     Close buildings (< 108m) stream seamlessly into full HD enterable interiors.
@@ -4188,6 +4314,15 @@ export function buildCityWorld(
       const style = b.slodStyle ?? 0;
       const idx = b.slodBatchIdx ?? 0;
 
+      if (b.chunked && !b.detailRequired) {
+        // Intact geometry is already rendered by its merged spatial chunk.
+        b.group.visible = false;
+        slodMeshes[style].setMatrixAt(idx, zeroScaleMat);
+        slodCrownInst.setMatrixAt(i, zeroScaleMat);
+        anyChanged = true;
+        continue;
+      }
+
       if (b.collapsed) {
         b.group.visible = b.collapseProgress < 1;
         slodMeshes[style].setMatrixAt(idx, zeroScaleMat);
@@ -4262,6 +4397,67 @@ export function buildCityWorld(
   root.add(birdInst);
 
   // =========================================================================
+  // 12. TRUE PER-INSTANCE FRUSTUM CULLING FOR STATIC INSTANCED PROPS
+  // Three.js culls an InstancedMesh as one huge object; it cannot cull the
+  // instances behind the camera. Compact visible instances every frame while
+  // preserving each visible instance's matrix AND color in one draw call.
+  // =========================================================================
+  const staticInstanceCulls: StaticInstanceCullEntry[] = [];
+  const dynamicInstanceMeshes = new Set<THREE.Object3D>([...slodMeshes, slodCrownInst, birdInst]);
+  root.traverse((obj) => {
+    if (!(obj instanceof THREE.InstancedMesh) || dynamicInstanceMeshes.has(obj) || obj.count < 32 || obj.castShadow) return;
+    const count = obj.count;
+    const matrices = obj.instanceMatrix.array.slice() as Float32Array;
+    const colors = obj.instanceColor ? (obj.instanceColor.array.slice() as Float32Array) : null;
+    obj.geometry.computeBoundingSphere();
+    const bounds = obj.geometry.boundingSphere;
+    if (!bounds) return;
+    const centers = new Float32Array(count * 3);
+    const radii = new Float32Array(count);
+    const matrix = new THREE.Matrix4();
+    const center = new THREE.Vector3();
+    const scale = new THREE.Vector3();
+    for (let i = 0; i < count; i++) {
+      matrix.fromArray(matrices, i * 16);
+      center.copy(bounds.center).applyMatrix4(matrix);
+      centers[i * 3] = center.x;
+      centers[i * 3 + 1] = center.y;
+      centers[i * 3 + 2] = center.z;
+      scale.setFromMatrixScale(matrix);
+      radii[i] = bounds.radius * Math.max(scale.x, scale.y, scale.z);
+    }
+    obj.frustumCulled = false; // manual per-instance culling below replaces whole-batch culling
+    staticInstanceCulls.push({ mesh: obj, matrices, colors, centers, radii, count });
+  });
+  const instanceCullSphere = new THREE.Sphere();
+  const instanceCullCenter = new THREE.Vector3();
+  const updateStaticInstanceCulling = (frustum?: THREE.Frustum | null) => {
+    for (const entry of staticInstanceCulls) {
+      let visibleCount = 0;
+      for (let i = 0; i < entry.count; i++) {
+        instanceCullCenter.set(entry.centers[i * 3], entry.centers[i * 3 + 1], entry.centers[i * 3 + 2]);
+        if (frustum && !frustum.intersectsSphere(instanceCullSphere.set(instanceCullCenter, entry.radii[i]))) continue;
+        entry.mesh.instanceMatrix.array.set(entry.matrices.subarray(i * 16, i * 16 + 16), visibleCount * 16);
+        if (entry.colors && entry.mesh.instanceColor) {
+          entry.mesh.instanceColor.array.set(entry.colors.subarray(i * 3, i * 3 + 3), visibleCount * 3);
+        }
+        visibleCount++;
+      }
+      entry.mesh.count = visibleCount;
+      entry.mesh.visible = visibleCount > 0;
+      entry.mesh.instanceMatrix.needsUpdate = true;
+      if (entry.mesh.instanceColor) entry.mesh.instanceColor.needsUpdate = true;
+    }
+  };
+
+  // The city is overwhelmingly static. Stop Three.js recomputing thousands of
+  // unchanged local/world matrices every frame; damage/collapse opts back in.
+  const dynamicCityRoots = new Set<THREE.Object3D>(
+    destructibles.filter((prop) => prop.kind === 'core').map((prop) => prop.mesh),
+  );
+  freezeStaticMatrices(root, dynamicCityRoots);
+
+  // =========================================================================
   // INTERIOR DETECTION & CATASTROPHIC BUILDING COLLAPSE PHYSICS
   // =========================================================================
   const getInteriorAt = (px: number, py: number, pz: number): EnterableZone | null => {
@@ -4296,6 +4492,7 @@ export function buildCityWorld(
     };
     const b = buildings.find((item) => item.id === id);
     if (!b || b.collapsed) return empty;
+    chunker.activateBuildingDetail(id);
 
     // Localized Section-by-Section Destruction ("only the broken side breaks down!")
     if (b.sections && b.sections.length > 0 && amount < 9000) {
@@ -4316,6 +4513,7 @@ export function buildCityWorld(
       if (nearest) {
         nearest.hp -= amount;
         // Localized structural shudder ONLY on the hit section!
+        nearest.group.matrixAutoUpdate = true;
         nearest.group.position.x += (Math.random() - 0.5) * 0.25;
         nearest.group.position.z += (Math.random() - 0.5) * 0.25;
 
@@ -4397,6 +4595,7 @@ export function buildCityWorld(
 
     // Full structural core destruction (e.g., destroying volatile interior core or monolithic landmark)
     b.hp -= amount;
+    b.group.matrixAutoUpdate = true;
     b.group.position.x = b.x + (Math.random() - 0.5) * 0.75;
     b.group.position.z = b.z + (Math.random() - 0.5) * 0.75;
     if (b.hp <= 0) {
@@ -4433,6 +4632,7 @@ export function buildCityWorld(
     focusZ?: number,
     frustum?: THREE.Frustum | null,
   ) => {
+    updateStaticInstanceCulling(frustum);
     tunnelRingMat.opacity = 0.24 + Math.sin(elapsed * 3.2) * 0.12;
 
     birdAnimTick = (birdAnimTick + 1) & 1;
@@ -4494,6 +4694,7 @@ export function buildCityWorld(
           const prev = sec.fallProgress;
           sec.fallProgress = Math.min(1, sec.fallProgress + dt * 0.95);
           const ease = sec.fallProgress * sec.fallProgress;
+          sec.group.matrixAutoUpdate = true;
           sec.group.rotation.set(sec.fallAxisX * ease * 1.25, 0, sec.fallAxisZ * ease * 1.25);
           sec.group.position.y -= dt * (6 + ease * 18);
           sec.group.scale.setScalar(Math.max(0.05, 1 - ease * 0.65));
@@ -4511,6 +4712,8 @@ export function buildCityWorld(
       b.collapseProgress = Math.min(1, b.collapseProgress + dt * 0.42);
       const ease = b.collapseProgress * b.collapseProgress;
       const tilt = ease * (Math.PI * 0.46);
+      b.group.matrixAutoUpdate = true;
+      b.rubbleGroup.matrixAutoUpdate = true;
       b.group.rotation.set(b.fallAxisX * tilt, 0, b.fallAxisZ * tilt);
       b.group.position.x = b.x + (Math.random() - 0.5) * (1 - ease) * 1.4;
       b.group.position.z = b.z + (Math.random() - 0.5) * (1 - ease) * 1.4;
@@ -4547,6 +4750,7 @@ export function buildCityWorld(
     getInteriorAt,
     deformGroundAtCrater,
     setTextureRenderDistance,
+    activateBuildingDetail: chunker.activateBuildingDetail,
     damageBuilding,
     update,
     dispose: () => {

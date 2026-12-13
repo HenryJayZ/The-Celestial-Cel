@@ -394,6 +394,8 @@ export interface SaveData {
   mobileHudLayout?: MobileHudLayout;
   screenOrientation?: ScreenOrientationMode;
   mobileWizardCompleted?: boolean;
+  /** One-time mobile graphics migration marker; 1 = balanced preset offered. */
+  mobilePerfMigration?: number;
   difficulty: DifficultyMode;
   cheatUnlocked: boolean;
   darkCelUnlocked: boolean;

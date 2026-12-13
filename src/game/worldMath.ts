@@ -1193,21 +1193,21 @@ export function computeFlightBuildingSmash(
 
 export function computeDefaultMobileHudLayout(): MobileHudLayout {
   return {
-    movementMode: 'dpad',
+    movementMode: 'joystick_unlocked',
     globalScale: 1.0,
     slots: {
-      movement: { xPct: 20, yPct: 84, scale: 1.0 },
-      laser: { xPct: 53, yPct: 72, scale: 1.0 },
-      superLaser: { xPct: 66, yPct: 72, scale: 1.0 },
-      flight: { xPct: 79, yPct: 72, scale: 1.0 },
-      swing: { xPct: 53, yPct: 81, scale: 1.0 },
-      melee: { xPct: 66, yPct: 81, scale: 1.0 },
-      heal: { xPct: 79, yPct: 81, scale: 1.0 },
-      tk: { xPct: 53, yPct: 90, scale: 1.0 },
-      smash: { xPct: 66, yPct: 90, scale: 1.0 },
-      act: { xPct: 79, yPct: 90, scale: 1.0 },
-      jump: { xPct: 92, yPct: 76, scale: 1.0 },
-      sneak: { xPct: 92, yPct: 89, scale: 1.0 },
+      movement: { xPct: 17, yPct: 68, scale: 1.0 },
+      laser: { xPct: 86, yPct: 44, scale: 1.0 },
+      superLaser: { xPct: 76, yPct: 33, scale: 0.92 },
+      flight: { xPct: 68, yPct: 47, scale: 0.9 },
+      swing: { xPct: 88, yPct: 68, scale: 0.84 },
+      melee: { xPct: 68, yPct: 68, scale: 0.92 },
+      heal: { xPct: 69, yPct: 25, scale: 0.78 },
+      tk: { xPct: 88, yPct: 25, scale: 0.78 },
+      smash: { xPct: 78, yPct: 79, scale: 0.86 },
+      act: { xPct: 58, yPct: 60, scale: 0.72 },
+      jump: { xPct: 79, yPct: 61, scale: 1.0 },
+      sneak: { xPct: 60, yPct: 80, scale: 0.72 },
     },
   };
 }
@@ -1602,6 +1602,7 @@ export function createDefaultSave(dateKey: string = getDailyBountyDateKey()): Sa
     mobileHudLayout: computeDefaultMobileHudLayout(),
     screenOrientation: 'auto',
     mobileWizardCompleted: false,
+    mobilePerfMigration: 0,
     difficulty: 'normal',
     cheatUnlocked: false,
     darkCelUnlocked: false,
@@ -1677,6 +1678,10 @@ export function sanitizeLoadedSave(parsed?: Partial<SaveData> | null): SaveData 
     mobileHudLayout: sanitizeMobileHudLayout(parsed.mobileHudLayout),
     screenOrientation: validOrientation,
     mobileWizardCompleted: Boolean(parsed.mobileWizardCompleted),
+    mobilePerfMigration:
+      typeof parsed.mobilePerfMigration === 'number' && Number.isFinite(parsed.mobilePerfMigration)
+        ? parsed.mobilePerfMigration
+        : 0,
     difficulty: validDifficulty,
     cheatUnlocked: Boolean(parsed.cheatUnlocked),
     darkCelUnlocked: Boolean(parsed.darkCelUnlocked),

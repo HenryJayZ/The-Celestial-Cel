@@ -3,6 +3,7 @@ import { PedestrianAiState } from '../game/types';
 import { stepPedestrianAi } from '../game/mechanics';
 import { createSeededRng, getRoadSurface, stepVehicleOverWater } from '../game/worldMath';
 import { CityTextures } from './textures';
+import { setCulledGroupVisible } from './renderUtils';
 
 export interface TrafficVehicle {
   id: string;
@@ -1750,7 +1751,7 @@ export function createLivingWorld(
     for (let vi = 0; vi < vehicles.length; vi++) {
       const v = vehicles[vi];
       if (v.standby) {
-        v.group.visible = false;
+        setCulledGroupVisible(v.group, false);
         vehLodBodyInst.setMatrixAt(vi, zeroMat);
         vehLodCabinInst.setMatrixAt(vi, zeroMat);
         continue;
@@ -1764,7 +1765,7 @@ export function createLivingWorld(
         frustum.intersectsSphere(_lwCullSphere.set(_lwCullCenter.set(v.x, v.y + 1.0, v.z), v.kind === 'bus' ? 5.6 : 3.5));
       const isHd = (v.hijacked || v.burning || v.isInterceptor || distVSq < VEH_HD_SQ) && inFrustum;
       const isLod = !isHd && inFrustum && distVSq < VEH_LOD_SQ;
-      v.group.visible = isHd || v.hijacked;
+      setCulledGroupVisible(v.group, isHd || v.hijacked);
 
       // GTA Vice City 4-Second Burning Fuse Countdown!
       if (v.burning && !v.destroyed) {
@@ -2085,7 +2086,7 @@ export function createLivingWorld(
 
       const hDistSq = (h.x - playerX) * (h.x - playerX) + (h.z - playerZ) * (h.z - playerZ);
       const heliInFrustum = !frustum || frustum.intersectsSphere(_lwCullSphere.set(_lwCullCenter.set(h.x, h.y + 1.0, h.z), 7.0));
-      h.group.visible = h.hijacked || (hDistSq < heliMaxDistSq && heliInFrustum);
+      setCulledGroupVisible(h.group, h.hijacked || (hDistSq < heliMaxDistSq && heliInFrustum));
       if (h.group.visible && !h.submerged && (h.hijacked || hDistSq < 190 * 190)) {
         h.mainRotor.rotation.y += dt * 26;
         h.tailRotor.rotation.x += dt * 32;
@@ -2212,7 +2213,7 @@ export function createLivingWorld(
 
       pedLodBodyInst.setMatrixAt(pi, zeroMat);
       pedLodHeadInst.setMatrixAt(pi, zeroMat);
-      p.group.visible = pedInFrustum;
+      setCulledGroupVisible(p.group, pedInFrustum);
       const surf = getRoadSurface(p.x, p.z);
       const floorY = surf.onLand ? surf.y : 0;
 
@@ -2506,6 +2507,11 @@ export function createLivingWorld(
       (sw.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - u) * 0.85;
     }
   };
+
+  // Identity container root: visible entity groups opt into matrix updates;
+  // hidden groups stay frozen without this root forcing their subtree.
+  root.matrixAutoUpdate = false;
+  root.matrixWorldNeedsUpdate = false;
 
   return {
     root,

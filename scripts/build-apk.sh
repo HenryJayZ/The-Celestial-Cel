@@ -18,7 +18,8 @@ cd "$ROOT_DIR/android"
 chmod +x ./gradlew
 ./gradlew assembleDebug --no-daemon --max-workers=2
 
-echo "[4/4] Copying compiled APK to /apk/TheCelestialCel-offline.apk..."
+echo "[4/4] Copying compiled APK to /apk/..."
 mkdir -p "$ROOT_DIR/apk"
+cp -f "$ROOT_DIR/android/app/build/outputs/apk/debug/app-debug.apk" "$ROOT_DIR/apk/TheCelestialCel-2612.13.0.apk"
 cp -f "$ROOT_DIR/android/app/build/outputs/apk/debug/app-debug.apk" "$ROOT_DIR/apk/TheCelestialCel-offline.apk"
-ls -lh "$ROOT_DIR/apk/TheCelestialCel-offline.apk"
+ls -lh "$ROOT_DIR/apk/TheCelestialCel-2612.13.0.apk"

@@ -230,6 +230,12 @@ export function createRendererContext(
   container.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
+  // RenderPass, GTAO and shadow passes can invoke renderer.render several times
+  // per frame. Update dynamic matrices exactly once in renderFrame instead of
+  // letting every pass recursively update the whole scene graph again.
+  scene.matrixWorldAutoUpdate = false;
+  scene.matrixAutoUpdate = false; // identity root: do not force-update every child each frame
+  scene.matrixWorldNeedsUpdate = false;
 
   // Balanced studio PMREM environment map (crisp glass & metal reflections without washing out diffuse concrete)
   const pmrem = new THREE.PMREMGenerator(renderer);
@@ -280,7 +286,41 @@ export function createRendererContext(
         samples: 8,
       });
       gtaoPass.enabled = false;
-      composer.insertPass(gtaoPass, 1);
+      const activeComposer = composer;
+      const pass = gtaoPass;
+      activeComposer.insertPass(pass, 1);
+
+      // FREE AO WIN: reuse the main RenderPass depth instead of rendering the
+      // entire city a second time for GTAO normals/depth. Both composer buffers
+      // get depth textures because EffectComposer swaps them between passes.
+      const attachDepth = (target: THREE.WebGLRenderTarget, w: number, h: number) => {
+        if (!target.depthTexture) {
+          const depth = new THREE.DepthTexture(w, h);
+          depth.format = THREE.DepthStencilFormat;
+          depth.type = THREE.UnsignedInt248Type;
+          target.depthTexture = depth;
+        } else {
+          target.depthTexture.image.width = w;
+          target.depthTexture.image.height = h;
+          target.depthTexture.needsUpdate = true;
+        }
+      };
+      const fullW = Math.max(1, Math.floor(curW * Math.max(0.5, lastAppliedDpr)));
+      const fullH = Math.max(1, Math.floor(curH * Math.max(0.5, lastAppliedDpr)));
+      attachDepth(activeComposer.renderTarget1, fullW, fullH);
+      attachDepth(activeComposer.renderTarget2, fullW, fullH);
+      pass.setGBuffer(activeComposer.renderTarget2.depthTexture!); // normals reconstructed from depth
+      const renderGtao = pass.render.bind(pass);
+      pass.render = (rendererArg, writeBuffer, readBuffer, deltaTime, maskActive) => {
+        const depth = readBuffer.depthTexture ?? activeComposer.renderTarget2.depthTexture!;
+        // setGBuffer() already configured NORMAL_VECTOR_TYPE=0. Updating only
+        // the texture uniforms avoids needless shader recompilation per frame.
+        pass.depthTexture = depth;
+        pass.gtaoMaterial.uniforms.tDepth.value = depth;
+        pass.pdMaterial.uniforms.tDepth.value = depth;
+        pass.depthRenderMaterial.uniforms.tDepth.value = depth;
+        renderGtao(rendererArg, writeBuffer, readBuffer, deltaTime, maskActive);
+      };
       return gtaoPass;
     } catch {
       gtaoPass = null;
@@ -340,6 +380,15 @@ export function createRendererContext(
     if (composer) {
       composer.setPixelRatio(effectivePixelRatio);
       composer.setSize(curW, curH);
+      const fullW = Math.max(1, Math.floor(curW * effectivePixelRatio));
+      const fullH = Math.max(1, Math.floor(curH * effectivePixelRatio));
+      for (const target of [composer.renderTarget1, composer.renderTarget2]) {
+        if (target.depthTexture) {
+          target.depthTexture.image.width = fullW;
+          target.depthTexture.image.height = fullH;
+          target.depthTexture.needsUpdate = true;
+        }
+      }
     }
     const halfW = Math.max(1, Math.floor(curW * effectivePixelRatio * 0.5));
     const halfH = Math.max(1, Math.floor(curH * effectivePixelRatio * 0.5));
@@ -568,6 +617,8 @@ export function createRendererContext(
   };
 
   const renderFrame = () => {
+    // One dynamic matrix update per displayed frame, shared by every render pass.
+    scene.updateMatrixWorld();
     if (!isSoftwareGl && renderer.shadowMap.enabled && !renderer.shadowMap.autoUpdate) {
       shadowFrameCounter = (shadowFrameCounter + 1) % Math.max(1, adaptiveShadowCadence);
       if (shadowFrameCounter === 0) {
@@ -611,13 +662,30 @@ export function createRendererContext(
     }
   };
 
+  // Dev-only inspection hook: lets Playwright measure draw calls, GPU name,
+  // triangle counts and A/B graphics settings without touching production builds.
+  if (import.meta.env.DEV) {
+    const w = window as unknown as {
+      __celestialRenderer?: THREE.WebGLRenderer;
+      __celestialScene?: THREE.Scene;
+      __celestialCamera?: THREE.PerspectiveCamera;
+    };
+    w.__celestialRenderer = renderer;
+    w.__celestialScene = scene;
+    w.__celestialCamera = camera;
+  }
+
   return {
     scene,
     camera,
     renderer,
     composer,
-    gtaoPass,
-    bloomPass,
+    get gtaoPass() {
+      return gtaoPass;
+    },
+    get bloomPass() {
+      return bloomPass;
+    },
     photoControls,
     isSoftwareGl,
     hardwareProfile,

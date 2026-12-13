@@ -35,7 +35,9 @@ cleanup() {
   fi
   VITE_PID=""
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 port_free() {
   python3 - "$1" <<'PY' 2>/dev/null
@@ -88,7 +90,7 @@ server_url() { printf 'http://127.0.0.1:%s/' "$1"; }
 
 reuse_running_server() {
   local p
-  for p in $(seq "$PORT_BASE" $((PORT_BASE + 5))); do
+  for p in $(seq "$PORT_BASE" $((PORT_BASE + 20))); do
     if curl -fsS --max-time 2 "$(server_url "$p")" 2>/dev/null \
         | grep -q '<title>The Celestial Cel</title>'; then
       PORT="$p"
@@ -190,6 +192,11 @@ with sync_playwright() as pw:
     try:
         page.goto(url, wait_until="load", timeout=120_000)
         page.wait_for_timeout(4000)                      # let React + WebGL settle
+        if headless:
+            try:
+                page.wait_for_selector("canvas", timeout=15_000)
+            except PWError:
+                pass
     except Exception as exc:
         print(f"PW_LOAD_ERROR: {exc}", file=sys.stderr)
         if not headless:
@@ -217,6 +224,24 @@ with sync_playwright() as pw:
 
     if errors:
         print("PW_CONSOLE_ERRORS:\n  " + "\n  ".join(errors[:15]), flush=True)
+
+    if headless:
+        problems = []
+        if canvas < 1:
+            problems.append("no <canvas> mounted (App never rendered)")
+        if errors:
+            problems.append(f"{len(errors)} console/page error(s)")
+        if page.locator("vite-error-overlay").count() > 0:
+            problems.append("Vite error overlay visible")
+        if problems:
+            print("PW_SMOKE_FAIL: " + "; ".join(problems), flush=True)
+            try:
+                page.screenshot(path=shot)
+                print(f"PW_SHOT {shot}", flush=True)
+            except Exception as exc:
+                print(f"PW_SHOT_FAILED {exc}", flush=True)
+            browser.close()
+            sys.exit(3)
 
     if headless or close_after > 0:
         if close_after > 0:
@@ -246,20 +271,25 @@ PY
 }
 
 launch_midori() {
-  if ! command -v midori >/dev/null 2>&1; then
+  if command -v midori >/dev/null 2>&1; then
+    say "Opening the game in Midori…"
+    midori "http://127.0.0.1:${PORT}/" >/dev/null 2>&1 &
+  else
     warn "Midori is not installed either."
     warn "Serve-only mode: open  http://127.0.0.1:${PORT}/  in any browser."
+  fi
+
+  if [[ -n "$VITE_PID" ]]; then
     warn "Press Ctrl+C here when you're done to stop the server."
     wait "$VITE_PID"
-    return 0
+  else
+    warn "The dev server was already running before this launcher; leaving it up."
   fi
-  say "Opening the game in Midori… (Ctrl+C here stops the server)"
-  midori "http://127.0.0.1:${PORT}/" >/dev/null 2>&1 &
-  wait "$VITE_PID"
 }
 
 main() {
   command -v node >/dev/null 2>&1 || die "Node.js is required but was not found on PATH."
+  command -v npm  >/dev/null 2>&1 || die "npm is required but was not found on PATH."
   command -v npx  >/dev/null 2>&1 || die "npx is required but was not found on PATH."
 
   ensure_deps
@@ -274,12 +304,19 @@ main() {
   launch_playwright "http://127.0.0.1:${PORT}/"
   local rc=$?
 
-  if [[ $rc -eq 2 ]]; then
-    warn "Playwright browser unavailable — switching to Midori."
-    launch_midori
-  elif [[ $rc -eq 3 ]]; then
-    die "The page failed to load in Playwright. Server log: $VITE_LOG"
-  fi
+  case "$rc" in
+    0) ;;
+    2)
+      warn "Playwright browser unavailable — switching to Midori."
+      launch_midori
+      ;;
+    3)
+      die "The page failed to load cleanly in Playwright. Server log: $VITE_LOG"
+      ;;
+    *)
+      die "Playwright exited unexpectedly (status $rc). Server log: $VITE_LOG"
+      ;;
+  esac
   return 0
 }
 

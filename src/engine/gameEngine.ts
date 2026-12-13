@@ -194,6 +194,19 @@ export function createGameEngine(
   onHudUpdate: (snap: HudSnapshot) => void,
 ): GameEngineAPI {
   const save = loadSaveData();
+  // One-time mobile migration: older saves/default installs inherit the desktop
+  // High preset and square control grid. Version 2 installs the balanced preset
+  // and the round dual-thumb SVG layout. Users can still customize afterwards.
+  const isMobileDevice =
+    window.matchMedia?.('(pointer: coarse)').matches ||
+    /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+  if (isMobileDevice && (save.mobilePerfMigration ?? 0) < 2) {
+    save.quality = 'medium';
+    save.graphics = getGraphicsPresetDefaults('medium');
+    save.mobileHudLayout = computeDefaultMobileHudLayout();
+    save.mobilePerfMigration = 2;
+    persistSaveData(save);
+  }
   if (save.screenOrientation && save.screenOrientation !== 'auto') {
     const nativeBridge = (window as unknown as { CelNative?: { setOrientation?: (m: string) => void } }).CelNative;
     nativeBridge?.setOrientation?.(save.screenOrientation);
@@ -1574,6 +1587,9 @@ export function createGameEngine(
     if (prop.hp > 0) return;
 
     prop.destroyed = true;
+    // Chunked intact buildings must return to their original destructible
+    // hierarchy before this prop disappears from the scene.
+    if (prop.buildingId) city.activateBuildingDetail(prop.buildingId);
     prop.mesh.visible = false;
     trackDailyBounty(getDistrictAt(prop.x, prop.z), 'props', 1);
     if (prop.colliderId) {
@@ -6215,7 +6231,7 @@ export function createGameEngine(
       minimapBlips: blips,
       miniTask: activeMiniTask,
       dailyBounties: dailyBountiesState,
-      hardwareSummary: `${rctx.hardwareProfile.summaryLabel} · RES ${Math.round(perfState.resFactor * 100)}%`,
+      hardwareSummary: `${rctx.hardwareProfile.rendererName} · ${rctx.hardwareProfile.summaryLabel} · RES ${Math.round(perfState.resFactor * 100)}%`,
       cheatUnlocked: Boolean(save.cheatUnlocked),
       cheats: { ...cheats },
       darkCelUnlocked: Boolean(save.darkCelUnlocked),
@@ -7536,6 +7552,20 @@ export function createGameEngine(
       rctx.dispose();
     },
   };
+
+  // Dev-only diagnostics for frame profiling; stripped from production builds.
+  if (import.meta.env.DEV) {
+    (window as unknown as { __celestialDebug?: unknown }).__celestialDebug = {
+      api,
+      rctx,
+      city,
+      living,
+      combat,
+      perfState,
+      save,
+      player,
+    };
+  }
 
   return api;
 }

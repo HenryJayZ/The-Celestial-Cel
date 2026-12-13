@@ -1036,6 +1036,7 @@ export function buildOldTownDistrict(ctx: OldTownDistrictContext): OldTownDistri
   group.add(templeGroup);
 
   const templeAnchor = new THREE.Group();
+  templeAnchor.userData.noStaticBatch = true; // optional GLB swap toggles this subtree
   templeGroup.add(templeAnchor);
 
   const templeProcedural = new THREE.Group();
@@ -1149,6 +1150,7 @@ export function buildOldTownDistrict(ctx: OldTownDistrictContext): OldTownDistri
   group.add(lanternInst);
 
   const banyanAnchor = new THREE.Group();
+  banyanAnchor.userData.noStaticBatch = true; // optional GLB swap toggles this subtree
   banyanAnchor.position.set(24, 0, -522);
   group.add(banyanAnchor);
 

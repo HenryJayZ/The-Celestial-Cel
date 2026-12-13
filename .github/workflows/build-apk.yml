@@ -2,6 +2,8 @@ name: Build Offline Android APK
 
 on:
   push:
+    branches:
+      - main
     paths-ignore:
       - 'apk/*.apk'
   workflow_dispatch:

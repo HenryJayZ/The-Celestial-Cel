@@ -18,6 +18,7 @@ import {
   shouldEnemyStayAggro,
 } from '../game/worldMath';
 import { LivingWorld } from './livingWorld';
+import { setCulledGroupVisible } from './renderUtils';
 import { SoundEngine } from './audio';
 
 interface ArticulatedEnemyRig {
@@ -2251,7 +2252,7 @@ export function createCombatSystem(
           _combatCullSphere.set(_combatCullCenter.set(e.x, e.y + 1.2, e.z), Math.max(2.5, e.radius + 1.5)),
         );
       const maxVisDist = Math.max(220, renderDistance ?? 420);
-      e.group.visible = inFrustum && (e.isBoss || distXZ <= maxVisDist);
+      setCulledGroupVisible(e.group, inFrustum && (e.isBoss || distXZ <= maxVisDist));
 
       // =====================================================================
       // HEAVY ARTICULATED BEAST & TROOPER ANIMATIONS (Sodium Frustum + 135m Culled)
@@ -2431,6 +2432,10 @@ export function createCombatSystem(
       }
     }
   };
+
+  // Identity container root: culled enemy groups stay truly transform-frozen.
+  root.matrixAutoUpdate = false;
+  root.matrixWorldNeedsUpdate = false;
 
   return {
     enemies,

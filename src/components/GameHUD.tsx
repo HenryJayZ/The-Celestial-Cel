@@ -81,6 +81,59 @@ const MOBILE_SLOT_LABELS: Record<MobileButtonId, string> = {
   sneak: 'SNEAK / DN',
 };
 
+type CelMobileTone =
+  | 'laser'
+  | 'super'
+  | 'flight'
+  | 'swing'
+  | 'melee'
+  | 'heal'
+  | 'tk'
+  | 'smash'
+  | 'act'
+  | 'jump'
+  | 'sneak';
+
+interface CelMobileActionButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+  id: MobileButtonId;
+  icon: string;
+  tone: CelMobileTone;
+  active?: boolean;
+  slotStyle: React.CSSProperties;
+}
+
+/** Round glass HUD action button backed by the SVG control sprite. */
+function CelMobileActionButton({
+  id,
+  icon,
+  tone,
+  active = false,
+  slotStyle,
+  children,
+  className = '',
+  disabled,
+  ...rest
+}: CelMobileActionButtonProps) {
+  const ariaLabel = (rest as { 'aria-label'?: string })['aria-label'];
+  return (
+    <button
+      {...rest}
+      type="button"
+      data-mobile-slot={id}
+      data-ui-interactive="true"
+      aria-label={ariaLabel ?? String(children)}
+      disabled={disabled}
+      className={`cel-mobile-btn cel-mobile-btn--${tone} ${active ? 'is-active' : ''} ${disabled ? 'is-disabled' : ''} ${className}`}
+      style={slotStyle}
+    >
+      <svg className="cel-mobile-icon" viewBox="0 0 64 64" aria-hidden="true" focusable="false">
+        <use href={`/assets/mobile/controls.svg#icon-${icon}`} />
+      </svg>
+      <span className="cel-mobile-label">{children}</span>
+    </button>
+  );
+}
+
 export const GameHUD: React.FC<GameHUDProps> = ({
   hud,
   onAttachMinimap,
@@ -1913,14 +1966,15 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         return (
           <div data-mobile-controls="true" className="fixed inset-0 pointer-events-none z-10">
             {/* Movement Slot: Minecraft D-Pad OR Analog Virtual Joystick (Locked / Unlocked) */}
+            {/* Movement: round D-pad OR analog floating stick */}
             {layout.movementMode === 'dpad' ? (
               <div
                 data-minecraft-dpad="true"
                 data-ui-interactive="true"
-                className="fixed pointer-events-auto grid grid-cols-3 gap-1 w-[124px] h-[124px] sm:w-[138px] sm:h-[138px]"
+                className="cel-mobile-dpad fixed pointer-events-auto"
                 style={slotStyle('movement')}
               >
-                <div />
+                <div className="cel-mobile-dpad-ring" />
                 <button
                   type="button"
                   aria-label="Move Forward"
@@ -1932,16 +1986,12 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   }}
                   onPointerUp={() => setDpadDir('up', false)}
                   onPointerCancel={() => setDpadDir('up', false)}
-                  className={`cel-btn border flex items-center justify-center font-mono-hud text-sm font-bold ${
-                    dpadState.up
-                      ? 'bg-[#a855f7]/85 border-white text-white'
-                      : 'bg-[#0e0b1a]/75 border-white/35 text-[#e9d5ff]'
+                  className={`cel-mobile-pad-btn cel-mobile-pad-btn--up ${
+                    dpadState.up ? 'is-active' : ''
                   }`}
                 >
-                  ▲
+                  <svg viewBox="0 0 64 64" aria-hidden="true"><use href="/assets/mobile/controls.svg#icon-jump" /></svg>
                 </button>
-                <div />
-
                 <button
                   type="button"
                   aria-label="Strafe Left"
@@ -1953,13 +2003,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   }}
                   onPointerUp={() => setDpadDir('left', false)}
                   onPointerCancel={() => setDpadDir('left', false)}
-                  className={`cel-btn border flex items-center justify-center font-mono-hud text-sm font-bold ${
-                    dpadState.left
-                      ? 'bg-[#a855f7]/85 border-white text-white'
-                      : 'bg-[#0e0b1a]/75 border-white/35 text-[#e9d5ff]'
+                  className={`cel-mobile-pad-btn cel-mobile-pad-btn--left ${
+                    dpadState.left ? 'is-active' : ''
                   }`}
                 >
-                  ◀
+                  <svg viewBox="0 0 64 64" aria-hidden="true"><use href="/assets/mobile/controls.svg#icon-move" /></svg>
                 </button>
                 <button
                   type="button"
@@ -1970,13 +2018,12 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     setMobileSprintOn(next);
                     onMobileAction('sprint', next);
                   }}
-                  className={`cel-btn border flex items-center justify-center font-mono-hud text-[9px] font-bold ${
-                    mobileSprintOn
-                      ? 'bg-[#ff244c]/90 border-white text-white'
-                      : 'bg-[#19132c]/80 border-[#c084fc]/50 text-[#d8b4fe]'
+                  className={`cel-mobile-pad-btn cel-mobile-pad-btn--run ${
+                    mobileSprintOn ? 'is-active' : ''
                   }`}
                 >
-                  RUN
+                  <svg viewBox="0 0 64 64" aria-hidden="true"><use href="/assets/mobile/controls.svg#icon-sprint" /></svg>
+                  <span>RUN</span>
                 </button>
                 <button
                   type="button"
@@ -1989,16 +2036,12 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   }}
                   onPointerUp={() => setDpadDir('right', false)}
                   onPointerCancel={() => setDpadDir('right', false)}
-                  className={`cel-btn border flex items-center justify-center font-mono-hud text-sm font-bold ${
-                    dpadState.right
-                      ? 'bg-[#a855f7]/85 border-white text-white'
-                      : 'bg-[#0e0b1a]/75 border-white/35 text-[#e9d5ff]'
+                  className={`cel-mobile-pad-btn cel-mobile-pad-btn--right ${
+                    dpadState.right ? 'is-active' : ''
                   }`}
                 >
-                  ▶
+                  <svg viewBox="0 0 64 64" aria-hidden="true"><use href="/assets/mobile/controls.svg#icon-move" /></svg>
                 </button>
-
-                <div />
                 <button
                   type="button"
                   aria-label="Move Backward"
@@ -2010,15 +2053,12 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   }}
                   onPointerUp={() => setDpadDir('down', false)}
                   onPointerCancel={() => setDpadDir('down', false)}
-                  className={`cel-btn border flex items-center justify-center font-mono-hud text-sm font-bold ${
-                    dpadState.down
-                      ? 'bg-[#a855f7]/85 border-white text-white'
-                      : 'bg-[#0e0b1a]/75 border-white/35 text-[#e9d5ff]'
+                  className={`cel-mobile-pad-btn cel-mobile-pad-btn--down ${
+                    dpadState.down ? 'is-active' : ''
                   }`}
                 >
-                  ▼
+                  <svg viewBox="0 0 64 64" aria-hidden="true"><use href="/assets/mobile/controls.svg#icon-sneak" /></svg>
                 </button>
-                <div />
               </div>
             ) : (
               <div
@@ -2062,37 +2102,37 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   if (joySessionRef.current?.pointerId === e.pointerId) endJoystick();
                 }}
                 onPointerCancel={endJoystick}
-                className="fixed pointer-events-auto w-[126px] h-[126px] sm:w-[144px] sm:h-[144px] rounded-full border-2 border-[#c084fc]/55 bg-[#0e0b1a]/55 flex items-center justify-center"
+                className="cel-mobile-stick fixed pointer-events-auto"
                 style={slotStyle('movement')}
               >
+                <svg className="cel-mobile-stick-guide" viewBox="0 0 64 64" aria-hidden="true">
+                  <use href="/assets/mobile/controls.svg#icon-move" />
+                </svg>
                 <div
-                  className={`w-12 h-12 rounded-full border-2 shadow-[0_0_18px_rgba(168,85,247,0.6)] pointer-events-none ${
-                    joyVisual.active
-                      ? 'bg-[#a855f7]/90 border-white'
-                      : 'bg-[#2a1c47]/80 border-[#d8b4fe]'
-                  }`}
+                  className={`cel-mobile-stick-knob ${joyVisual.active ? 'is-active' : ''}`}
                   style={{
                     position: layout.movementMode === 'joystick_unlocked' && joyVisual.active ? 'absolute' : 'relative',
                     left:
                       layout.movementMode === 'joystick_unlocked' && joyVisual.active && joyVisual.floatCenterX !== undefined
-                        ? `${joyVisual.floatCenterX - 24}px`
+                        ? `${joyVisual.floatCenterX}px`
                         : undefined,
                     top:
                       layout.movementMode === 'joystick_unlocked' && joyVisual.active && joyVisual.floatCenterY !== undefined
-                        ? `${joyVisual.floatCenterY - 24}px`
+                        ? `${joyVisual.floatCenterY}px`
                         : undefined,
-                    transform: `translate(${joyVisual.dx}px, ${joyVisual.dy}px)`,
+                    transform: `translate(calc(-50% + ${joyVisual.dx}px), calc(-50% + ${joyVisual.dy}px))`,
                   }}
                 />
               </div>
             )}
 
-            {/* Individual Movable / Scalable Action Buttons with Multi-Touch Drag-to-Aim on LASER & SUPER */}
-            <button
-              type="button"
-              data-mobile-slot="laser"
-              data-ui-interactive="true"
+            {/* Round SVG action cluster arranged for thumb reach */}
+            <CelMobileActionButton
+              id="laser"
+              icon="laser"
+              tone="laser"
               disabled={hud.isDriving}
+              slotStyle={slotStyle('laser')}
               onPointerDown={(e) => {
                 if (hud.isDriving) return;
                 e.preventDefault();
@@ -2121,19 +2161,16 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   onMobileAction('laser', false);
                 }
               }}
-              style={slotStyle('laser')}
-              className={`cel-btn fixed pointer-events-auto w-11 h-10 sm:w-12 sm:h-11 bg-[#2a0c1b]/88 border border-[#ff244c]/75 font-mono-hud text-[8.5px] font-bold text-white ${
-                hud.isDriving ? 'opacity-30 pointer-events-none' : ''
-              }`}
             >
               LASER
-            </button>
+            </CelMobileActionButton>
 
-            <button
-              type="button"
-              data-mobile-slot="superLaser"
-              data-ui-interactive="true"
+            <CelMobileActionButton
+              id="superLaser"
+              icon="super"
+              tone="super"
               disabled={hud.isDriving}
+              slotStyle={slotStyle('superLaser')}
               onPointerDown={(e) => {
                 if (hud.isDriving) return;
                 e.preventDefault();
@@ -2162,37 +2199,28 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   onMobileAction('superLaser', false);
                 }
               }}
-              style={slotStyle('superLaser')}
-              className={`cel-btn fixed pointer-events-auto w-11 h-10 sm:w-12 sm:h-11 bg-[#0a233b]/88 border border-[#38bdf8]/75 font-mono-hud text-[8.5px] font-bold text-[#7dd3fc] ${
-                hud.isDriving ? 'opacity-30 pointer-events-none' : ''
-              }`}
             >
               SUPER
-            </button>
+            </CelMobileActionButton>
 
-            <button
-              type="button"
-              data-mobile-slot="flight"
-              data-ui-interactive="true"
+            <CelMobileActionButton
+              id="flight"
+              icon="flight"
+              tone="flight"
+              active={hud.isFlying}
               disabled={hud.isDriving}
+              slotStyle={slotStyle('flight')}
               onClick={() => onTriggerPower('flight')}
-              style={slotStyle('flight')}
-              className={`cel-btn fixed pointer-events-auto w-11 h-10 sm:w-12 sm:h-11 border font-mono-hud text-[8.5px] font-bold ${
-                hud.isDriving ? 'opacity-30 pointer-events-none ' : ''
-              }${
-                hud.isFlying
-                  ? 'bg-[#38bdf8] text-[#07060d] border-white'
-                  : 'bg-[#120e21]/88 text-[#e9d5ff] border-[#c084fc]/55'
-              }`}
             >
               FLY
-            </button>
+            </CelMobileActionButton>
 
-            <button
-              type="button"
-              data-mobile-slot="swing"
-              data-ui-interactive="true"
+            <CelMobileActionButton
+              id="swing"
+              icon={hud.isPilotingHeli ? 'super' : 'swing'}
+              tone="swing"
               disabled={hud.isDriving && !hud.isPilotingHeli}
+              slotStyle={slotStyle('swing')}
               onPointerDown={(e) => {
                 if (hud.isDriving && !hud.isPilotingHeli) return;
                 e.preventDefault();
@@ -2201,19 +2229,17 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               }}
               onPointerUp={() => onMobileAction('swing', false)}
               onPointerCancel={() => onMobileAction('swing', false)}
-              style={slotStyle('swing')}
-              className={`cel-btn fixed pointer-events-auto w-11 h-10 sm:w-12 sm:h-11 bg-[#1e1233]/88 border border-[#c084fc]/70 font-mono-hud text-[8.5px] font-bold text-[#e9d5ff] ${
-                hud.isDriving && !hud.isPilotingHeli ? 'opacity-30 pointer-events-none' : ''
-              }`}
             >
               {hud.isPilotingHeli ? 'MISSILE' : 'SWING'}
-            </button>
+            </CelMobileActionButton>
 
-            <button
-              type="button"
-              data-mobile-slot="melee"
-              data-ui-interactive="true"
+            <CelMobileActionButton
+              id="melee"
+              icon="melee"
+              tone="melee"
+              active={hud.isHealing}
               disabled={hud.isDriving && !hud.isPilotingHeli}
+              slotStyle={slotStyle('melee')}
               onPointerDown={(e) => {
                 if (hud.isDriving && !hud.isPilotingHeli) return;
                 e.preventDefault();
@@ -2222,19 +2248,17 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               }}
               onPointerUp={() => onMobileAction('melee', false)}
               onPointerCancel={() => onMobileAction('melee', false)}
-              style={slotStyle('melee')}
-              className={`cel-btn fixed pointer-events-auto w-11 h-10 sm:w-12 sm:h-11 bg-[#ff244c]/90 border border-white/65 font-mono-hud text-[8.5px] font-bold text-white ${
-                hud.isDriving && !hud.isPilotingHeli ? 'opacity-30 pointer-events-none' : ''
-              }`}
             >
               {hud.isPilotingHeli ? 'ROCKET' : 'PUNCH'}
-            </button>
+            </CelMobileActionButton>
 
-            <button
-              type="button"
-              data-mobile-slot="heal"
-              data-ui-interactive="true"
+            <CelMobileActionButton
+              id="heal"
+              icon="parry"
+              tone="heal"
+              active={hud.isHealing}
               disabled={hud.isDriving}
+              slotStyle={slotStyle('heal')}
               onPointerDown={(e) => {
                 if (hud.isDriving) return;
                 e.preventDefault();
@@ -2243,66 +2267,49 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               }}
               onPointerUp={() => onMobileAction('heal', false)}
               onPointerCancel={() => onMobileAction('heal', false)}
-              style={slotStyle('heal')}
-              className={`cel-btn fixed pointer-events-auto w-12 h-10 sm:w-13 sm:h-11 border font-mono-hud text-[7.5px] leading-[1.05] font-bold px-0.5 text-center ${
-                hud.isDriving ? 'opacity-30 pointer-events-none ' : ''
-              }${
-                hud.isHealing
-                  ? 'bg-[#10b981] text-[#052e16] border-white'
-                  : 'bg-[#0a2920]/88 text-[#6ee7b7] border-[#34d399]/70'
-              }`}
             >
-              {hud.isHealing ? 'HEALING' : 'PARRY / HEAL'}
-            </button>
+              {hud.isHealing ? 'HEAL' : 'PARRY'}
+            </CelMobileActionButton>
 
-            <button
-              type="button"
-              data-mobile-slot="tk"
-              data-ui-interactive="true"
+            <CelMobileActionButton
+              id="tk"
+              icon="tk"
+              tone="tk"
+              active={hud.telekinesisActive}
               disabled={hud.isDriving && hud.darkCelActive}
+              slotStyle={slotStyle('tk')}
               onClick={() => onTriggerPower(hud.darkCelActive || hud.telekinesisActive ? 'telekinesis' : 'lockOn')}
-              style={slotStyle('tk')}
-              className={`cel-btn fixed pointer-events-auto w-11 h-10 sm:w-12 sm:h-11 border font-mono-hud text-[8.5px] font-bold ${
-                hud.isDriving && hud.darkCelActive ? 'opacity-30 pointer-events-none ' : ''
-              }${
-                hud.telekinesisActive
-                  ? 'bg-[#f43f5e] text-white border-white'
-                  : 'bg-[#1b1028]/88 text-[#f9a8d4] border-[#f43f5e]/60'
-              }`}
             >
               {hud.darkCelActive || hud.telekinesisActive ? 'TK' : 'LOCK'}
-            </button>
+            </CelMobileActionButton>
 
-            <button
-              type="button"
-              data-mobile-slot="smash"
-              data-ui-interactive="true"
+            <CelMobileActionButton
+              id="smash"
+              icon="smash"
+              tone="smash"
               disabled={hud.isDriving}
+              slotStyle={slotStyle('smash')}
               onClick={() => onTriggerPower('bioSlam')}
-              style={slotStyle('smash')}
-              className={`cel-btn fixed pointer-events-auto w-11 h-10 sm:w-12 sm:h-11 bg-[#120e21]/88 border border-[#a855f7]/65 font-mono-hud text-[8.5px] font-bold text-[#e9d5ff] ${
-                hud.isDriving ? 'opacity-30 pointer-events-none' : ''
-              }`}
             >
               SMASH
-            </button>
+            </CelMobileActionButton>
 
-            <button
-              type="button"
-              data-mobile-slot="act"
-              data-ui-interactive="true"
+            <CelMobileActionButton
+              id="act"
+              icon="act"
+              tone="act"
+              slotStyle={slotStyle('act')}
               onClick={() => onTriggerPower('hijack')}
-              style={slotStyle('act')}
-              className="cel-btn fixed pointer-events-auto w-11 h-10 sm:w-12 sm:h-11 bg-[#0c2d42]/90 border border-[#38bdf8]/75 font-mono-hud text-[8.5px] font-bold text-[#7dd3fc]"
             >
               ACT
-            </button>
+            </CelMobileActionButton>
 
-            <button
-              type="button"
+            <CelMobileActionButton
+              id="jump"
+              icon="jump"
+              tone="jump"
               aria-label="Jump, Swing, or Fly Up"
-              data-mobile-slot="jump"
-              data-ui-interactive="true"
+              slotStyle={slotStyle('jump')}
               onPointerDown={(e) => {
                 e.preventDefault();
                 e.currentTarget.setPointerCapture(e.pointerId);
@@ -2312,18 +2319,16 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               }}
               onPointerUp={() => onMobileAction(jumpPressActionRef.current, false)}
               onPointerCancel={() => onMobileAction(jumpPressActionRef.current, false)}
-              style={slotStyle('jump')}
-              className="cel-btn fixed pointer-events-auto w-11 h-12 sm:w-12 sm:h-14 bg-[#7e22ce]/88 border-2 border-[#d8b4fe]/80 font-mono-hud text-[8.5px] font-bold text-white flex flex-col items-center justify-center"
             >
-              <span className="text-xs leading-none">▲</span>
-              <span>{mobileJumpLabel}</span>
-            </button>
+              {mobileJumpLabel}
+            </CelMobileActionButton>
 
-            <button
-              type="button"
+            <CelMobileActionButton
+              id="sneak"
+              icon="sneak"
+              tone="swing"
               aria-label="Sneak or Fly Down"
-              data-mobile-slot="sneak"
-              data-ui-interactive="true"
+              slotStyle={slotStyle('sneak')}
               onPointerDown={(e) => {
                 e.preventDefault();
                 e.currentTarget.setPointerCapture(e.pointerId);
@@ -2331,12 +2336,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               }}
               onPointerUp={() => onMobileAction('sneak', false)}
               onPointerCancel={() => onMobileAction('sneak', false)}
-              style={slotStyle('sneak')}
-              className="cel-btn fixed pointer-events-auto w-11 h-11 sm:w-12 sm:h-12 bg-[#16122a]/88 border border-white/40 font-mono-hud text-[8px] font-bold text-[#cbd5e1] flex flex-col items-center justify-center"
             >
-              <span className="text-xs leading-none">▼</span>
-              <span>{hud.isFlying ? 'DOWN' : 'SNEAK'}</span>
-            </button>
+              {hud.isFlying ? 'DOWN' : 'SNEAK'}
+            </CelMobileActionButton>
           </div>
         );
       })()}

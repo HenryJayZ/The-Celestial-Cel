@@ -1,0 +1,251 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#07060d"/>
+      <stop offset="0.55" stop-color="#15102a"/>
+      <stop offset="1" stop-color="#231238"/>
+    </linearGradient>
+    <radialGradient id="glass" cx="0.32" cy="0.2" r="0.9">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.24"/>
+      <stop offset="0.38" stop-color="#a78bfa" stop-opacity="0.12"/>
+      <stop offset="1" stop-color="#07060d" stop-opacity="0.82"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#e9d5ff" stop-opacity="0.9"/>
+      <stop offset="0.45" stop-color="#c084fc" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#38bdf8" stop-opacity="0.72"/>
+    </linearGradient>
+    <filter id="shadow" x="-60%" y="-60%" width="220%" height="220%">
+      <feDropShadow dx="0" dy="8" stdDeviation="9" flood-color="#000000" flood-opacity="0.58"/>
+    </filter>
+    <filter id="blur" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="28"/>
+    </filter>
+  <defs>
+    <linearGradient id="cel-cyan" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#bdf6ff"/>
+      <stop offset="0.48" stop-color="#38bdf8"/>
+      <stop offset="1" stop-color="#6366f1"/>
+    </linearGradient>
+    <linearGradient id="cel-pink" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffd0dc"/>
+      <stop offset="0.45" stop-color="#ff3d61"/>
+      <stop offset="1" stop-color="#c026d3"/>
+    </linearGradient>
+    <linearGradient id="cel-violet" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f1e5ff"/>
+      <stop offset="0.45" stop-color="#c084fc"/>
+      <stop offset="1" stop-color="#7c3aed"/>
+    </linearGradient>
+    <linearGradient id="cel-gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fff5c7"/>
+      <stop offset="0.48" stop-color="#fbbf24"/>
+      <stop offset="1" stop-color="#f97316"/>
+    </linearGradient>
+    <linearGradient id="cel-mint" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#d9ffec"/>
+      <stop offset="0.48" stop-color="#4ade80"/>
+      <stop offset="1" stop-color="#14b8a6"/>
+    </linearGradient>
+    <linearGradient id="cel-ice" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.55" stop-color="#dbeafe"/>
+      <stop offset="1" stop-color="#93c5fd"/>
+    </linearGradient>
+  </defs>
+  <symbol id="icon-move" viewBox="0 0 64 64">
+    <circle cx="32" cy="32" r="21" fill="none" stroke="url(#cel-cyan)" stroke-width="2.4" opacity="0.72"/>
+    <circle cx="32" cy="32" r="5" fill="url(#cel-cyan)"/>
+    <g fill="none" stroke="url(#cel-cyan)" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M32 5v12M27 11l5-6 5 6"/>
+      <path d="M32 59V47M27 53l5 6 5-6"/>
+      <path d="M5 32h12M11 27l-6 5 6 5"/>
+      <path d="M59 32H47M53 27l6 5-6 5"/>
+    </g>
+  </symbol>
+
+  <symbol id="icon-sprint" viewBox="0 0 64 64">
+    <g fill="none" stroke="url(#cel-gold)" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M8 20h20M4 30h16M10 40h14"/>
+      <path d="M29 14l20 18-20 18M36 32h22"/>
+    </g>
+  </symbol>
+
+  <symbol id="icon-laser" viewBox="0 0 64 64">
+    <path d="M7 32s9-13 25-13 25 13 25 13-9 13-25 13S7 32 7 32Z" fill="none" stroke="url(#cel-pink)" stroke-width="3"/>
+    <circle cx="32" cy="32" r="7" fill="url(#cel-pink)"/>
+    <circle cx="32" cy="32" r="3" fill="#fff1f5"/>
+    <path d="M43 27l16-9M45 32h17M43 37l16 9" fill="none" stroke="url(#cel-pink)" stroke-width="3" stroke-linecap="round"/>
+  </symbol>
+
+  <symbol id="icon-super" viewBox="0 0 64 64">
+    <circle cx="32" cy="32" r="12" fill="none" stroke="url(#cel-violet)" stroke-width="3"/>
+    <circle cx="32" cy="32" r="5" fill="url(#cel-violet)"/>
+    <g fill="none" stroke="url(#cel-violet)" stroke-width="3" stroke-linecap="round">
+      <path d="M32 4v10M32 50v10M4 32h10M50 32h10M12 12l7 7M45 45l7 7M52 12l-7 7M19 45l-7 7"/>
+    </g>
+    <path d="M35 17L24 34h8l-3 13 12-18h-8l2-12Z" fill="url(#cel-ice)"/>
+  </symbol>
+
+  <symbol id="icon-flight" viewBox="0 0 64 64">
+    <path d="M30 22C19 9 8 9 5 10c2 15 8 26 22 31l5-15" fill="none" stroke="url(#cel-cyan)" stroke-width="3.2" stroke-linejoin="round"/>
+    <path d="M34 22C45 9 56 9 59 10c-2 15-8 26-22 31l-5-15" fill="none" stroke="url(#cel-cyan)" stroke-width="3.2" stroke-linejoin="round"/>
+    <path d="M32 21v31M25 47l7 11 7-11" fill="none" stroke="url(#cel-ice)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M15 19l11 10M49 19L38 29" fill="none" stroke="url(#cel-cyan)" stroke-width="2.4" stroke-linecap="round"/>
+  </symbol>
+
+  <symbol id="icon-swing" viewBox="0 0 64 64">
+    <path d="M11 7c20 0 39 14 42 34" fill="none" stroke="url(#cel-cyan)" stroke-width="3.2" stroke-linecap="round"/>
+    <path d="M12 7c8 13 21 21 34 23" fill="none" stroke="url(#cel-ice)" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="2 5"/>
+    <path d="M47 36l9-5 3 10-8 7-8-4 4-8Z" fill="none" stroke="url(#cel-cyan)" stroke-width="3" stroke-linejoin="round"/>
+    <path d="M16 45l9 9M20 40l13 13M11 50l7 7" fill="none" stroke="url(#cel-violet)" stroke-width="3" stroke-linecap="round"/>
+  </symbol>
+
+  <symbol id="icon-melee" viewBox="0 0 64 64">
+    <path d="M17 29V17c0-3 2-5 5-5s5 2 5 5v9-13c0-3 2-5 5-5s5 2 5 5v13-10c0-3 2-5 5-5s5 2 5 5v12-6c0-3 2-5 5-5s5 2 5 5v19c0 15-9 24-24 24S17 55 14 46L8 31c-1-4 1-7 4-8 3-1 5 0 7 3l4 6" fill="none" stroke="url(#cel-pink)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M23 42c5 5 15 7 23 2" fill="none" stroke="url(#cel-ice)" stroke-width="2.4" stroke-linecap="round"/>
+  </symbol>
+
+  <symbol id="icon-parry" viewBox="0 0 64 64">
+    <path d="M32 6 54 14v15c0 14-8 23-22 29C18 52 10 43 10 29V14L32 6Z" fill="none" stroke="url(#cel-mint)" stroke-width="3.2" stroke-linejoin="round"/>
+    <path d="M32 45s-13-7-13-16c0-5 4-8 8-8 2 0 4 1 5 3 1-2 3-3 5-3 4 0 8 3 8 8 0 9-13 16-13 16Z" fill="url(#cel-mint)"/>
+    <path d="M20 14l24 30" fill="none" stroke="url(#cel-ice)" stroke-width="2" opacity="0.7"/>
+  </symbol>
+
+  <symbol id="icon-tk" viewBox="0 0 64 64">
+    <circle cx="40" cy="23" r="12" fill="none" stroke="url(#cel-violet)" stroke-width="2.8"/>
+    <circle cx="40" cy="23" r="4" fill="url(#cel-violet)"/>
+    <path d="M8 50c5-13 13-19 22-19l8 1-4 8 9-5 12 7-4 13H17L8 50Z" fill="none" stroke="url(#cel-violet)" stroke-width="3" stroke-linejoin="round"/>
+    <path d="M40 4v5M40 37v5M21 23h5M54 23h5M27 10l4 4M49 32l4 4M53 10l-4 4" fill="none" stroke="url(#cel-ice)" stroke-width="2.4" stroke-linecap="round"/>
+  </symbol>
+
+  <symbol id="icon-smash" viewBox="0 0 64 64">
+    <path d="M25 5h14l3 23-10 9-10-9L25 5Z" fill="none" stroke="url(#cel-gold)" stroke-width="3.2" stroke-linejoin="round"/>
+    <path d="M32 28v16M26 38l6 7 6-7" fill="none" stroke="url(#cel-gold)" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M9 51l13-5 10 4 10-4 13 5M16 58l9-4 7 3 7-3 9 4" fill="none" stroke="url(#cel-pink)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+
+  <symbol id="icon-act" viewBox="0 0 64 64">
+    <path d="M25 34V13c0-4 2-6 5-6s5 2 5 6v17l3-3c3-3 7-2 9 1l9 12c2 3 2 6 1 9l-4 8H27L12 39c-3-4-2-8 1-10 3-2 6-1 8 1l4 4Z" fill="none" stroke="url(#cel-ice)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M45 9l2-5M52 14l5-3M42 4l-1-3" fill="none" stroke="url(#cel-gold)" stroke-width="2.6" stroke-linecap="round"/>
+  </symbol>
+
+  <symbol id="icon-jump" viewBox="0 0 64 64">
+    <path d="M32 7 15 25l7 1v12h20V26l7-1L32 7Z" fill="none" stroke="url(#cel-cyan)" stroke-width="3.3" stroke-linejoin="round"/>
+    <path d="M19 45l13 12 13-12M24 45l8 7 8-7" fill="none" stroke="url(#cel-ice)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+
+  <symbol id="icon-sneak" viewBox="0 0 64 64">
+    <path d="M32 57 49 39l-7-1V26H22v12l-7 1 17 18Z" fill="none" stroke="url(#cel-violet)" stroke-width="3.3" stroke-linejoin="round"/>
+    <path d="M19 19 32 7l13 12M24 19l8-7 8 7" fill="none" stroke="url(#cel-ice)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+
+  <symbol id="icon-pause" viewBox="0 0 64 64">
+    <rect x="17" y="12" width="11" height="40" rx="4" fill="url(#cel-ice)"/>
+    <rect x="36" y="12" width="11" height="40" rx="4" fill="url(#cel-ice)"/>
+  </symbol>
+
+  <symbol id="icon-settings" viewBox="0 0 64 64">
+    <path d="M27 8h10l2 7 6 3 7-2 7 8-4 6v7l4 6-7 8-7-2-6 3-2 7H27l-2-7-6-3-7 2-7-8 4-6v-7l-4-6 7-8 7 2 6-3 2-7Z" fill="none" stroke="url(#cel-ice)" stroke-width="2.6" stroke-linejoin="round"/>
+    <circle cx="32" cy="32" r="9" fill="none" stroke="url(#cel-violet)" stroke-width="3"/>
+    <circle cx="32" cy="32" r="3" fill="url(#cel-violet)"/>
+  </symbol>
+
+  </defs>
+
+  <rect width="960" height="540" rx="28" fill="url(#bg)"/>
+  <circle cx="150" cy="420" r="170" fill="#38bdf8" opacity="0.08" filter="url(#blur)"/>
+  <circle cx="800" cy="280" r="210" fill="#c026d3" opacity="0.1" filter="url(#blur)"/>
+  <path d="M0 468 960 380v160H0Z" fill="#05050b" opacity="0.48"/>
+  <path d="M0 469 960 381" stroke="#c084fc" stroke-opacity="0.16"/>
+
+  <g font-family="Inter,Segoe UI,Arial,sans-serif">
+    <text x="36" y="42" fill="#f3eef9" font-size="19" font-weight="800" letter-spacing="3">CELESTIAL CEL · MOBILE CONTROL KIT</text>
+    <text x="37" y="65" fill="#b8a9d1" font-size="11" letter-spacing="1.7">SVG SYMBOLS · GLASS CIRCULAR BUTTONS · TWIN-STICK LANDSCAPE LAYOUT</text>
+  </g>
+
+  <!-- Left movement zone -->
+  <g transform="translate(176 348)" filter="url(#shadow)">
+    <circle r="96" fill="#07060d" fill-opacity="0.54" stroke="url(#rim)" stroke-width="2"/>
+    <circle r="76" fill="none" stroke="#38bdf8" stroke-opacity="0.28" stroke-width="1.5" stroke-dasharray="3 7"/>
+    <path d="M0-82v12M0 70v12M-82 0h12M70 0h12" stroke="#bdf6ff" stroke-opacity="0.58" stroke-width="3" stroke-linecap="round"/>
+    <g transform="translate(18 -14)">
+      <circle r="43" fill="url(#glass)" stroke="url(#rim)" stroke-width="2"/>
+      <use href="#icon-move" x="-28" y="-28" width="56" height="56"/>
+    </g>
+  </g>
+  <text x="176" y="476" text-anchor="middle" fill="#9d91b5" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="11" letter-spacing="2">FLOATING MOVE STICK</text>
+  <g transform="translate(305 425)">
+    <circle r="30" fill="url(#glass)" stroke="url(#rim)"/>
+    <use href="#icon-sprint" x="-21" y="-21" width="42" height="42"/>
+  </g>
+  <text x="305" y="466" text-anchor="middle" fill="#9d91b5" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="9">SPRINT</text>
+
+  <!-- Right action cluster: frequent buttons largest and closest to thumb -->
+  <g transform="translate(756 334)" filter="url(#shadow)">
+    <circle r="57" fill="url(#glass)" stroke="url(#rim)" stroke-width="2.4"/>
+    <use href="#icon-jump" x="-33" y="-33" width="66" height="66"/>
+    <text y="79" text-anchor="middle" fill="#dbeafe" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="11" font-weight="700" letter-spacing="1.4">JUMP</text>
+  </g>
+  <g transform="translate(842 246)" filter="url(#shadow)">
+    <circle r="51" fill="url(#glass)" stroke="#ff3d61" stroke-opacity="0.72" stroke-width="2"/>
+    <use href="#icon-laser" x="-30" y="-30" width="60" height="60"/>
+    <text y="71" text-anchor="middle" fill="#ffd0dc" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="11" font-weight="700" letter-spacing="1.4">LASER</text>
+  </g>
+  <g transform="translate(746 185)" filter="url(#shadow)">
+    <circle r="46" fill="url(#glass)" stroke="#c084fc" stroke-opacity="0.75" stroke-width="2"/>
+    <use href="#icon-super" x="-27" y="-27" width="54" height="54"/>
+    <text y="65" text-anchor="middle" fill="#e9d5ff" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="10" font-weight="700" letter-spacing="1.2">SUPER</text>
+  </g>
+  <g transform="translate(650 261)" filter="url(#shadow)">
+    <circle r="45" fill="url(#glass)" stroke="#38bdf8" stroke-opacity="0.68" stroke-width="2"/>
+    <use href="#icon-flight" x="-27" y="-27" width="54" height="54"/>
+    <text y="64" text-anchor="middle" fill="#bdf6ff" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="10" font-weight="700" letter-spacing="1.2">FLY</text>
+  </g>
+  <g transform="translate(756 439)">
+    <circle r="39" fill="url(#glass)" stroke="#fbbf24" stroke-opacity="0.7" stroke-width="1.8"/>
+    <use href="#icon-smash" x="-24" y="-24" width="48" height="48"/>
+    <text y="56" text-anchor="middle" fill="#fff5c7" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="9" font-weight="700">SMASH</text>
+  </g>
+  <g transform="translate(650 384)">
+    <circle r="38" fill="url(#glass)" stroke="#ff3d61" stroke-opacity="0.55" stroke-width="1.8"/>
+    <use href="#icon-melee" x="-23" y="-23" width="46" height="46"/>
+    <text y="55" text-anchor="middle" fill="#ffd0dc" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="9" font-weight="700">PUNCH</text>
+  </g>
+  <g transform="translate(858 384)">
+    <circle r="36" fill="url(#glass)" stroke="#38bdf8" stroke-opacity="0.55" stroke-width="1.8"/>
+    <use href="#icon-swing" x="-22" y="-22" width="44" height="44"/>
+    <text y="52" text-anchor="middle" fill="#bdf6ff" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="9" font-weight="700">SWING</text>
+  </g>
+
+  <!-- Secondary actions, smaller and away from the main thumb arc -->
+  <g transform="translate(554 334)">
+    <circle r="34" fill="url(#glass)" stroke="url(#rim)" stroke-width="1.6"/>
+    <use href="#icon-act" x="-21" y="-21" width="42" height="42"/>
+    <text y="49" text-anchor="middle" fill="#e9d5ff" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="9">ACT</text>
+  </g>
+  <g transform="translate(565 443)">
+    <circle r="31" fill="url(#glass)" stroke="#c084fc" stroke-opacity="0.5"/>
+    <use href="#icon-sneak" x="-19" y="-19" width="38" height="38"/>
+    <text y="45" text-anchor="middle" fill="#e9d5ff" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="9">DOWN</text>
+  </g>
+  <g transform="translate(650 137)">
+    <circle r="32" fill="url(#glass)" stroke="#4ade80" stroke-opacity="0.58"/>
+    <use href="#icon-parry" x="-20" y="-20" width="40" height="40"/>
+    <text y="46" text-anchor="middle" fill="#d9ffec" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="9">PARRY</text>
+  </g>
+  <g transform="translate(853 137)">
+    <circle r="32" fill="url(#glass)" stroke="#c084fc" stroke-opacity="0.58"/>
+    <use href="#icon-tk" x="-20" y="-20" width="40" height="40"/>
+    <text y="46" text-anchor="middle" fill="#e9d5ff" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="9">TK / LOCK</text>
+  </g>
+
+  <g transform="translate(886 52)">
+    <circle r="23" fill="url(#glass)" stroke="url(#rim)"/>
+    <use href="#icon-pause" x="-14" y="-14" width="28" height="28"/>
+  </g>
+  <g transform="translate(830 52)">
+    <circle r="23" fill="url(#glass)" stroke="url(#rim)"/>
+    <use href="#icon-settings" x="-14" y="-14" width="28" height="28"/>
+  </g>
+</svg>
