@@ -1,7 +1,27 @@
-# 🎀 MEGA Handoff — The Celestial Cel (resume here)
+# 🎀 MEGA Handoff — The Celestial Cel
 
-**Updated:** 2026-12-13 (late) · **Resume in a new chat with this file open.**
-The new chat auto-loads `AGENTS.md` (persona/directives survive). Everything technical for continuing is below.
+**Updated:** 2026-12-13 · **Release:** `v2612.13.1` · **Resume in a new chat with this file open.**
+This document is written so a fresh AI can debug the game **without re-deriving anything**. Read §0 first, then jump to the section your symptom points at.
+
+---
+
+## 0. 🚨 If something is broken, do THIS first
+
+1. **Reproduce it in a real browser before reading code.** Dev server:
+   ```bash
+   cd "/home/henry/Documents/Projects/HTML - JS/The Celestial Cel"
+   node node_modules/vite/bin/vite.js --port 3100 --strictPort --host 127.0.0.1 --bypass-lock
+   # → http://127.0.0.1:3100/?autostart=1            (desktop)
+   # → http://127.0.0.1:3100/?autostart=1&mobile=1   (force mobile HUD)
+   ```
+   If a server is already on :3100, reuse it — never start a second one.
+2. **Classify the layer** using the symptom table (§3). Do not "try things"; find the layer first.
+3. **Prove the cause with a number** (element rect, `elementFromPoint`, console error, FPS, draw calls). The probe harness in §4 exists exactly for this.
+4. **Fix the smallest correct thing.** No architecture rewrites while a bug is open.
+5. **Verify, in this order:** `npx tsc --noEmit` → `npm run build` → headless smoke → the relevant probe. Only then say "fixed".
+6. **Ship:** bump versions (§8), rsync → commit → push → tag, let CI build the APK.
+
+**Never declare a fix from code reading alone.** Every claim in this repo should have a command output behind it. 🎀
 
 ---
 
@@ -9,18 +29,15 @@ The new chat auto-loads `AGENTS.md` (persona/directives survive). Everything tec
 
 | Thing | Path |
 |---|---|
-| Working project dir | `/home/henry/Documents/Projects/HTML - JS/The Celestial Cel` |
-| **Git repo clone (push target)** | `/home/henry/Documents/Projects/OpenCode/tmp/celestial-cel-repo` |
-| GitHub repo | `HenryJayZ/The-Celestial-Cel` |
-| SVG icon sprite | `public/assets/mobile/controls.svg` |
+| Working project dir (**not** a git repo) | `/home/henry/Documents/Projects/HTML - JS/The Celestial Cel` |
+| Git repo clone (**push target**) | `/home/henry/Documents/Projects/OpenCode/tmp/celestial-cel-repo` |
+| GitHub | `HenryJayZ/The-Celestial-Cel` |
+| Mobile SVG sprite | `public/assets/mobile/controls.svg` |
 | SVG preview sheet | `public/assets/mobile/preview.svg` |
-| New handoff copy | `/home/henry/MEGA_Handoff.md` |
-| Probe scripts (mobile HUD / vitals) | `/tmp/opencode/celestial_mobile_probe.py`, `/tmp/opencode/celestial_vitals_probe.py` |
+| Debug probes | `scripts/probes/*.py` (§4) |
+| Handoff copy | `/home/henry/MEGA_Handoff.md` |
 
-> ⚠️ The **project dir is NOT a git repo**. The **repo clone is in `tmp/celestial-cel-repo`**.
-> Workflow: edit in project dir → `rsync` into the clone → commit → push → tag.
-
-**Syncing command that works:**
+**Sync project → clone** (the project dir is not a repo; this is the only supported sync):
 ```bash
 rsync -a --delete \
   --exclude '.git' --exclude 'node_modules' --exclude 'dist/' --exclude 'apk/' \
@@ -31,116 +48,160 @@ rsync -a --delete \
   "/home/henry/Documents/Projects/OpenCode/tmp/celestial-cel-repo/"
 ```
 
-**Git push:** token must be supplied inline or auth fails:
+**Push** (auth fails without the inline token):
 ```bash
 GH_TOKEN="$GITHUB_TOKEN_ADMIN" git push
-GH_TOKEN="$GITHUB_TOKEN_ADMIN" git push origin v2612.13.1
+GH_TOKEN="$GITHUB_TOKEN_ADMIN" git push origin vX.Y.Z
 ```
-(The env var is `$GITHUB_TOKEN_ADMIN`, length 40. Never print it.)
+The env var is **`$GITHUB_TOKEN_ADMIN`** (40 chars). Never print it, never echo `${VAR:-...}`.
 
 ---
 
-## 2. Current build state ✅
+## 2. Code map (where to look for what)
 
-- **Tag:** `v2612.13.1` (this session's release).
-- APK release URLs follow:
-  - `.../releases/download/v2612.13.1/TheCelestialCel-2612.13.1.apk`
-  - `.../releases/download/v2612.13.1/TheCelestialCel-offline.apk`
-- `android/app/build.gradle`: `applicationId "HenryJayZ.Celgames.The_Celestial_Cel"`, `versionCode 2612131`, `versionName "2612.13.1"`.
-  ⚠️ Hyphens are **illegal** in Android `applicationId` — keep underscores.
-- `package.json` version = `2612.13.1`; `scripts/build-apk.sh` + `.github/workflows/release-apk.yml` APK filenames updated to match.
-- Release workflow: `.github/workflows/release-apk.yml` (`on: push tags v*.*.*` + `workflow_dispatch`). `build-apk.yml` is branch-scoped to `main` so tag pushes don't double-run.
+| File | Lines | Role |
+|---|---|---|
+| `src/App.tsx` | 558 | Mounts the engine once, owns React-level UI state, `?autostart=1&mobile=1` handling, WebGL-independent overlays |
+| `src/engine/gameEngine.ts` | 7585 | **The game.** Input listeners (`onKeyDown/onMouseDown/onMouseUp/onMouseMove`), player physics, save load, HUD snapshot emission, pointer lock, dispose |
+| `src/engine/renderer.ts` | 705 | WebGLRenderer, EffectComposer, RenderPass, **GTAO**, adaptive quality, composer targets/DepthTexture |
+| `src/engine/cityBuilder.ts` | 4766 | City geometry, materials, `damageBuilding()`, `freezeStaticMatrices()`, building registry (`buildingId`s) |
+| `src/engine/cityChunker.ts` | 172 | Spatial chunk re-meshing (`CHUNK_SIZE = 384`), `activateBuildingDetail(id)` |
+| `src/engine/renderUtils.ts` | 17 | `setCulledGroupVisible()` — freezes/restores matrix trees on visibility flips |
+| `src/engine/livingWorld.ts` | 2561 | Traffic, peds, helis, ambient life |
+| `src/engine/combatMissions.ts` | 2482 | Enemies, bosses, mission logic |
+| `src/engine/cosmicSandbox.ts`, `planetaryWorld.ts`, `proceduralEarth.ts`, `oldTownDistrict.ts` | — | Space mode, planets, procedural Earth, Old Town |
+| `src/engine/{rapierPhysics,destructionFx,craterSystem,textures,atmosphere,audio,villainRig,scratch,miniTasks}.ts` | — | Physics, FX, craters, materials, sky, sound, hero rig, shader sandbox, side quests |
+| `src/components/GameHUD.tsx` | 2771 | **All HUD.** Desktop HUD, mobile controls + layout editor + wizard, alerts, toasts, power dock |
+| `src/components/Modals.tsx` | 2370 | Settings/quality/missions/controls/waypoints/etc. |
+| `src/game/worldMath.ts` | 3638 | Pure math: save load/sanitize, mobile HUD layout defaults, flight speed, physics helpers |
+| `src/game/types.ts` | 587 | `SaveData`, `HudState`, quality/layout types |
+| `src/game/physics.test.ts` | — | Pure-physics assertions (no npm `test` script; previous run: 25/25) |
+| `src/index.css` | 322 | Tailwind import + `cel-*` classes: `.cel-mobile-btn`, `.cel-mobile-stick*`, `.cel-mobile-dpad*`, `.villain-panel`, `.cut-corner` |
 
-**If you need another build later:** bump the 4 version spots (package.json, build.gradle versionCode+versionName, build-apk.sh x2 paths, release-apk.yml x2 paths), push tag `v2612.13.2`, CI does the rest.
+Rendering pipeline / perf invariants are in §6 — **read those before touching renderer, city, or matrices.**
 
 ---
 
-## 3. ✅ Bugs fixed this session (with runtime evidence)
+## 3. Symptom → where to look
 
-### Bug A — phone action buttons were dead (tap = punch)
-**Root cause:** `pointer-events` is an **inherited** property. `[data-mobile-controls]` is `pointer-events-none`, and `.cel-mobile-btn` never opted back in — so all 11 round buttons computed to `pointer-events: none`, every tap fell through to the full-screen `[data-mobile-look-zone]`, and Android's synthetic `mousedown` hit the melee branch (`gameEngine.onMouseDown`) → punch.
-
-**Fixes:**
-1. `src/index.css` → `.cel-mobile-btn { pointer-events: auto; user-select: none; }` (plus `pointer-events-auto` class on the component for belt-and-braces).
-2. `src/engine/gameEngine.ts` → `uiTouchShieldUntil` guard: a `touchstart` whose target is inside `[data-ui-interactive="true"]` arms a 650 ms shield, and `onMouseDown` early-returns while armed. Even if a control is overlapped by another layer, the tap can never become a punch. Listener is `{ passive: true, capture: true }`, removed on dispose.
-
-**Measured (Playwright, Pixel 7 emulation 412×915, `has_touch`, `?autostart=1&mobile=1`):**
-
-| | before | after (dev) | after (prod bundle) |
-|---|---|---|---|
-| `pointer-events` on all 11 buttons | `none` | `auto` | `auto` |
-| buttons Playwright can tap | **0 / 11** | **11 / 11** | **11 / 11** |
-| where a tap lands | look-zone `div`, not interactive | the button's `<use>` | the button's `<use>` |
-| console / page errors | 0 | 0 | 0 |
-
-Functional tap test: tapping FLY toggles the button to `.is-active` (i.e. `hud.isFlying` actually flipped), all 11 slots are the topmost element at their own centre, no page errors.
-
-### Bug B — joystick/d-pad were ugly → now minimal
-`src/index.css` rewritten for the whole movement cluster:
-- Stick base: `rgba(6,8,14,0.2)` fill, single `1.5px rgba(255,255,255,0.2)` ring, **no gradients, no glow**.
-- Knob: flat `rgba(242,244,252,0.84)` disc, `0 2px 10px` shadow only.
-- Guide icon: 26 % size at `0.2` opacity (was 62 % at `0.66` with a drop-shadow), so it no longer reads as a giant cloudy glyph.
-- D-pad + pad buttons: hairline circles, no glass orbs; sprint keeps a soft crimson accent.
-- **Real layout bug fixed:** the idle knob was positioned `relative` but still had `translate(-50%,-50%)`, parking it half outside the base's top-left corner (measured centre error **−59, −59 px**). The base is now a centring flex box and the inline transform only applies the drag delta; the floating (unlocked) knob still uses the `-50%` offset. Measured centre error now **0, 0**.
-
-### New — Cel vitals moved to the top-left on mobile
-- The vitals card (HP + MPH/ALT + vehicle armor) was extracted into `renderCelVitals(variant)` in `GameHUD.tsx` so desktop and mobile share one definition.
-- Desktop unchanged: bottom-left (`left-3`, `bottom-4`).
-- Mobile: lives inside the existing top-left flex stack, so it sits under the heat/mission cards and **can never be covered by the movement stick**.
-- The banner toast (`hud.bannerText`) now flows directly **below** the vitals in the same stack (desktop keeps its old fixed position).
-- **GUI scaling:** yes — the `LAYOUT` editor has an `ALL SCALE` slider (65 %–145 %) plus per-slot scale. The mobile vitals honours it via a clamped `zoom` (0.9–1.2) so the card grows/shrinks with the controls and the info text re-flows automatically.
-- **Smart fallback:** if the movement stick is dragged into the top-left quadrant (`xPct < 52 && yPct < 48`), the horizontal space is contested — the vitals card hops to the top-right and collapses to the compact variant (no vehicle/heli rows, no ALT column).
-
-**Measured (`celestial_vitals_probe.py`, all PASS):**
-
-| scenario | result |
+| Symptom | Look here first |
 |---|---|
-| default mobile | vitals `12,79 → 166,165`; stick `11,563 → 129,681`; overlap **0 px²**; toast top 169 ≥ vitals bottom 165 |
-| `ALL SCALE 145 %` | vitals 185×101, overlap 0, fully on-screen |
-| stick dragged to 22 %/22 % | vitals hops to `250..400`, compact (no `ALT M`), overlap 0 |
-| desktop 1440×900 | vitals stays bottom-left, no mobile variant, no mobile controls |
+| A HUD button does nothing / taps hit the world instead | `pointer-events` **is inherited** — check the control's computed `pointer-events` and its ancestor's. Probe with `document.elementFromPoint(cx, cy)` (§4). Container `[data-mobile-controls]` is `pointer-events-none`; controls must opt in. |
+| A tap both fires an action *and* punches | Synthetic `mousedown` after `touchend` reaching `gameEngine.onMouseDown`. There is a `uiTouchShieldUntil` guard (§9); check it's still wired (`touchstart` capture listener + removal on dispose) |
+| A button works on desktop but not on a phone | Real touch path: `touch-action`, `setPointerCapture`, synthetic mouse events, `hud.isDriving` disabling slots (laser/super/flight/heal/smash/tk/swing disable while driving) |
+| HUD element overlaps another / hides behind controls | Layout slots live in `hud.mobileHudLayout` (`xPct`/`yPct`/`scale`), rendered via `slotStyle()` in `GameHUD.tsx`. Vitals/toasts flow in the top-left stack (§7) |
+| Joystick/knob looks offset or blurry | `.cel-mobile-stick*` in `src/index.css`; idle knob is flex-centred, floating knob is absolute + `translate(-50%,-50%)` — the inline transform must match the positioning mode |
+| Camera/collision/physics weirdness | `gameEngine` (fixed-step simulation), `rapierPhysics.ts`, `worldMath.ts` pure helpers |
+| FPS collapse / stutter | §6 + `renderer.ts` quality ladder, per-frame allocations, instance culling, `scene.updateMatrixWorld()` call sites |
+| Buildings won't break / break wrongly | `cityBuilder.damageBuilding()` → `cityChunker.activateBuildingDetail(id)` **before** damage; `gameEngine.damageDestructibleProp()` does the same for props |
+| Space/planet/atmosphere issues | `cosmicSandbox.ts`, `planetaryWorld.ts`, `proceduralEarth.ts`, `atmosphere.ts` |
+| Save not persisting / settings reset | `loadSaveData`/`sanitize*` in `worldMath.ts`, key `amazing_cel_villain_save_v1`; watch `mobilePerfMigration` |
+| APK built but looks unchanged | CI builds `dist` fresh; make sure the asset is the new tag (`TheCelestialCel-<version>.apk`) and the install actually replaced the old package |
 
 ---
 
-## 4. 🚀 Performance work already in the tree (do NOT undo)
+## 4. 🧪 Debug harness (proven, reuse it)
 
-Baseline **~3.5–5 FPS on Ultra** → production adaptive Ultra **21.5 FPS** (High 20.5) on the Intel HD 4600. The honest win is ~4–6× with AO kept on.
+`scripts/probes/celestial_mobile_probe.py` — boots a Pixel-7-emulated Chromium (`is_mobile`, `has_touch`, 412×915), seeds the save to skip the wizard, then asserts **every** `[data-mobile-slot]` is hit-testable, records the real `elementFromPoint`, the stick/knob geometry, console errors, and screenshots.
+`scripts/probes/celestial_vitals_probe.py` — four layout scenarios (default / 145% scale / stick moved to top-left / desktop) with rect-overlap assertions.
 
-1. **`cityChunker.ts`** — spatial chunk re-meshing, `CHUNK_SIZE = 384`; intact buildings baked into per-chunk material batches (~12 chunks / 144 materials / 427 meshes). `activateBuildingDetail(id)` evicts a damaged building back to its destructible hierarchy and rebuilds only that chunk. Temple (`oldtown_mazu_temple`) stays un-chunked for the GLB swap. `cityBuilder.damageBuilding()` and `gameEngine.damageDestructibleProp()` both call it first.
-2. **GTAO depth reuse** — composer targets own real `DepthTexture` (rt1 + rt2), `gtaoPass.setGBuffer(...)`, AO reuses main-pass depth (`renderGBuffer=false`).
-3. **Matrix freeze** — `scene.matrixWorldAutoUpdate = false`, `updateMatrixWorld()` once per frame; `cityBuilder.freezeStaticMatrices()`; `renderUtils.setCulledGroupVisible()` freezes/restores subtrees.
-4. **Per-instance frustum culling** for static `InstancedMesh` where `castShadow === false` only (shadow casters stay unculled → off-screen objects still shadow the view).
-5. Palm instances 559 → ~227 visible.
+```bash
+/home/henry/Documents/Projects/Python/venv/bin/python scripts/probes/celestial_mobile_probe.py \
+  "http://127.0.0.1:3100/?autostart=1&mobile=1" before
+# exit 0 = all 11 buttons tappable; exit 1 = something is stealing the taps
+```
+Screenshots land in `/tmp/opencode/cel-probe/`.
 
-Repro scripts were in `/tmp/opencode/` (`celestial_deep_profile.py`, `celestial_layers.py`, `celestial_chunk_stats.py`, `celestial_prod_profile.py`, `celestial_damage_check.py`, `celestial_cpu_profile.py`) — may be gone; recreate if needed.
-Dev server: `node node_modules/vite/bin/vite.js --port 3100 --strictPort --host 127.0.0.1 --bypass-lock` → `http://127.0.0.1:3100/?autostart=1`.
-
-Mobile defaults: `mobilePerfMigration === 2` sets Medium + round SVG layout; `movementMode` default `joystick_unlocked`. **No migration bump was needed this session** (no layout defaults changed).
-
----
-
-## 5. Mobile SVG control kit
-
-- Sprite: `public/assets/mobile/controls.svg` — 15 `<symbol id="icon-*">`, gradients `cel-cyan/pink/violet/gold/mint/ice`. Use `<use href="/assets/mobile/controls.svg#icon-laser" />`; add a symbol then use it via `CelMobileActionButton`.
-- `public/assets/mobile/preview.svg` is standalone (symbols embedded) — safe for screenshots.
-- Layout defaults: `computeDefaultMobileHudLayout()` in `src/game/worldMath.ts`; sanitisation in `sanitizeMobileHudLayout()` (clamps x 4–96, y 12–95, scale 0.65–1.5, global 0.65–1.45). If you change defaults, bump `mobilePerfMigration`.
-- Save key: `amazing_cel_villain_save_v1`.
-
----
-
-## 6. Loop-debug / AGENTS reminders
-
-- Use `/home/henry/Documents/Projects/Python/venv/bin/python` (has playwright + deps).
-- NEVER `pkill`/`pgrep -f` without the bracket trick (`pkill -f 'name[.]py'`). Never `rm` — move to `/home/henry/Documents/Projects/OpenCode/tmp/Trash`.
-- Never print `$GITHUB_TOKEN_ADMIN`.
-- Version scheme `YYM.DD.V`; the APK keeps its own `v2612.13.x` tag line.
-- **Measure before declaring** — every claim above has a probe/exit code behind it.
+**Minimum Playwright snippet for any HUD bug** (copy-paste, adjust selectors):
+```python
+page.goto("http://127.0.0.1:3100/?autostart=1&mobile=1")
+page.wait_for_selector("[data-mobile-slot]")
+el = page.eval_on_selector('[data-mobile-slot="jump"]', """b => {
+  const r = b.getBoundingClientRect();
+  const hit = document.elementFromPoint(r.left + r.width/2, r.top + r.height/2);
+  return { pe: getComputedStyle(b).pointerEvents,
+           hit: hit.tagName + '.' + (hit.className || ''),
+           inside: hit.closest('[data-mobile-slot]')?.dataset.mobileSlot || null };
+}""")
+```
+- **Skip the mobile calibration wizard** by seeding the save in `context.add_init_script`:
+  `localStorage.setItem('amazing_cel_villain_save_v1', JSON.stringify({mobileWizardCompleted:true, mobileControlsMode:'on', mobilePerfMigration:2, quality:'low'}))`
+- `page.locator(...).click(trial=True)` is the cleanest "can a thumb actually hit this" test.
+- Headless WebGL works with `--use-gl=swiftshader --enable-unsafe-swiftshader` (slow but functional).
+- One-shot smoke test (canvas mounts, no console errors): `CELESTIAL_HEADLESS=1 ./Launch_Playwright.sh` → expects exit 0.
 
 ---
 
-## 7. Next steps
+## 5. Rules that save you (non-negotiable)
 
-1. Confirm the `v2612.13.1` GitHub Actions run attached both APKs (CI builds `npm run build` + capacitor sync).
-2. Install on the phone and verify **with a thumb, not a mouse**: every action button fires, no phantom PUNCH, stick is minimal, vitals sits top-left while moving.
-3. If a button still misbehaves, check `hud.isDriving` (laser/super/flight/heal/smash/tk/swing are disabled while driving) before touching hit-testing — the CSS root cause is gone.
-4. Optional perf stretch: `CHUNK_SIZE = 768`, and a GTAO low-sample path for weak GPUs (do not drop AO entirely).
+- **Measure, then claim.** No "fixed" without an exit code, a rect, or a console log.
+- **Batch tool calls.** Henny is on metered data (~20 MB per round trip): read everything at once, think once, edit once.
+- **No `pkill`/`pgrep -f` without the bracket trick** (`pkill -f 'probe[.]py'`) — the pattern matches its own shell and hangs the tool forever.
+- **No `rm`.** Move deletions to `/home/henry/Documents/Projects/OpenCode/tmp/Trash`.
+- **Use the venv Python:** `/home/henry/Documents/Projects/Python/venv/bin/python` (has Playwright + deps).
+- **Version scheme** `YYM.DD.V` for builds; the APK line continues `v2612.13.x`.
+- **Two-strike rule:** if an approach fails twice, change approach, don't retry harder.
+
+---
+
+## 6. ⚡ Performance invariants (do **not** undo)
+
+Baseline **~3.5–5 FPS Ultra** → adaptive Ultra **21.5 FPS** (High 20.5) on an Intel HD 4600. The win is ~4–6× **with AO kept on** — do not "fix" perf by deleting AO or shadows.
+
+1. **Chunked city** — `cityChunker.ts`, `CHUNK_SIZE = 384`; intact buildings baked into per-chunk material batches (~12 chunks / 144 materials / 427 meshes). `activateBuildingDetail(id)` evicts a damaged building back to its destructible hierarchy and rebuilds only that chunk. Temple `oldtown_mazu_temple` stays un-chunked (GLB swap).
+2. **GTAO depth reuse** — composer targets own real `DepthTexture` (rt1 + rt2), `gtaoPass.setGBuffer(...)`, `renderGBuffer=false`: AO reuses the main-pass depth instead of re-rendering normals. Composer buffer swap is patched on `pass.render` each frame.
+3. **Matrix freeze** — `scene.matrixWorldAutoUpdate = false`, `updateMatrixWorld()` **once per frame**; `cityBuilder.freezeStaticMatrices()`; `renderUtils.setCulledGroupVisible()` freezes/restores subtrees for vehicles/peds/helis/enemies.
+4. **Per-instance frustum culling** only for static `InstancedMesh` with `castShadow === false` (shadow casters must stay unculled or off-screen objects stop shadowing the view). Instances + colors compacted per frame. Palms 559 → ~227 visible.
+5. Never add per-frame allocation in `renderFrame()` / `stepSimulation()`; never call `updateMatrixWorld()` inside a pass.
+
+Stretch ideas: `CHUNK_SIZE = 768`, low-sample GTAO path for weak GPUs.
+
+---
+
+## 7. 📱 Mobile HUD system
+
+- **Layout model:** `MobileHudLayout { movementMode, globalScale, slots: Record<MobileButtonId, {xPct, yPct, scale}> }`. Defaults in `computeDefaultMobileHudLayout()` (`worldMath.ts`), clamping in `sanitizeMobileHudLayout()` (x 4–96, y 12–95, slot scale 0.65–1.5, global 0.65–1.45). Default movement mode: `joystick_unlocked`.
+- **Rendering:** `slotStyle(id)` in `GameHUD.tsx` → `left/top %` + `translate(-50%,-50%) scale(...)`. Buttons are `position: fixed` inside a `pointer-events-none` full-screen container.
+- **GUI scaling:** the `LAYOUT` editor (`hudLayoutEditorOpen`) has `ALL SCALE` 65–145 % + per-slot scale. The mobile vitals card also honours it via a clamped `zoom` (0.9–1.2).
+- **Vitals placement:** desktop bottom-left; mobile **inside the top-left flex stack** (under heat/mission, above any info toast) so the movement stick can't cover it. If the stick is dragged into the top-left quadrant (`xPct < 52 && yPct < 48`) the card hops to the top-right and collapses to compact. All of it is `renderCelVitals(variant)` in `GameHUD.tsx`.
+- **Icons:** `public/assets/mobile/controls.svg`, 15 `<symbol id="icon-*">`; use `<use href="/assets/mobile/controls.svg#icon-laser" />`; add a symbol then reference it via `CelMobileActionButton`.
+- **Save:** key `amazing_cel_villain_save_v1`; migration marker `mobilePerfMigration` (currently `2`). **Bump it whenever you change layout defaults**, otherwise existing installs keep the old arrangement.
+
+---
+
+## 8. 📦 Build & release
+
+Current: **`v2612.13.1`** · `versionCode 2612131` · `versionName "2612.13.1"` · `applicationId "HenryJayZ.Celgames.The_Celestial_Cel"`.
+⚠️ Hyphens are illegal in `applicationId` (aapt fails) — keep the underscores.
+
+**Bump for the next build — all six spots:**
+1. `package.json` `version`
+2. `package-lock.json` (2 occurrences, usually via `npm version` or the same sed)
+3. `android/app/build.gradle` `versionCode` + `versionName`
+4. `scripts/build-apk.sh` APK filename (2 lines)
+5. `.github/workflows/release-apk.yml` asset paths (2 lines)
+
+Then: rsync → commit → `GH_TOKEN=... git push` → `git tag vX.Y.Z` → `GH_TOKEN=... git push origin vX.Y.Z`.
+CI (`release-apk.yml`, `on: push tags v*.*.*`) builds the APK and attaches it to the Release. Assets:
+`.../releases/download/vX.Y.Z/TheCelestialCel-X.Y.Z.apk` + `.../TheCelestialCel-offline.apk`.
+
+**Known CI quirk:** the all-in-one `Build & Release Offline Binaries (APK, EXE, AppImage)` workflow has an "auto-commit the offline APK back to main" step that fails on **tag** builds (`fatal: You are not currently on a branch`, exit 128) — that job reports failure even though the dedicated `Release Offline Android APK` workflow succeeds and publishes both APKs. Fix when convenient: gate that commit step with `if: github.ref_type == 'branch'`.
+
+---
+
+## 9. ✅ Already fixed — do not re-open
+
+- **Dead mobile buttons + phantom punch (v2612.13.1).** Root cause: `pointer-events` is inherited, so children of the `pointer-events-none` HUD container were unhittable and taps fell through to the look zone → synthetic `mousedown` → melee. Fixed by `pointer-events: auto` on `.cel-mobile-btn` and a 650 ms `uiTouchShieldUntil` guard in `gameEngine.onMouseDown` for any touch starting on `[data-ui-interactive="true"]`. Verified 0/11 → 11/11 tappable in dev **and** the production bundle.
+- **Ugly joystick + off-centre knob (v2612.13.1).** Minimal flat stick/d-pad in `index.css`; the idle knob kept the floating `-50%` offset while flex-positioned, sitting 59 px outside the base — now centred (0,0).
+- **Vitals hidden behind the joystick (v2612.13.1).** Moved into the mobile top-left stack, info text flows beneath, scales with `ALL SCALE`, top-right fallback when the stick claims the corner.
+
+If a symptom looks like one of these, it's a **regression in the fix**, not the original bug — check the listed file/guard first.
+
+---
+
+## 10. Nice-to-haves (not bugs)
+
+- `CHUNK_SIZE 768` experiment (fewer draw calls).
+- Low-sample GTAO path for very weak GPUs (keep AO).
+- Fix the tag-build CI quirk in §8.
+- On-device pass of the new mobile HUD (buttons, stick feel, vitals while moving) — emulation proves hit-testing, thumbs prove ergonomics.
