@@ -178,7 +178,6 @@ export const PauseOutcomeModal: React.FC<PauseOutcomeModalProps> = ({
               </button>
             </>
           )}
-          </div>
         </div>
       </div>
     </div>
@@ -2213,6 +2212,7 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
               </div>
             </>
           )}
+          </div>
         </div>
       </div>
     </div>
