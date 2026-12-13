@@ -1,0 +1,175 @@
+name: Build & Release Offline Binaries (APK, EXE, AppImage)
+
+on:
+  push:
+    paths-ignore:
+      - 'apk/*.apk'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    name: Build Offline Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Build offline web app & Android APK
+        run: bash scripts/build-apk.sh
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TheCelestialCel-offline-apk
+          path: apk/TheCelestialCel-offline.apk
+          retention-days: 90
+
+      - name: Commit /apk/TheCelestialCel-offline.apk to repo root
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f apk/TheCelestialCel-offline.apk
+          if ! git diff --cached --quiet; then
+            git commit -m "Build offline Android APK (/apk/TheCelestialCel-offline.apk) [skip ci]"
+            git push
+          else
+            echo "APK unchanged; nothing to commit."
+          fi
+
+  build-windows-exe:
+    name: Build Portable Windows EXE
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Build production web bundle
+        run: npm run build
+
+      - name: Strip non-runtime attachment archive before packaging
+        shell: pwsh
+        run: |
+          if (Test-Path "dist/assets/aistudio") {
+            Remove-Item -Recurse -Force "dist/assets/aistudio"
+          }
+
+      - name: Install Electron & electron-builder on Windows runner
+        run: npm install --no-save --no-audit --no-fund electron electron-builder
+
+      - name: Package Portable Windows EXE
+        run: npx electron-builder --win portable
+
+      - name: Upload Portable Windows EXE Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TheCelestialCel-Portable-Windows-EXE
+          path: release-win/TheCelestialCel-Portable.exe
+          retention-days: 90
+
+  build-linux-appimage:
+    name: Build Offline Linux AppImage
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Build production web bundle
+        run: npm run build
+
+      - name: Strip non-runtime attachment archive before packaging
+        run: rm -rf dist/assets/aistudio
+
+      - name: Install Electron & electron-builder on Linux runner
+        run: npm install --no-save --no-audit --no-fund electron electron-builder
+
+      - name: Package Offline Linux AppImage
+        run: npx electron-builder --linux AppImage --config.directories.output=release-linux
+
+      - name: Upload Linux AppImage Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TheCelestialCel-Linux-AppImage
+          path: release-linux/TheCelestialCel-x86_64.AppImage
+          retention-days: 90
+
+  release:
+    name: Publish APK, EXE & AppImage to GitHub Releases
+    needs: [build-apk, build-windows-exe, build-linux-appimage]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download Android APK
+        uses: actions/download-artifact@v4
+        with:
+          name: TheCelestialCel-offline-apk
+          path: release-bundle
+
+      - name: Download Windows Portable EXE
+        uses: actions/download-artifact@v4
+        with:
+          name: TheCelestialCel-Portable-Windows-EXE
+          path: release-bundle
+
+      - name: Download Linux AppImage
+        uses: actions/download-artifact@v4
+        with:
+          name: TheCelestialCel-Linux-AppImage
+          path: release-bundle
+
+      - name: Verify offline binaries
+        run: ls -lh release-bundle/
+
+      - name: Publish Offline Release on GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-offline
+          name: The Celestial Cel · Offline Releases (APK · EXE · AppImage)
+          body: |
+            Automated offline-ready builds for Android (`.apk`), Windows (`.exe` Portable), and Linux (`.AppImage` x86_64).
+          make_latest: true
+          fail_on_unmatched_files: false
+          files: |
+            release-bundle/TheCelestialCel-offline.apk
+            release-bundle/TheCelestialCel-Portable.exe
+            release-bundle/TheCelestialCel-x86_64.AppImage

@@ -11,7 +11,9 @@ import {
   GamePhase,
   GraphicsSettings,
   HeroAnimState,
+  HudAlwaysShowMap,
   HudSnapshot,
+  HudWidgetId,
   KeyBindings,
   LockOnScreenInfo,
   MinimapBlip,
@@ -45,9 +47,11 @@ import {
   BASE_UPGRADE_CAP,
   claimDailyBountyReward,
   clearAllPersistentSave,
+  computeCosmicHazardDrainPerSec,
   computeDefaultMobileHudLayout,
   computeFlightBuildingSmash,
   computeNotorietyStars,
+  computePlanetaryDaylightFactor,
   computeProgressiveFlightSpeed,
   computeSpaceRenderDistance,
   computeSuperLaserHealthDrain,
@@ -65,6 +69,7 @@ import {
   OCEAN_SURFACE_Y,
   persistSaveData,
   sanitizeGraphicsSettings,
+  sanitizeHudAlwaysShow,
   sanitizeMobileHudLayout,
   SHADOW_CEL_MISSIONS,
   syncDailyBountiesForDate,
@@ -163,6 +168,9 @@ export interface GameEngineAPI {
   returnToSpaceFromPrompt: () => void;
   returnToOrbitFromPlanet: () => void;
   setAllowInfiniteTerrain: (allow: boolean) => void;
+  setAutoHideHud: (enabled: boolean) => void;
+  setHudAlwaysShow: (widget: HudWidgetId, alwaysShow: boolean) => void;
+  setAllHudAlwaysShow: (alwaysShow: boolean) => void;
   setUiBlocked: (blocked: boolean) => void;
   setWantedLevel: (stars: number) => void;
   healFull: () => void;
@@ -560,6 +568,7 @@ export function createGameEngine(
   let darkCelActive = Boolean(save.darkCelActive);
   let spacePowerMode: SpacePowerMode = 'space';
   let spaceReentryCooldown = 0;
+  let reentryBlockedBodyId: string | null = null;
   let landedPlanetId: string | null = null;
   let landedPlanetName = '';
   let earthEntryChoiceOpen = false;
@@ -586,6 +595,8 @@ export function createGameEngine(
   let nearestPlanetKind = 'planet';
   let nearestPlanetIntegrity = 100;
   let nearestPlanetSliced = false;
+  let spaceHazardKind: 'none' | 'vacuum' | 'sun' | 'blackhole' = 'none';
+  let spaceHazardRate = 0;
 
   const isMobileInputActive = (): boolean => {
     if (save.mobileControlsMode === 'on') return true;
@@ -733,6 +744,9 @@ export function createGameEngine(
         : null;
     rctx.setCosmicOptics(snapOptics, elapsed);
     rctx.setBlackHoleLensing(cosmicSpaceView ? cosmic.getBlackHoleScreenLensing(camera) : []);
+    if (planetaryWorld.isActive()) {
+      planetaryWorld.update(0.016, elapsed, player.renderX, player.renderY, player.renderZ);
+    }
     syncBodyDataset();
     emitHud();
     rctx.renderFrame();
@@ -789,6 +803,8 @@ export function createGameEngine(
     inSpace = true;
     landedPlanetId = null;
     landedPlanetName = '';
+    spaceHazardKind = 'none';
+    spaceHazardRate = 0;
     earthEntryChoiceOpen = false;
     proceduralEdgePromptOpen = false;
     planetaryWorld.exitPlanet();
@@ -836,6 +852,9 @@ export function createGameEngine(
     earthEntryChoiceOpen = false;
     proceduralEdgePromptOpen = false;
     spaceReentryCooldown = 5.0;
+    reentryBlockedBodyId = 'earth';
+    spaceHazardKind = darkCelActive || cheats.godMode ? 'none' : 'vacuum';
+    spaceHazardRate = darkCelActive || cheats.godMode ? 0 : 1.0;
     planetaryWorld.exitPlanet();
     proceduralEarth.setActive(false);
     atmosphere.setPlanetaryAtmosphereOverride(null);
@@ -875,11 +894,15 @@ export function createGameEngine(
     snapTransitionView();
   };
 
-  const enterLandedPlanet = (body: CosmicBody) => {
+  const enterLandedPlanet = (body: CosmicBody, entryNormal?: THREE.Vector3) => {
     exitVehicleIfAny();
-    const spec = planetaryWorld.enterPlanet(body);
+    const starDir = cosmic.getHostStarDirection(body);
+    const daylight = entryNormal ? computePlanetaryDaylightFactor(entryNormal, starDir) : 1.0;
+    const spec = planetaryWorld.enterPlanet(body, daylight);
     landedPlanetId = body.id;
     landedPlanetName = body.name;
+    spaceHazardKind = 'none';
+    spaceHazardRate = 0;
     earthEntryChoiceOpen = false;
     cosmic.setVisible(false);
     city.root.visible = false;
@@ -890,7 +913,7 @@ export function createGameEngine(
 
     const floorY = planetaryWorld.sampleHeight(0, 12);
     player.x = 0;
-    player.y = floorY + 52;
+    player.y = floorY + 12;
     player.z = 12;
     player.prevX = player.x;
     player.prevY = player.y;
@@ -899,18 +922,22 @@ export function createGameEngine(
     player.renderY = player.y;
     player.renderZ = player.z;
     player.vx = 0;
-    player.vy = -8;
+    player.vy = -1.2;
     player.vz = 0;
+    player.yaw = Math.PI;
+    camYaw = 0;
+    camPitch = -0.07;
     player.isFlying = true;
     player.grounded = false;
     flightHoldSec = 0;
     sound.playSonicBoom();
-    villain.triggerWarpFlash(player.x, player.y, player.z);
     advanceVillainProgress('land_planets', 1, body.id);
     setBanner(
       spec.rainKind === 'diamond'
         ? `LANDED ON ${body.name.toUpperCase()} — DIAMOND RAIN STORM!`
-        : `LANDED ON ${body.name.toUpperCase()} — ${spec.subtitle}`,
+        : daylight < 0.18
+          ? `LANDED ON ${body.name.toUpperCase()} (NIGHT HEMISPHERE) — ${spec.subtitle}`
+          : `LANDED ON ${body.name.toUpperCase()} — ${spec.subtitle}`,
       3.4,
     );
     snapTransitionView();
@@ -924,6 +951,7 @@ export function createGameEngine(
     landedPlanetId = null;
     landedPlanetName = '';
     spaceReentryCooldown = 4.5;
+    reentryBlockedBodyId = src ? src.id : null;
     cosmic.setVisible(true);
     applyCustomGraphics(save.graphics);
 
@@ -956,12 +984,15 @@ export function createGameEngine(
     combat.clearSingularityArena();
     landedPlanetId = null;
     landedPlanetName = '';
+    spaceHazardKind = 'none';
+    spaceHazardRate = 0;
     earthEntryChoiceOpen = false;
     proceduralEdgePromptOpen = false;
     proceduralEdgePromptDismissed = false;
     proceduralEdgePromptContext = 'city_exit';
     allowCityReentryOnApproach = false;
     spaceReentryCooldown = 0;
+    reentryBlockedBodyId = null;
     cosmic.setVisible(false);
     planetaryWorld.exitPlanet();
     atmosphere.setPlanetaryAtmosphereOverride(null);
@@ -1170,6 +1201,7 @@ export function createGameEngine(
       save.darkCelActive = true;
       villain.setDarkCelMode(true);
       spaceReentryCooldown = 5.0;
+      reentryBlockedBodyId = 'singularity';
       const sing = cosmic.getBodyById('singularity');
       if (sing) {
         player.x = sing.pos.x;
@@ -3825,16 +3857,11 @@ export function createGameEngine(
           player.vy = Math.min(player.vy, -28);
         }
 
-        // SPACE MODE PHYSICS: 0-G Free Flight, Black Hole 1/r^2 Pull, Planetary Landing & Earth Re-Entry Choice!
+        // SPACE MODE PHYSICS: 0-G Free Flight, Star/Black-Hole Thermal & Tidal Hazards, Planetary Landing & Earth Re-Entry!
         if (inSpace && !planetaryWorld.isActive() && !combat.singularityArenaActive) {
           spaceReentryCooldown = Math.max(0, spaceReentryCooldown - subDt);
-          // Normal Cel suffocates in the vacuum of space (-1 HP/s); Dark Cel breathes effortlessly!
-          if (!darkCelActive && !cheats.godMode) {
-            player.hp = Math.max(0, player.hp - 1.0 * subDt);
-            if (player.hp <= 0) {
-              enterDyingPhase();
-              break;
-            }
+          if (spaceReentryCooldown <= 0) {
+            reentryBlockedBodyId = null;
           }
 
           const grav = cosmic.sampleGravityAndCollision(player.x, player.y, player.z);
@@ -3843,6 +3870,31 @@ export function createGameEngine(
           nearestPlanetKind = grav.nearestBody ? (grav.nearestBody.categoryTag ?? grav.nearestBody.kind) : 'space';
           nearestPlanetIntegrity = grav.nearestBody ? Math.round(grav.nearestBody.integrity) : 100;
           nearestPlanetSliced = grav.nearestBody ? grav.nearestBody.sliced : false;
+
+          const cosmicDrain = computeCosmicHazardDrainPerSec({
+            isInsideSun: grav.insideSun,
+            isInsideBlackHole: grav.insideBlackHole,
+            isDarkCel: darkCelActive,
+            godMode: cheats.godMode,
+          });
+          spaceHazardKind = grav.insideBlackHole
+            ? 'blackhole'
+            : grav.insideSun
+              ? 'sun'
+              : cosmicDrain > 0
+                ? 'vacuum'
+                : 'none';
+          spaceHazardRate = cosmicDrain;
+          if (cosmicDrain > 0) {
+            player.hp = Math.max(0, player.hp - cosmicDrain * subDt);
+            if (grav.insideSun || grav.insideBlackHole) {
+              damageFlash = Math.max(damageFlash, darkCelActive ? 0.16 : 0.42);
+            }
+            if (player.hp <= 0) {
+              enterDyingPhase();
+              break;
+            }
+          }
 
           // Relativistic gravity pulls toward massive bodies, while active outward flight thrusters can always escape!
           let gWeight = player.isFlying ? 0.55 : 1.0;
@@ -3859,7 +3911,7 @@ export function createGameEngine(
           player.vy += grav.gy * gWeight * subDt;
           player.vz += grav.gz * gWeight * subDt;
 
-          if (!player.isFlying && grav.onSurface && grav.nearestBody) {
+          if (!player.isFlying && grav.onSurface && grav.nearestBody && grav.nearestBody.kind !== 'star') {
             const surfN = grav.surfaceNormal;
             const targetR = grav.nearestBody.radius + 0.9;
             player.x = grav.nearestBody.pos.x + surfN.x * targetR;
@@ -3881,13 +3933,24 @@ export function createGameEngine(
             grav.surfaceAltitude < 0.8 &&
             !grav.nearestBody.sliced &&
             grav.nearestBody.kind !== 'blackhole' &&
-            (!grav.nearestBody.canLand || spaceReentryCooldown > 0)
+            grav.nearestBody.kind !== 'star' &&
+            (!grav.nearestBody.canLand ||
+              (spaceReentryCooldown > 0 && (!reentryBlockedBodyId || grav.nearestBody.id === reentryBlockedBodyId)))
           ) {
             const surfN = grav.surfaceNormal;
             const targetR = grav.nearestBody.radius + 1.4;
             player.x = grav.nearestBody.pos.x + surfN.x * targetR;
             player.y = grav.nearestBody.pos.y + surfN.y * targetR;
             player.z = grav.nearestBody.pos.z + surfN.z * targetR;
+          } else if (grav.nearestBody && grav.nearestBody.kind === 'star') {
+            const distToStar = grav.surfaceAltitude + grav.nearestBody.radius;
+            const coreMinR = grav.nearestBody.radius * 0.16;
+            if (distToStar < coreMinR) {
+              const surfN = grav.surfaceNormal;
+              player.x = grav.nearestBody.pos.x + surfN.x * coreMinR;
+              player.y = grav.nearestBody.pos.y + surfN.y * coreMinR;
+              player.z = grav.nearestBody.pos.z + surfN.z * coreMinR;
+            }
           }
           player.grounded = false;
 
@@ -3895,37 +3958,55 @@ export function createGameEngine(
           player.y += player.vy * subDt;
           player.z += player.vz * subDt;
 
-          if (spaceReentryCooldown <= 0 && grav.enteredSingularityHorizon) {
+          if (grav.insideSun) {
+            trauma = Math.min(0.65, trauma + 0.12 * subDt * 6);
+            setBanner(
+              `${grav.nearestStarName || 'STAR'} SOLAR CORE (${darkCelActive ? '-0.1' : '-3.0'} HP/S)!`,
+              1.6,
+            );
+          }
+
+          const earthLocked = spaceReentryCooldown > 0 && (reentryBlockedBodyId === null || reentryBlockedBodyId === 'earth');
+          const singLocked =
+            spaceReentryCooldown > 0 && (reentryBlockedBodyId === null || reentryBlockedBodyId === 'singularity');
+          const candidateLocked =
+            spaceReentryCooldown > 0 &&
+            grav.landingCandidate !== null &&
+            (reentryBlockedBodyId === null || grav.landingCandidate.id === reentryBlockedBodyId);
+
+          if (!singLocked && grav.enteredSingularityHorizon) {
             enterSingularityBossFight();
             break;
           } else if (grav.pulledIntoBlackHole && grav.nearestBody) {
-            // Physical event-horizon clamping & tidal shear (active thrusters & Shift-boost always break free!)
+            // Soft inner core clamp inside black hole horizon; tidal/radiation drain governed by computeCosmicHazardDrainPerSec
             const b = grav.nearestBody;
             const surfN = grav.surfaceNormal;
-            const minR = b.radius * 1.12;
-            player.x = b.pos.x + surfN.x * minR;
-            player.y = b.pos.y + surfN.y * minR;
-            player.z = b.pos.z + surfN.z * minR;
-            const vn = player.vx * surfN.x + player.vy * surfN.y + player.vz * surfN.z;
-            if (vn < 0) {
-              player.vx -= surfN.x * vn;
-              player.vy -= surfN.y * vn;
-              player.vz -= surfN.z * vn;
-            }
-            if (!cheats.godMode) {
-              player.hp = Math.max(1, player.hp - 12 * subDt);
-              damageFlash = Math.max(damageFlash, 0.45);
+            const minR = b.radius * 0.35;
+            const distFromCore = grav.surfaceAltitude + b.radius;
+            if (distFromCore < minR) {
+              player.x = b.pos.x + surfN.x * minR;
+              player.y = b.pos.y + surfN.y * minR;
+              player.z = b.pos.z + surfN.z * minR;
+              const vn = player.vx * surfN.x + player.vy * surfN.y + player.vz * surfN.z;
+              if (vn < 0) {
+                player.vx -= surfN.x * vn;
+                player.vy -= surfN.y * vn;
+                player.vz -= surfN.z * vn;
+              }
             }
             trauma = Math.min(0.85, trauma + 0.25 * subDt * 6);
-            setBanner(`${grav.nearestBlackHoleName || 'BLACK HOLE'} EVENT HORIZON — BOOST TO ESCAPE!`, 1.8);
-          } else if (spaceReentryCooldown <= 0 && grav.enteredEarthAtmosphere) {
+            setBanner(
+              `${grav.nearestBlackHoleName || 'BLACK HOLE'} EVENT HORIZON (${darkCelActive ? '-0.1' : '-3.0'} HP/S) — BOOST TO ESCAPE!`,
+              1.8,
+            );
+          } else if (!earthLocked && grav.enteredEarthAtmosphere) {
             earthEntryChoiceOpen = true;
             clearInputs();
             document.exitPointerLock?.();
             emitHud();
             break;
-          } else if (spaceReentryCooldown <= 0 && grav.landingCandidate) {
-            enterLandedPlanet(grav.landingCandidate);
+          } else if (!candidateLocked && grav.landingCandidate) {
+            enterLandedPlanet(grav.landingCandidate, grav.surfaceNormal);
             break;
           }
           continue;
@@ -5698,6 +5779,8 @@ export function createGameEngine(
       mobileHudLayout: sanitizeMobileHudLayout(save.mobileHudLayout),
       screenOrientation: save.screenOrientation ?? 'auto',
       mobileWizardCompleted: Boolean(save.mobileWizardCompleted),
+      autoHideHud: typeof save.autoHideHud === 'boolean' ? save.autoHideHud : true,
+      hudAlwaysShow: sanitizeHudAlwaysShow(save.hudAlwaysShow),
       difficulty: save.difficulty,
       keybinds: { ...save.keybinds },
       physicsEngine: rapier.isWasmReady ? 'rapier3d-wasm' : 'fallback',
@@ -5759,7 +5842,9 @@ export function createGameEngine(
       darkCelActive,
       inSpace,
       spacePowerMode,
-      spaceChoking: cosmicSpaceView && !darkCelActive && !cheats.godMode,
+      spaceChoking: cosmicSpaceView && spaceHazardRate > 0,
+      spaceHazardKind: cosmicSpaceView ? spaceHazardKind : 'none',
+      spaceHazardRate: cosmicSpaceView ? spaceHazardRate : 0,
       spaceReentryCooldown,
       spaceSpeedLabel: cosmicSpaceView
         ? totalSpd > 1400
@@ -6283,6 +6368,28 @@ export function createGameEngine(
       persistSaveData(save);
       emitHud();
     },
+    setAutoHideHud: (enabled) => {
+      save.autoHideHud = Boolean(enabled);
+      persistSaveData(save);
+      setBanner(`AUTO-HIDE DYNAMIC HUD: ${save.autoHideHud ? 'ON' : 'OFF'}`, 1.5);
+      emitHud();
+    },
+    setHudAlwaysShow: (widget, alwaysShow) => {
+      const nextMap: HudAlwaysShowMap = sanitizeHudAlwaysShow(save.hudAlwaysShow);
+      nextMap[widget] = Boolean(alwaysShow);
+      save.hudAlwaysShow = nextMap;
+      persistSaveData(save);
+      emitHud();
+    },
+    setAllHudAlwaysShow: (alwaysShow) => {
+      const nextMap: HudAlwaysShowMap = sanitizeHudAlwaysShow(save.hudAlwaysShow);
+      for (const k of Object.keys(nextMap) as HudWidgetId[]) {
+        nextMap[k] = Boolean(alwaysShow);
+      }
+      save.hudAlwaysShow = nextMap;
+      persistSaveData(save);
+      emitHud();
+    },
     setDifficulty: (mode) => {
       save.difficulty = mode;
       combat.setDifficulty(mode);
@@ -6761,9 +6868,20 @@ export function createGameEngine(
         player.vy = 0;
         player.vz = 0;
         player.isFlying = true;
-        spaceReentryCooldown = 0.25;
+        if (id === 'earth') {
+          spaceReentryCooldown = 0.25;
+          reentryBlockedBodyId = 'earth';
+        } else {
+          spaceReentryCooldown = 0;
+          reentryBlockedBodyId = null;
+        }
         const body = cosmic.getBodyById(id);
         if (body) {
+          nearestPlanetId = body.id;
+          nearestPlanetName = body.name;
+          nearestPlanetKind = body.categoryTag ?? body.kind;
+          nearestPlanetIntegrity = Math.round(body.integrity);
+          nearestPlanetSliced = body.sliced;
           const dx = body.pos.x - player.x;
           const dy = body.pos.y - player.y;
           const dz = body.pos.z - player.z;

@@ -9,6 +9,8 @@ import {
   DistrictId,
   EnemyKind,
   GraphicsSettings,
+  HudAlwaysShowMap,
+  HudWidgetId,
   MissionDef,
   MobileButtonId,
   MobileControlsMode,
@@ -20,6 +22,57 @@ import {
   UpgradeState,
   VillainMissionDef,
 } from './types';
+
+export const HUD_WIDGET_IDS: HudWidgetId[] = [
+  'vitals',
+  'powers',
+  'minimap',
+  'mission',
+  'heat',
+  'spaceBar',
+  'spaceLabels',
+  'hints',
+  'fps',
+];
+
+export const DEFAULT_HUD_ALWAYS_SHOW: HudAlwaysShowMap = {
+  vitals: false,
+  powers: false,
+  minimap: false,
+  mission: false,
+  heat: false,
+  spaceBar: false,
+  spaceLabels: false,
+  hints: false,
+  fps: false,
+};
+
+export function sanitizeHudAlwaysShow(
+  raw?: Partial<Record<HudWidgetId, unknown>> | null,
+): HudAlwaysShowMap {
+  const out: HudAlwaysShowMap = { ...DEFAULT_HUD_ALWAYS_SHOW };
+  if (!raw || typeof raw !== 'object') return out;
+  for (const id of HUD_WIDGET_IDS) {
+    if (typeof raw[id] === 'boolean') {
+      out[id] = raw[id];
+    }
+  }
+  return out;
+}
+
+export function isHudWidgetVisible(params: {
+  widget: HudWidgetId;
+  autoHideHud: boolean;
+  alwaysShow: HudAlwaysShowMap;
+  nowMs: number;
+  wokeUntilMs: number;
+  persistentActive?: boolean;
+}): boolean {
+  if (!params.autoHideHud) return true;
+  if (params.alwaysShow[params.widget]) return true;
+  if (params.persistentActive) return true;
+  return params.nowMs < params.wokeUntilMs;
+}
 
 export interface RoadSurface {
   y: number;
@@ -1553,6 +1606,8 @@ export function createDefaultSave(dateKey: string = getDailyBountyDateKey()): Sa
     darkCelUnlocked: false,
     darkCelActive: false,
     allowInfiniteTerrain: false,
+    autoHideHud: true,
+    hudAlwaysShow: { ...DEFAULT_HUD_ALWAYS_SHOW },
     villainArcChapter: 1,
     villainArcProgress: 0,
     villainCompletedMissions: [],
@@ -1623,6 +1678,8 @@ export function sanitizeLoadedSave(parsed?: Partial<SaveData> | null): SaveData 
     darkCelUnlocked: Boolean(parsed.darkCelUnlocked),
     darkCelActive: Boolean(parsed.darkCelUnlocked && parsed.darkCelActive),
     allowInfiniteTerrain: Boolean(parsed.allowInfiniteTerrain),
+    autoHideHud: typeof parsed.autoHideHud === 'boolean' ? parsed.autoHideHud : true,
+    hudAlwaysShow: sanitizeHudAlwaysShow(parsed.hudAlwaysShow),
     villainArcChapter: vChap,
     villainArcProgress: vProg,
     villainCompletedMissions: Array.isArray(parsed.villainCompletedMissions)
@@ -2808,6 +2865,54 @@ export function generateInfiniteCosmicSector(sx: number, sy: number, sz: number)
     bodies,
   };
 }
+
+export interface CosmicHazardDrainInput {
+  isInsideSun: boolean;
+  isInsideBlackHole: boolean;
+  isDarkCel: boolean;
+  godMode: boolean;
+}
+
+/**
+ * Computes cosmic HP drain per second:
+ * - Normal Cel inside a Star or Black Hole takes 3 HP/s (shadow/dark forms take 1 HP per 10s = 0.1 HP/s).
+ * - Outside stars/black holes in deep space vacuum: Normal Cel takes 1 HP/s, Dark Cel takes 0 HP/s.
+ */
+export function computeCosmicHazardDrainPerSec(input: CosmicHazardDrainInput): number {
+  if (input.godMode) return 0;
+  if (input.isInsideSun || input.isInsideBlackHole) {
+    return input.isDarkCel ? 0.1 : 3.0;
+  }
+  return input.isDarkCel ? 0 : 1.0;
+}
+
+export interface Vec3Like {
+  x: number;
+  y: number;
+  z: number;
+}
+
+/**
+ * Computes smooth planetary daylight illumination factor in [0, 1] from the entry normal
+ * (planet center -> entry point) and direction toward the local host star.
+ * Sunlit hemisphere approaches 1.0, terminator creates a sleek dusk gradient, dark hemisphere approaches 0.0.
+ */
+export function computePlanetaryDaylightFactor(entryNormal: Vec3Like, toSunDir: Vec3Like): number {
+  const nLenSq = entryNormal.x * entryNormal.x + entryNormal.y * entryNormal.y + entryNormal.z * entryNormal.z;
+  const sLenSq = toSunDir.x * toSunDir.x + toSunDir.y * toSunDir.y + toSunDir.z * toSunDir.z;
+  if (!Number.isFinite(nLenSq) || !Number.isFinite(sLenSq) || nLenSq < 1e-8 || sLenSq < 1e-8) {
+    return 1.0;
+  }
+  const nLen = Math.sqrt(nLenSq);
+  const sLen = Math.sqrt(sLenSq);
+  const dot =
+    (entryNormal.x * toSunDir.x + entryNormal.y * toSunDir.y + entryNormal.z * toSunDir.z) /
+    (nLen * sLen);
+  if (!Number.isFinite(dot)) return 1.0;
+  const t = Math.max(0, Math.min(1, (dot + 0.22) / 0.5));
+  return t * t * (3 - 2 * t);
+}
+
 
 
 

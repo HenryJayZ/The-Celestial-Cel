@@ -14,6 +14,19 @@ export type MobileControlsMode = 'auto' | 'on' | 'off';
 
 export type ScreenOrientationMode = 'auto' | 'landscape' | 'portrait';
 
+export type HudWidgetId =
+  | 'vitals'
+  | 'powers'
+  | 'minimap'
+  | 'mission'
+  | 'heat'
+  | 'spaceBar'
+  | 'spaceLabels'
+  | 'hints'
+  | 'fps';
+
+export type HudAlwaysShowMap = Record<HudWidgetId, boolean>;
+
 export type MobileMovementMode = 'dpad' | 'joystick_locked' | 'joystick_unlocked';
 
 export type MobileButtonId =
@@ -379,6 +392,8 @@ export interface SaveData {
   darkCelUnlocked: boolean;
   darkCelActive: boolean;
   allowInfiniteTerrain?: boolean;
+  autoHideHud?: boolean;
+  hudAlwaysShow?: HudAlwaysShowMap;
   villainArcChapter?: number;
   villainArcProgress?: number;
   villainCompletedMissions?: string[];
@@ -482,6 +497,8 @@ export interface HudSnapshot {
   mobileHudLayout: MobileHudLayout;
   screenOrientation: ScreenOrientationMode;
   mobileWizardCompleted: boolean;
+  autoHideHud: boolean;
+  hudAlwaysShow: HudAlwaysShowMap;
   fps: number;
   isGrounded: boolean;
   destroyedBodyIds: string[];
@@ -497,6 +514,8 @@ export interface HudSnapshot {
   inSpace: boolean;
   spacePowerMode: SpacePowerMode;
   spaceChoking: boolean;
+  spaceHazardKind?: 'none' | 'vacuum' | 'sun' | 'blackhole';
+  spaceHazardRate?: number;
   spaceReentryCooldown: number;
   spaceSpeedLabel: string;
   nearestPlanetName: string;

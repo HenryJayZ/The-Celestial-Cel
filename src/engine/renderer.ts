@@ -467,14 +467,14 @@ export function createRendererContext(
       optics.hazeDensity > 0.004 ||
       optics.heatShimmer > 0.004 ||
       optics.chromaticAberration > 0.004 ||
-      optics.pulsarStrobe > 0.01;
+      optics.pulsarStrobeHz > 0.01;
     cosmicOpticsActive = hasEffect;
     lensingPass.uniforms.uFisheye.value = optics.fisheyeStrength;
-    (lensingPass.uniforms.uHazeColor.value as THREE.Color).set(optics.hazeColor);
+    (lensingPass.uniforms.uHazeColor.value as THREE.Color).set(optics.hazeColorHex);
     lensingPass.uniforms.uHazeDensity.value = optics.hazeDensity;
     lensingPass.uniforms.uHeatShimmer.value = optics.heatShimmer;
     lensingPass.uniforms.uChromatic.value = optics.chromaticAberration;
-    lensingPass.uniforms.uPulsarStrobe.value = optics.pulsarStrobe;
+    lensingPass.uniforms.uPulsarStrobe.value = optics.pulsarStrobeHz;
     lensingPass.uniforms.uTime.value = elapsed;
     syncComposerEnabled();
   };

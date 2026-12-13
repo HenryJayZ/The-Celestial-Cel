@@ -16,14 +16,18 @@ import {
   claimDailyBountyReward,
   computeAttackDamage,
   computeBlackHoleGravitationalPull,
+  computeCosmicHazardDrainPerSec,
   computeFlightBuildingSmash,
   computeNotorietyStars,
   computePlanetCutResistance,
+  computePlanetaryDaylightFactor,
   computeProgressiveFlightSpeed,
   computeSaveProgressScore,
   computeSpaceRenderDistance,
   computeStarProximityGlare,
   computeSuperLaserHealthDrain,
+  DEFAULT_HUD_ALWAYS_SHOW,
+  HUD_WIDGET_IDS,
   createDefaultSave,
   declutterSpaceLabels,
   evalBridgeProfile,
@@ -39,8 +43,10 @@ import {
   getTerrainHeight,
   getUpgradeCost,
   isBetterSaveCandidate,
+  isHudWidgetVisible,
   isMissionImpossibleDueToDestroyedPlanets,
   sanitizeGraphicsSettings,
+  sanitizeHudAlwaysShow,
   sanitizeLoadedSave,
   sanitizeMobileHudLayout,
   syncDailyBountiesForDate,
@@ -1118,6 +1124,138 @@ test('Warp keybind, Destruction Physics OFF default, declutterSpaceLabels, Space
   }
   assert.ok(seenArchetypes.size >= 4);
 });
+
+test('GTA 6 Dynamic Auto-Hide HUD defaults, Always-Show pin persistence, and contextual wake visibility', () => {
+  const def = createDefaultSave();
+  assert.equal(def.autoHideHud, true);
+  assert.deepEqual(def.hudAlwaysShow, DEFAULT_HUD_ALWAYS_SHOW);
+  assert.equal(HUD_WIDGET_IDS.length, 9);
+
+  // Sanitization rejects malformed pin values cleanly while preserving valid booleans
+  const sanitized = sanitizeHudAlwaysShow({
+    vitals: true,
+    spaceBar: true,
+    fps: 'yes' as never,
+  });
+  assert.equal(sanitized.vitals, true);
+  assert.equal(sanitized.spaceBar, true);
+  assert.equal(sanitized.fps, false);
+
+  const restored = sanitizeLoadedSave({
+    autoHideHud: false,
+    hudAlwaysShow: { ...DEFAULT_HUD_ALWAYS_SHOW, minimap: true, hints: true },
+  });
+  assert.equal(restored.autoHideHud, false);
+  assert.ok(restored.hudAlwaysShow);
+  assert.equal(restored.hudAlwaysShow!.minimap, true);
+  assert.equal(restored.hudAlwaysShow!.hints, true);
+  assert.equal(restored.hudAlwaysShow!.vitals, false);
+
+  // Visibility math: idle non-pinned widgets hide when autoHideHud=true, wake on activity/persistent triggers, stay visible when pinned or autoHideHud=false
+  assert.equal(
+    isHudWidgetVisible({
+      widget: 'powers',
+      autoHideHud: true,
+      alwaysShow: DEFAULT_HUD_ALWAYS_SHOW,
+      nowMs: 5000,
+      wokeUntilMs: 4000,
+      persistentActive: false,
+    }),
+    false,
+  );
+  assert.equal(
+    isHudWidgetVisible({
+      widget: 'powers',
+      autoHideHud: true,
+      alwaysShow: DEFAULT_HUD_ALWAYS_SHOW,
+      nowMs: 3000,
+      wokeUntilMs: 4000,
+      persistentActive: false,
+    }),
+    true,
+  );
+  assert.equal(
+    isHudWidgetVisible({
+      widget: 'vitals',
+      autoHideHud: true,
+      alwaysShow: DEFAULT_HUD_ALWAYS_SHOW,
+      nowMs: 9000,
+      wokeUntilMs: 0,
+      persistentActive: true,
+    }),
+    true,
+  );
+  assert.equal(
+    isHudWidgetVisible({
+      widget: 'minimap',
+      autoHideHud: true,
+      alwaysShow: { ...DEFAULT_HUD_ALWAYS_SHOW, minimap: true },
+      nowMs: 9000,
+      wokeUntilMs: 0,
+      persistentActive: false,
+    }),
+    true,
+  );
+  assert.equal(
+    isHudWidgetVisible({
+      widget: 'hints',
+      autoHideHud: false,
+      alwaysShow: DEFAULT_HUD_ALWAYS_SHOW,
+      nowMs: 9000,
+      wokeUntilMs: 0,
+      persistentActive: false,
+    }),
+    true,
+  );
+});
+
+test('Sun & black-hole drain rates (3 HP/s normal vs 0.1 HP/s Dark Cel) and planetary day/night terminator math', () => {
+  // Normal Cel inside Sun or Black Hole: exactly 3.0 HP/s; Dark/Shadow Cel: 0.1 HP/s (1 HP per 10s)
+  assert.equal(
+    computeCosmicHazardDrainPerSec({ isInsideSun: true, isInsideBlackHole: false, isDarkCel: false, godMode: false }),
+    3.0,
+  );
+  assert.equal(
+    computeCosmicHazardDrainPerSec({ isInsideSun: false, isInsideBlackHole: true, isDarkCel: false, godMode: false }),
+    3.0,
+  );
+  assert.equal(
+    computeCosmicHazardDrainPerSec({ isInsideSun: true, isInsideBlackHole: false, isDarkCel: true, godMode: false }),
+    0.1,
+  );
+  assert.equal(
+    computeCosmicHazardDrainPerSec({ isInsideSun: false, isInsideBlackHole: true, isDarkCel: true, godMode: false }),
+    0.1,
+  );
+  // Deep space vacuum outside sun/black hole
+  assert.equal(
+    computeCosmicHazardDrainPerSec({ isInsideSun: false, isInsideBlackHole: false, isDarkCel: false, godMode: false }),
+    1.0,
+  );
+  assert.equal(
+    computeCosmicHazardDrainPerSec({ isInsideSun: false, isInsideBlackHole: false, isDarkCel: true, godMode: false }),
+    0,
+  );
+  assert.equal(
+    computeCosmicHazardDrainPerSec({ isInsideSun: true, isInsideBlackHole: true, isDarkCel: false, godMode: true }),
+    0,
+  );
+
+  // Planetary entry daylight gradient across sunlit, terminator, and dark night sides
+  const lit = computePlanetaryDaylightFactor({ x: 1, y: 0, z: 0 }, { x: 10, y: 0, z: 0 });
+  const terminator = computePlanetaryDaylightFactor({ x: 0, y: 0, z: 1 }, { x: 1, y: 0, z: 0 });
+  const dark = computePlanetaryDaylightFactor({ x: -1, y: 0, z: 0 }, { x: 1, y: 0, z: 0 });
+  const zeroSafe = computePlanetaryDaylightFactor({ x: 0, y: 0, z: 0 }, { x: 1, y: 0, z: 0 });
+  const nanSafe = computePlanetaryDaylightFactor({ x: Number.NaN, y: 0, z: 0 }, { x: 1, y: 0, z: 0 });
+
+  assert.equal(lit, 1.0);
+  assert.ok(terminator > 0.25 && terminator < 0.65, `Terminator expected twilight ~0.41, got ${terminator}`);
+  assert.equal(dark, 0.0);
+  assert.equal(zeroSafe, 1.0);
+  assert.equal(nanSafe, 1.0);
+});
+
+
 
 
 

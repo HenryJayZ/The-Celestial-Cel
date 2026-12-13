@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   HudSnapshot,
+  HudWidgetId,
   MobileButtonId,
   MobileControlsMode,
   MobileHudLayout,
@@ -9,7 +10,9 @@ import {
 } from '../game/types';
 import {
   computeDefaultMobileHudLayout,
+  declutterSpaceLabels,
   formatKeybindLabel,
+  isHudWidgetVisible,
   sanitizeMobileHudLayout,
 } from '../game/worldMath';
 
@@ -188,6 +191,178 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   } else {
     ghostHpRef.current += (hud.hp - ghostHpRef.current) * 0.25;
   }
+
+  // GTA 6-style dynamic HUD wake timers (tracks gameplay triggers & schedules single expiry refresh)
+  const HUD_WAKE_HOLD_MS = 3500;
+  const [, setHudWakeTick] = useState(0);
+  const wakeUntilRef = useRef<Record<HudWidgetId, number>>({
+    vitals: 0,
+    powers: 0,
+    minimap: 0,
+    mission: 0,
+    heat: 0,
+    spaceBar: 0,
+    spaceLabels: 0,
+    hints: 0,
+    fps: 0,
+  });
+  const prevTrackRef = useRef<{
+    initialized: boolean;
+    hp: number;
+    vehicleHp: number;
+    isDriving: boolean;
+    notoriety: number;
+    planetsDestroyed: number;
+    darkCelActive: boolean;
+    activeMissionId: string | null;
+    missionsCompleted: number;
+    villainChapter: number;
+    villainProgress: number;
+    chaosPoints: number;
+    district: string;
+    interiorName: string | null;
+    earthMode: string;
+    inSpace: boolean;
+    isFlying: boolean;
+    spacePowerMode: string;
+    nearestPlanetName: string;
+    nearestPlanetSliced: boolean;
+    landedPlanetId: string | null;
+  } | null>(null);
+
+  const nowMs = Date.now();
+  const wake = (id: HudWidgetId, holdMs: number = HUD_WAKE_HOLD_MS) => {
+    wakeUntilRef.current[id] = Math.max(wakeUntilRef.current[id], nowMs + holdMs);
+  };
+
+  const prevT = prevTrackRef.current;
+  if (!prevT) {
+    // Brief initial orientation reveal on spawn, then smoothly auto-hides after 3.5s
+    wake('vitals', 2600);
+    wake('minimap', 2800);
+    wake('spaceBar', 3200);
+    prevTrackRef.current = {
+      initialized: true,
+      hp: hud.hp,
+      vehicleHp: hud.vehicleHp,
+      isDriving: hud.isDriving,
+      notoriety: hud.notoriety,
+      planetsDestroyed: hud.planetsDestroyed,
+      darkCelActive: hud.darkCelActive,
+      activeMissionId: hud.activeMissionId,
+      missionsCompleted: hud.missionsCompleted,
+      villainChapter: hud.villainArc.chapter,
+      villainProgress: hud.villainArc.progress,
+      chaosPoints: hud.chaosPoints,
+      district: hud.district,
+      interiorName: hud.interiorName,
+      earthMode: hud.earthMode,
+      inSpace: hud.inSpace,
+      isFlying: hud.isFlying,
+      spacePowerMode: hud.spacePowerMode,
+      nearestPlanetName: hud.nearestPlanetName,
+      nearestPlanetSliced: hud.nearestPlanetSliced,
+      landedPlanetId: hud.landedPlanetId,
+    };
+  } else {
+    if (
+      hud.hp !== prevT.hp ||
+      hud.vehicleHp !== prevT.vehicleHp ||
+      hud.isDriving !== prevT.isDriving ||
+      hud.damageFlash > 0.05
+    ) {
+      wake('vitals');
+    }
+    if (
+      hud.notoriety !== prevT.notoriety ||
+      hud.planetsDestroyed !== prevT.planetsDestroyed ||
+      hud.darkCelActive !== prevT.darkCelActive
+    ) {
+      wake('heat');
+    }
+    if (
+      hud.activeMissionId !== prevT.activeMissionId ||
+      hud.missionsCompleted !== prevT.missionsCompleted ||
+      hud.villainArc.chapter !== prevT.villainChapter ||
+      hud.villainArc.progress !== prevT.villainProgress ||
+      hud.chaosPoints !== prevT.chaosPoints
+    ) {
+      wake('mission');
+    }
+    if (
+      hud.district !== prevT.district ||
+      hud.interiorName !== prevT.interiorName ||
+      hud.earthMode !== prevT.earthMode ||
+      hud.isDriving !== prevT.isDriving ||
+      hud.inSpace !== prevT.inSpace
+    ) {
+      wake('minimap');
+    }
+    if (
+      hud.cooldowns.laserActive ||
+      hud.superLaserActive ||
+      hud.superLaserCharge > 0.03 ||
+      hud.chargePct > 0.04 ||
+      hud.parryFlash > 0.05 ||
+      hud.telekinesisActive ||
+      hud.cooldowns.tendrils > 0.05 ||
+      hud.cooldowns.bioSlam > 0.05 ||
+      hud.cooldowns.devastator > 0.05 ||
+      hud.cooldowns.superLaserCd > 0.05 ||
+      hud.cooldowns.laserHeat > 10 ||
+      hud.isFlying !== prevT.isFlying ||
+      hud.spacePowerMode !== prevT.spacePowerMode
+    ) {
+      wake('powers');
+    }
+    if (
+      hud.inSpace !== prevT.inSpace ||
+      hud.nearestPlanetName !== prevT.nearestPlanetName ||
+      hud.nearestPlanetSliced !== prevT.nearestPlanetSliced ||
+      hud.landedPlanetId !== prevT.landedPlanetId ||
+      hud.spacePowerMode !== prevT.spacePowerMode
+    ) {
+      wake('spaceBar');
+    }
+
+    prevT.hp = hud.hp;
+    prevT.vehicleHp = hud.vehicleHp;
+    prevT.isDriving = hud.isDriving;
+    prevT.notoriety = hud.notoriety;
+    prevT.planetsDestroyed = hud.planetsDestroyed;
+    prevT.darkCelActive = hud.darkCelActive;
+    prevT.activeMissionId = hud.activeMissionId;
+    prevT.missionsCompleted = hud.missionsCompleted;
+    prevT.villainChapter = hud.villainArc.chapter;
+    prevT.villainProgress = hud.villainArc.progress;
+    prevT.chaosPoints = hud.chaosPoints;
+    prevT.district = hud.district;
+    prevT.interiorName = hud.interiorName;
+    prevT.earthMode = hud.earthMode;
+    prevT.inSpace = hud.inSpace;
+    prevT.isFlying = hud.isFlying;
+    prevT.spacePowerMode = hud.spacePowerMode;
+    prevT.nearestPlanetName = hud.nearestPlanetName;
+    prevT.nearestPlanetSliced = hud.nearestPlanetSliced;
+    prevT.landedPlanetId = hud.landedPlanetId;
+  }
+
+  let earliestPendingMs = Infinity;
+  if (hud.autoHideHud) {
+    for (const k of Object.keys(wakeUntilRef.current) as HudWidgetId[]) {
+      const deadline = wakeUntilRef.current[k];
+      if (!hud.hudAlwaysShow[k] && deadline > nowMs && deadline < earliestPendingMs) {
+        earliestPendingMs = deadline;
+      }
+    }
+  }
+
+  useEffect(() => {
+    if (!Number.isFinite(earliestPendingMs)) return;
+    const delay = Math.max(40, earliestPendingMs - Date.now() + 35);
+    const timer = window.setTimeout(() => setHudWakeTick((t) => t + 1), delay);
+    return () => window.clearTimeout(timer);
+  }, [earliestPendingMs]);
 
   // =========================================================================
   // DRAMATIC SLOW-MOTION "FALLEN" DEATH SEQUENCE OVERLAY (BORDERLESS)
@@ -520,6 +695,88 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const parryLbl = formatKeybindLabel(hud.keybinds.parry);
   const tkLbl = formatKeybindLabel(hud.keybinds.telekinesis);
 
+  const hpPctNum = Math.max(0, Math.min(100, (hud.hp / Math.max(1, hud.maxHp)) * 100));
+  const showVitalsHud = isHudWidgetVisible({
+    widget: 'vitals',
+    autoHideHud: hud.autoHideHud,
+    alwaysShow: hud.hudAlwaysShow,
+    nowMs,
+    wokeUntilMs: wakeUntilRef.current.vitals,
+    persistentActive:
+      hpPctNum < 45 || hud.isHealing || hud.spaceChoking || Boolean(hud.boss),
+  });
+  const showPowersHud = isHudWidgetVisible({
+    widget: 'powers',
+    autoHideHud: hud.autoHideHud,
+    alwaysShow: hud.hudAlwaysShow,
+    nowMs,
+    wokeUntilMs: wakeUntilRef.current.powers,
+    persistentActive:
+      hud.cooldowns.laserActive ||
+      hud.superLaserActive ||
+      hud.superLaserCharge > 0.03 ||
+      hud.chargePct > 0.04 ||
+      hud.telekinesisActive,
+  });
+  const showMinimapHud = isHudWidgetVisible({
+    widget: 'minimap',
+    autoHideHud: hud.autoHideHud,
+    alwaysShow: hud.hudAlwaysShow,
+    nowMs,
+    wokeUntilMs: wakeUntilRef.current.minimap,
+    persistentActive:
+      hud.notoriety > 0 || Boolean(hud.miniTask) || Boolean(hud.interiorName) || hud.earthMode === 'procedural_earth',
+  });
+  const showMissionHud = isHudWidgetVisible({
+    widget: 'mission',
+    autoHideHud: hud.autoHideHud,
+    alwaysShow: hud.hudAlwaysShow,
+    nowMs,
+    wokeUntilMs: wakeUntilRef.current.mission,
+    persistentActive: Boolean(hud.miniTask),
+  });
+  const showHeatHud = isHudWidgetVisible({
+    widget: 'heat',
+    autoHideHud: hud.autoHideHud,
+    alwaysShow: hud.hudAlwaysShow,
+    nowMs,
+    wokeUntilMs: wakeUntilRef.current.heat,
+    persistentActive: hud.notoriety > 0 || hud.combo > 1,
+  });
+  const showFpsBadge = isHudWidgetVisible({
+    widget: 'fps',
+    autoHideHud: hud.autoHideHud,
+    alwaysShow: hud.hudAlwaysShow,
+    nowMs,
+    wokeUntilMs: 0,
+    persistentActive: false,
+  });
+  const showSpaceBarHud = isHudWidgetVisible({
+    widget: 'spaceBar',
+    autoHideHud: hud.autoHideHud,
+    alwaysShow: hud.hudAlwaysShow,
+    nowMs,
+    wokeUntilMs: wakeUntilRef.current.spaceBar,
+    persistentActive: waypointsOpen || hud.spaceReentryCooldown > 0.1 || hud.spaceChoking,
+  });
+  const showAllSpaceLabels = isHudWidgetVisible({
+    widget: 'spaceLabels',
+    autoHideHud: hud.autoHideHud,
+    alwaysShow: hud.hudAlwaysShow,
+    nowMs,
+    wokeUntilMs: 0,
+    persistentActive: false,
+  });
+  const showHintsHud = isHudWidgetVisible({
+    widget: 'hints',
+    autoHideHud: hud.autoHideHud,
+    alwaysShow: hud.hudAlwaysShow,
+    nowMs,
+    wokeUntilMs: 0,
+    persistentActive: false,
+  });
+  const showTopLeftStatusCard = showHeatHud || showFpsBadge;
+
   return (
     <div className="fixed inset-0 z-20 pointer-events-none select-none">
       {/* Peripheral screen-edge feedback for damage / critical HP / perfect parry / healing */}
@@ -576,9 +833,15 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           TOP-LEFT CLUSTER: Heat Stars, Status Badges & Conquest Goal (NO Score!)
           =================================================================== */}
       <div className="fixed z-20 top-2.5 left-3 sm:top-3 lg:top-4 sm:left-4 flex flex-col gap-1 sm:gap-1.5 lg:gap-2 max-w-[164px] sm:max-w-[196px] lg:max-w-[266px]">
-        <div className="villain-panel cut-corner px-2.5 sm:px-3 lg:px-3.5 py-1.5 lg:py-2">
+        <div
+          data-hud-widget="heat"
+          data-hud-hidden={showTopLeftStatusCard ? 'false' : 'true'}
+          className={`villain-panel cut-corner px-2.5 sm:px-3 lg:px-3.5 py-1.5 lg:py-2 transition-opacity duration-500 ${
+            showTopLeftStatusCard ? 'opacity-100' : 'opacity-0 pointer-events-none'
+          }`}
+        >
           {/* Status Row: Form / Difficulty / Combo */}
-          {(hud.darkCelActive || hud.difficulty === 'insane' || hud.combo > 1 || hud.inSpace) && (
+          {showHeatHud && (hud.darkCelActive || hud.difficulty === 'insane' || hud.combo > 1 || hud.inSpace) && (
             <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1.5 pb-1.5 border-b border-white/10">
               <div className="flex items-center gap-1.5">
                 {hud.darkCelActive && (
@@ -608,26 +871,28 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             </div>
           )}
 
-          {/* In City: 5-Star Heat Meter; In Space: Shattered Worlds Telemetry + Live FPS */}
-          <div className="flex items-center justify-between gap-2 mb-1 pb-1 border-b border-white/10">
-            <span className="font-mono-hud text-[8.5px] tracking-[0.16em] text-[#9d91b5] uppercase">
-              PERF
-            </span>
-            <span
-              data-fps-badge="true"
-              className={`font-mono-hud text-[9.5px] font-bold tracking-wider ${
-                hud.fps >= 50
-                  ? 'text-[#34d399]'
-                  : hud.fps >= 30
-                    ? 'text-[#fbbf24]'
-                    : 'text-[#ff5c7c]'
-              }`}
-            >
-              {hud.fps} FPS
-            </span>
-          </div>
+          {/* Live FPS (Shown when Auto-Hide OFF or FPS Counter Pinned) */}
+          {showFpsBadge && (
+            <div className={`flex items-center justify-between gap-2 ${showHeatHud ? 'mb-1 pb-1 border-b border-white/10' : ''}`}>
+              <span className="font-mono-hud text-[8.5px] tracking-[0.16em] text-[#9d91b5] uppercase">
+                PERF
+              </span>
+              <span
+                data-fps-badge="true"
+                className={`font-mono-hud text-[9.5px] font-bold tracking-wider ${
+                  hud.fps >= 50
+                    ? 'text-[#34d399]'
+                    : hud.fps >= 30
+                      ? 'text-[#fbbf24]'
+                      : 'text-[#ff5c7c]'
+                }`}
+              >
+                {hud.fps} FPS
+              </span>
+            </div>
+          )}
 
-          {hud.inSpace ? (
+          {showHeatHud && (hud.inSpace ? (
             <div className="flex items-center justify-between gap-2">
               <span className="font-mono-hud text-[9px] sm:text-[10px] tracking-[0.16em] text-[#7dd3fc] uppercase">
                 WORLDS BROKEN
@@ -654,7 +919,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 ))}
               </div>
             </div>
-          )}
+          ))}
         </div>
 
         {/* Active Conquest Objective Strip (Shown in City) */}
@@ -662,12 +927,16 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           <button
             type="button"
             tabIndex={-1}
+            data-hud-widget="mission"
+            data-hud-hidden={showMissionHud ? 'false' : 'true'}
             data-ui-interactive="true"
             onClick={(e) => {
               e.currentTarget.blur();
               onOpenMissions();
             }}
-            className="cel-btn pointer-events-auto villain-panel-crimson cut-corner-sm px-3 py-1.5 sm:px-3.5 sm:py-2 text-left hover:border-[#ff5c7c] cursor-pointer"
+            className={`cel-btn villain-panel-crimson cut-corner-sm px-3 py-1.5 sm:px-3.5 sm:py-2 text-left hover:border-[#ff5c7c] cursor-pointer transition-opacity duration-500 ${
+              showMissionHud ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0'
+            }`}
           >
             <div className="flex items-center justify-between gap-2">
               <span className="font-mono-hud text-[9px] sm:text-[10px] tracking-[0.16em] text-[#ff8fa3] uppercase">
@@ -720,12 +989,16 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             type="button"
             tabIndex={-1}
             data-villain-arc-hud="true"
+            data-hud-widget="mission"
+            data-hud-hidden={showMissionHud ? 'false' : 'true'}
             data-ui-interactive="true"
             onClick={(e) => {
               e.currentTarget.blur();
               onOpenMissions();
             }}
-            className="pointer-events-auto bg-[#1b081c]/92 border border-[#c084fc]/65 cut-corner-sm px-3 py-1.5 text-left hover:border-[#ff5c7c] transition-colors cursor-pointer"
+            className={`bg-[#1b081c]/92 border border-[#c084fc]/65 cut-corner-sm px-3 py-1.5 text-left hover:border-[#ff5c7c] transition-opacity duration-500 cursor-pointer ${
+              showMissionHud ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0'
+            }`}
           >
             <div className="flex items-center justify-between gap-2">
               <span className="font-mono-hud text-[8.5px] sm:text-[9.5px] tracking-[0.14em] text-[#ff8fa3] uppercase">
@@ -797,18 +1070,22 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       {hud.inSpace && hud.landedPlanetId && (
         <div
           data-landed-planet-hud="true"
-          className="fixed top-3 sm:top-4 left-1/2 -translate-x-1/2 w-[min(470px,62vw)] bg-[#081224]/94 border border-[#38bdf8]/75 cut-corner px-4 py-2.5 pointer-events-auto shadow-[0_10px_32px_rgba(0,0,0,0.72)]"
+          data-hud-widget="spaceBar"
+          data-hud-hidden={showSpaceBarHud ? 'false' : 'true'}
+          className={`fixed z-20 top-1.5 sm:top-2.5 left-[calc(50%-18px)] lg:left-1/2 -translate-x-1/2 w-fit max-w-[calc(100vw-384px)] lg:max-w-[min(760px,calc(100vw-410px))] bg-[#081224]/92 border border-[#38bdf8]/65 cut-corner-sm px-2.5 sm:px-3.5 py-1 shadow-[0_8px_24px_rgba(0,0,0,0.65)] transition-opacity duration-500 ${
+            showSpaceBarHud ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0'
+          }`}
         >
           <div className="flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <div className="font-mono-hud text-[9px] tracking-[0.2em] text-[#7dd3fc] uppercase">
-                PLANETARY SURFACE EXPLORATION
-              </div>
-              <div className="font-display font-extrabold italic text-lg sm:text-xl tracking-[0.1em] text-white uppercase truncate">
-                LANDED: {hud.landedPlanetName}
-              </div>
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="hidden md:inline font-mono-hud text-[9px] tracking-[0.16em] text-[#7dd3fc] uppercase shrink-0">
+                SURFACE
+              </span>
+              <span className="font-display font-extrabold italic text-xs sm:text-sm tracking-[0.08em] text-white uppercase truncate">
+                {hud.landedPlanetName}
+              </span>
             </div>
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
               <button
                 type="button"
                 tabIndex={-1}
@@ -818,9 +1095,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   e.currentTarget.blur();
                   onReturnToOrbit();
                 }}
-                className="cut-corner-sm bg-[#0284c7] hover:bg-[#0ea5e9] px-3 py-1.5 font-mono-hud text-[10px] font-bold text-white uppercase cursor-pointer"
+                className="cut-corner-sm bg-[#0284c7] hover:bg-[#0ea5e9] px-2 py-0.5 lg:px-2.5 lg:py-1 font-mono-hud text-[8px] lg:text-[9.5px] font-bold text-white uppercase cursor-pointer whitespace-nowrap"
               >
-                RETURN TO ORBIT
+                <span className="lg:hidden">ORBIT</span>
+                <span className="hidden lg:inline">RETURN TO ORBIT</span>
               </button>
               <button
                 type="button"
@@ -831,7 +1109,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   e.currentTarget.blur();
                   onReturnToCity();
                 }}
-                className="cut-corner-sm bg-[#ff244c] hover:bg-[#ff3d61] px-2.5 py-1.5 font-mono-hud text-[10px] font-bold text-white uppercase cursor-pointer"
+                className="cut-corner-sm bg-[#ff244c] hover:bg-[#ff3d61] px-2 py-0.5 lg:px-2.5 lg:py-1 font-mono-hud text-[8px] lg:text-[9.5px] font-bold text-white uppercase cursor-pointer whitespace-nowrap"
               >
                 CITY
               </button>
@@ -841,28 +1119,63 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       )}
 
       {hud.inSpace && !hud.landedPlanetId && !hud.singularityArenaActive && (
-        <div className="fixed z-20 top-2.5 lg:top-4 left-1/2 -translate-x-1/2 w-[min(340px,42vw)] lg:w-[min(560px,54vw)] flex flex-col items-center gap-1.5 lg:gap-2 pointer-events-none">
+        <div
+          data-hud-widget="spaceBar"
+          data-hud-hidden={showSpaceBarHud ? 'false' : 'true'}
+          className={`fixed z-20 top-1.5 sm:top-2.5 left-[calc(50%-18px)] lg:left-1/2 -translate-x-1/2 w-fit max-w-[calc(100vw-384px)] lg:max-w-[min(860px,calc(100vw-410px))] flex flex-col items-center gap-1.5 pointer-events-none transition-opacity duration-500 ${
+            showSpaceBarHud ? 'opacity-100' : 'opacity-0'
+          }`}
+        >
           <div
             data-space-hud="true"
-            className="w-full bg-[#070a18]/92 border border-[#38bdf8]/55 cut-corner px-2.5 lg:px-3.5 py-1 lg:py-2 pointer-events-auto"
+            className={`relative w-fit max-w-full overflow-hidden bg-[#070a18]/90 border border-[#38bdf8]/55 cut-corner-sm px-2 sm:px-3 pt-1 pb-1.5 ${
+              showSpaceBarHud ? 'pointer-events-auto' : 'pointer-events-none'
+            }`}
           >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="min-w-0">
-                <div className="font-mono-hud text-[9px] tracking-[0.2em] text-[#7dd3fc] uppercase">
-                  CEL&apos;S UNIVERSE · NEAREST BODY
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="font-display font-extrabold italic text-base sm:text-lg tracking-[0.1em] text-white uppercase truncate">
-                    {hud.nearestPlanetName || 'DEEP VOID'}
+            <div className="flex items-center justify-between gap-2 sm:gap-3">
+              <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+                <span className="font-display font-extrabold italic text-xs sm:text-sm tracking-[0.08em] text-white uppercase truncate">
+                  {hud.nearestPlanetName || 'DEEP VOID'}
+                </span>
+                {hud.nearestPlanetName && (
+                  <span className="font-mono-hud text-[8.5px] sm:text-[9.5px] font-bold text-[#7dd3fc] shrink-0">
+                    {Math.round(hud.nearestPlanetIntegrity)}%
                   </span>
-                  {hud.nearestPlanetSliced && (
-                    <span className="bg-[#ff244c] px-1.5 py-0.5 font-mono-hud text-[8.5px] font-bold text-white uppercase shrink-0">
-                      SLICED IN HALF
-                    </span>
-                  )}
-                </div>
+                )}
+                {hud.nearestPlanetSliced && (
+                  <span className="bg-[#ff244c] px-1 py-px font-mono-hud text-[7.5px] font-bold text-white uppercase shrink-0">
+                    SLICED
+                  </span>
+                )}
+                {hud.spaceReentryCooldown > 0.1 && (
+                  <span
+                    data-space-reentry-lock="true"
+                    className="bg-[#082f49] border border-[#38bdf8]/60 px-1.5 py-px font-mono-hud text-[7.5px] sm:text-[8.5px] font-bold tracking-[0.08em] text-[#7dd3fc] uppercase shrink-0"
+                  >
+                    LOCK {Math.ceil(hud.spaceReentryCooldown)}S
+                  </span>
+                )}
+                {hud.spaceChoking && (
+                  <span
+                    data-space-choking-banner="true"
+                    className={`px-1.5 py-px font-mono-hud text-[7.5px] sm:text-[8.5px] font-bold tracking-[0.08em] uppercase shrink-0 border ${
+                      hud.spaceHazardKind === 'sun'
+                        ? 'bg-[#451a03] border-[#fb923c] text-[#fed7aa] animate-pulse'
+                        : hud.spaceHazardKind === 'blackhole'
+                          ? 'bg-[#3b0724] border-[#e879f9] text-[#f5d0fe] animate-pulse'
+                          : 'bg-[#3b0a1a] border-[#ff244c] text-[#fda4af] animate-pulse'
+                    }`}
+                  >
+                    {hud.spaceHazardKind === 'sun'
+                      ? `SUN -${hud.spaceHazardRate ?? 3}/S`
+                      : hud.spaceHazardKind === 'blackhole'
+                        ? `HORIZON -${hud.spaceHazardRate ?? 3}/S`
+                        : `VACUUM -${hud.spaceHazardRate ?? 1}/S`}
+                  </span>
+                )}
               </div>
-              <div className="flex flex-wrap items-center gap-1 lg:gap-1.5 shrink-0">
+
+              <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
                 <button
                   type="button"
                   tabIndex={-1}
@@ -872,13 +1185,16 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     e.currentTarget.blur();
                     onToggleSpacePowerMode();
                   }}
-                  className={`cut-corner-sm px-1.5 py-0.5 lg:px-2.5 lg:py-1 font-mono-hud text-[8px] lg:text-[9px] font-bold uppercase cursor-pointer ${
+                  className={`cut-corner-sm px-1.5 py-0.5 lg:px-2 lg:py-0.5 font-mono-hud text-[7.5px] lg:text-[9px] font-bold uppercase cursor-pointer whitespace-nowrap ${
                     hud.spacePowerMode === 'earth'
                       ? 'bg-[#a855f7] text-white border border-white/40'
                       : 'bg-[#16223d] hover:bg-[#233763] border border-[#38bdf8]/50 text-[#e0f2fe]'
                   }`}
                 >
-                  POWERS: {hud.spacePowerMode === 'space' ? 'SPACE' : 'EARTH'} [B]
+                  <span className="lg:hidden">{hud.spacePowerMode === 'space' ? 'SPACE' : 'EARTH'}</span>
+                  <span className="hidden lg:inline">
+                    {hud.spacePowerMode === 'space' ? 'SPACE' : 'EARTH'} [B]
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -889,13 +1205,14 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     e.currentTarget.blur();
                     onToggleWaypoints();
                   }}
-                  className={`cut-corner-sm px-1.5 py-0.5 lg:px-2.5 lg:py-1 font-mono-hud text-[8px] lg:text-[9px] font-bold uppercase cursor-pointer ${
+                  className={`cut-corner-sm px-1.5 py-0.5 lg:px-2 lg:py-0.5 font-mono-hud text-[7.5px] lg:text-[9px] font-bold uppercase cursor-pointer whitespace-nowrap ${
                     waypointsOpen
                       ? 'bg-[#38bdf8] text-[#07060d]'
                       : 'bg-[#16223d] hover:bg-[#233763] border border-[#38bdf8]/50 text-[#7dd3fc]'
                   }`}
                 >
-                  WAYPOINTS
+                  <span className="lg:hidden">MAP</span>
+                  <span className="hidden lg:inline">WAYPOINTS</span>
                 </button>
                 <button
                   type="button"
@@ -906,9 +1223,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     e.currentTarget.blur();
                     onWarpToTargetStar();
                   }}
-                  className="cut-corner-sm bg-[#2b1a4a] hover:bg-[#422673] border border-[#c084fc]/55 px-1.5 py-0.5 lg:px-2.5 lg:py-1 font-mono-hud text-[8px] lg:text-[9px] font-bold text-[#e9d5ff] uppercase cursor-pointer"
+                  className="cut-corner-sm bg-[#2b1a4a] hover:bg-[#422673] border border-[#c084fc]/55 px-1.5 py-0.5 lg:px-2 lg:py-0.5 font-mono-hud text-[7.5px] lg:text-[9px] font-bold text-[#e9d5ff] uppercase cursor-pointer whitespace-nowrap"
                 >
-                  WARP STAR
+                  <span className="lg:hidden">WARP</span>
+                  <span className="hidden lg:inline">WARP [{formatKeybindLabel(hud.keybinds.warp)}]</span>
                 </button>
                 <button
                   type="button"
@@ -919,9 +1237,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     e.currentTarget.blur();
                     onRestorePlanets();
                   }}
-                  className="cut-corner-sm bg-[#16223d] hover:bg-[#233763] border border-[#38bdf8]/50 px-1.5 py-0.5 lg:px-2.5 lg:py-1 font-mono-hud text-[8px] lg:text-[9px] font-bold text-[#bae6fd] uppercase cursor-pointer"
+                  className="cut-corner-sm bg-[#16223d] hover:bg-[#233763] border border-[#38bdf8]/50 px-1.5 py-0.5 lg:px-2 lg:py-0.5 font-mono-hud text-[7.5px] lg:text-[9px] font-bold text-[#bae6fd] uppercase cursor-pointer whitespace-nowrap"
                 >
-                  RESTORE
+                  <span className="lg:hidden">RST</span>
+                  <span className="hidden lg:inline">RESTORE</span>
                 </button>
                 <button
                   type="button"
@@ -932,43 +1251,23 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     e.currentTarget.blur();
                     onReturnToCity();
                   }}
-                  className="cut-corner-sm bg-[#ff244c] hover:bg-[#ff3d61] px-1.5 py-0.5 lg:px-2.5 lg:py-1 font-mono-hud text-[8px] lg:text-[9px] font-bold text-white uppercase cursor-pointer"
+                  className="cut-corner-sm bg-[#ff244c] hover:bg-[#ff3d61] px-1.5 py-0.5 lg:px-2 lg:py-0.5 font-mono-hud text-[7.5px] lg:text-[9px] font-bold text-white uppercase cursor-pointer whitespace-nowrap"
                 >
                   CITY
                 </button>
               </div>
             </div>
+
             {hud.nearestPlanetName && (
-              <div className="mt-1.5 flex items-center gap-2">
-                <div className="flex-1 h-1.5 bg-black/80 overflow-hidden">
-                  <div
-                    className={`h-full transition-all duration-150 ${
-                      hud.nearestPlanetSliced || hud.nearestPlanetIntegrity < 45
-                        ? 'bg-[#ff244c]'
-                        : 'bg-[#38bdf8]'
-                    }`}
-                    style={{ width: `${Math.max(0, Math.min(100, hud.nearestPlanetIntegrity))}%` }}
-                  />
-                </div>
-                <span className="font-mono-hud text-[10px] font-bold text-[#e0f2fe] shrink-0">
-                  {Math.round(hud.nearestPlanetIntegrity)}%
-                </span>
-              </div>
-            )}
-            {hud.spaceReentryCooldown > 0.1 && (
-              <div
-                data-space-reentry-lock="true"
-                className="mt-1 font-mono-hud text-[8px] lg:text-[9.5px] font-bold tracking-[0.12em] text-[#7dd3fc] uppercase truncate"
-              >
-                ORBITAL SAFE-LOCK · {Math.ceil(hud.spaceReentryCooldown)}S TO RE-ENTRY
-              </div>
-            )}
-            {hud.spaceChoking && (
-              <div
-                data-space-choking-banner="true"
-                className="mt-1 bg-[#3b0a1a]/95 border border-[#ff244c] px-2 py-0.5 lg:px-2.5 lg:py-1 font-mono-hud text-[8px] lg:text-[9.5px] font-bold tracking-[0.1em] text-[#fda4af] uppercase animate-pulse"
-              >
-                VACUUM SUFFOCATION (-1 HP/S) — ASCEND TO DARK CEL
+              <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-black/75">
+                <div
+                  className={`h-full transition-all duration-150 ${
+                    hud.nearestPlanetSliced || hud.nearestPlanetIntegrity < 45
+                      ? 'bg-[#ff244c]'
+                      : 'bg-[#38bdf8]'
+                  }`}
+                  style={{ width: `${Math.max(0, Math.min(100, hud.nearestPlanetIntegrity))}%` }}
+                />
               </div>
             )}
           </div>
@@ -976,7 +1275,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           {waypointsOpen && hud.spaceWaypoints.length > 0 && (
             <div
               data-waypoints-drawer="true"
-              className="w-full max-h-[54vh] overflow-y-auto bg-[#070a18]/96 border border-[#38bdf8]/65 cut-corner p-3 pointer-events-auto shadow-[0_14px_40px_rgba(0,0,0,0.85)]"
+              className="w-[min(620px,calc(100vw-40px))] max-h-[54vh] overflow-y-auto bg-[#070a18]/96 border border-[#38bdf8]/65 cut-corner p-3 pointer-events-auto shadow-[0_14px_40px_rgba(0,0,0,0.85)]"
             >
               <div className="flex items-center justify-between border-b border-white/10 pb-2 mb-2">
                 <span className="font-mono-hud text-[10px] font-bold tracking-[0.18em] text-[#7dd3fc] uppercase">
@@ -1034,12 +1333,27 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       )}
 
-      {/* 3D Projected Celestial Body Labels in Space Mode */}
+      {/* 3D Projected Celestial Body Labels in Space Mode (Smart Screen-Space Decluttered + Auto-Hide Aim Focus) */}
       {hud.inSpace &&
-        hud.spaceLabels.map((lbl) => {
+        (() => {
+          const decluttered = declutterSpaceLabels(
+            hud.spaceLabels,
+            typeof window !== 'undefined' ? window.innerWidth : 1280,
+            typeof window !== 'undefined' ? window.innerHeight : 720,
+            showMobileControls,
+          );
+          const visibleLabels = showAllSpaceLabels
+            ? decluttered
+            : decluttered
+                .filter((lbl) => Math.hypot(lbl.x - 0.5, lbl.y - 0.5) < 0.24)
+                .sort((a, b) => Math.hypot(a.x - 0.5, a.y - 0.5) - Math.hypot(b.x - 0.5, b.y - 0.5))
+                .slice(0, 2);
+          return visibleLabels;
+        })().map((lbl) => {
           const isEarth = lbl.id === 'earth';
           const isHole = lbl.category === 'blackhole';
           const isSun = lbl.category === 'star';
+          const isGalaxy = lbl.category === 'galaxy';
           return (
             <div
               key={lbl.id}
@@ -1048,25 +1362,35 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               style={{ left: `${lbl.x * 100}%`, top: `${lbl.y * 100}%` }}
             >
               <div
-                className={`px-2 py-0.5 font-mono-hud text-[9.5px] font-bold tracking-[0.12em] uppercase whitespace-nowrap border ${
+                className={`px-1.5 py-0.5 lg:px-2 font-mono-hud text-[8px] lg:text-[9.5px] font-bold tracking-[0.1em] uppercase whitespace-nowrap border ${
                   isEarth
                     ? 'bg-[#082238]/90 border-[#38bdf8] text-[#7dd3fc]'
                     : isHole
                       ? 'bg-[#1c0618]/90 border-[#ff244c] text-[#fda4af]'
                       : isSun
                         ? 'bg-[#2c1504]/90 border-[#fbbf24] text-[#fde68a]'
-                        : 'bg-[#090814]/86 border-white/30 text-white'
+                        : isGalaxy
+                          ? 'bg-[#1a1030]/92 border-[#c084fc] text-[#e9d5ff]'
+                          : 'bg-[#090814]/86 border-white/30 text-white'
                 }`}
               >
                 {lbl.name}
-                {isEarth ? ' · RE-ENTER CITY' : ''}
+                {isEarth ? ' · RE-ENTER' : ''}
                 {lbl.sliced ? ' · SLICED' : lbl.integrity < 99 ? ` · ${lbl.integrity}%` : ''}
                 {' · '}
-                {lbl.distance}m
+                {lbl.distance >= 1000 ? `${(lbl.distance / 1000).toFixed(1)}km` : `${lbl.distance}m`}
               </div>
               <div
-                className={`w-px h-3 ${
-                  isEarth ? 'bg-[#38bdf8]' : isHole ? 'bg-[#ff244c]' : isSun ? 'bg-[#fbbf24]' : 'bg-white/45'
+                className={`w-px h-2 lg:h-3 ${
+                  isEarth
+                    ? 'bg-[#38bdf8]'
+                    : isHole
+                      ? 'bg-[#ff244c]'
+                      : isSun
+                        ? 'bg-[#fbbf24]'
+                        : isGalaxy
+                          ? 'bg-[#c084fc]'
+                          : 'bg-white/45'
                 }`}
               />
             </div>
@@ -1077,7 +1401,13 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           TOP-RIGHT CLUSTER: Decluttered 3-Button Bar (Missions, Settings, Pause) + Radar
           =================================================================== */}
       <div className="fixed top-3 right-3 sm:top-4 sm:right-4 flex flex-col items-end gap-2">
-        <div className="flex items-center gap-1.5 pointer-events-auto">
+        <div
+          className={`flex items-center gap-1.5 pointer-events-auto transition-opacity duration-500 ${
+            !hud.autoHideHud || showMinimapHud || showMissionHud
+              ? 'opacity-100'
+              : 'opacity-30 hover:opacity-100 focus-within:opacity-100'
+          }`}
+        >
           {showMobileControls && (
             <button
               type="button"
@@ -1161,48 +1491,58 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
 
         {/* Circular GTA Radar Minimap (City Mode) or Deep Space Sector Tag */}
-        {!hud.inSpace ? (
-          <div className="relative flex flex-col items-center">
-            <div className="rounded-full p-1 bg-[#0a0814]/90 border border-[#c084fc]/35 shadow-[0_10px_28px_rgba(0,0,0,0.65)]">
-              <canvas
-                ref={minimapRef}
-                width={132}
-                height={132}
-                className="block rounded-full w-[92px] h-[92px] sm:w-[126px] sm:h-[126px]"
-              />
-            </div>
-            <div className="mt-1 villain-panel cut-corner-sm px-2.5 py-0.5 font-mono-hud text-[9px] sm:text-[10px] font-bold tracking-[0.18em] text-[#e9d5ff] uppercase">
-              {hud.earthMode === 'procedural_earth' ? 'PROCEDURAL EARTH' : hud.district}
-            </div>
-            {hud.earthMode === 'procedural_earth' && (
-              <button
-                type="button"
-                tabIndex={-1}
-                data-procedural-quick-return="true"
-                data-ui-interactive="true"
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  onReturnToCity();
-                }}
-                className="pointer-events-auto mt-1 cut-corner-sm bg-[#ff244c]/90 hover:bg-[#ff3d61] px-2.5 py-0.5 font-mono-hud text-[9px] font-bold tracking-[0.14em] text-white uppercase cursor-pointer"
-              >
-                WAYPOINT: HORIZON CITY
-              </button>
-            )}
-            {hud.interiorName && (
-              <div
-                data-interior-badge="true"
-                className="mt-1 bg-[#1e1036]/95 border border-[#fbbf24]/80 cut-corner-sm px-2.5 py-0.5 font-mono-hud text-[9px] sm:text-[10px] font-bold tracking-[0.12em] text-[#fde68a] uppercase shadow-[0_0_16px_rgba(251,191,36,0.3)]"
-              >
-                INSIDE · {hud.interiorName}
+        <div
+          data-hud-widget="minimap"
+          data-hud-hidden={showMinimapHud ? 'false' : 'true'}
+          className={`transition-opacity duration-500 ${
+            showMinimapHud ? 'opacity-100' : 'opacity-0 pointer-events-none'
+          }`}
+        >
+          {!hud.inSpace ? (
+            <div className="relative flex flex-col items-center">
+              <div className="rounded-full p-1 bg-[#0a0814]/90 border border-[#c084fc]/35 shadow-[0_10px_28px_rgba(0,0,0,0.65)]">
+                <canvas
+                  ref={minimapRef}
+                  width={132}
+                  height={132}
+                  className="block rounded-full w-[92px] h-[92px] sm:w-[126px] sm:h-[126px]"
+                />
               </div>
-            )}
-          </div>
-        ) : (
-          <div className="villain-panel cut-corner-sm px-3 py-1 font-mono-hud text-[10px] font-bold tracking-[0.18em] text-[#7dd3fc] uppercase">
-            {hud.district}
-          </div>
-        )}
+              <div className="mt-1 villain-panel cut-corner-sm px-2.5 py-0.5 font-mono-hud text-[9px] sm:text-[10px] font-bold tracking-[0.18em] text-[#e9d5ff] uppercase">
+                {hud.earthMode === 'procedural_earth' ? 'PROCEDURAL EARTH' : hud.district}
+              </div>
+              {hud.earthMode === 'procedural_earth' && (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  data-procedural-quick-return="true"
+                  data-ui-interactive="true"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onReturnToCity();
+                  }}
+                  className={`mt-1 cut-corner-sm bg-[#ff244c]/90 hover:bg-[#ff3d61] px-2.5 py-0.5 font-mono-hud text-[9px] font-bold tracking-[0.14em] text-white uppercase cursor-pointer ${
+                    showMinimapHud ? 'pointer-events-auto' : 'pointer-events-none'
+                  }`}
+                >
+                  WAYPOINT: HORIZON CITY
+                </button>
+              )}
+              {hud.interiorName && (
+                <div
+                  data-interior-badge="true"
+                  className="mt-1 bg-[#1e1036]/95 border border-[#fbbf24]/80 cut-corner-sm px-2.5 py-0.5 font-mono-hud text-[9px] sm:text-[10px] font-bold tracking-[0.12em] text-[#fde68a] uppercase shadow-[0_0_16px_rgba(251,191,36,0.3)]"
+                >
+                  INSIDE · {hud.interiorName}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="villain-panel cut-corner-sm px-3 py-1 font-mono-hud text-[10px] font-bold tracking-[0.18em] text-[#7dd3fc] uppercase">
+              {hud.district}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* ===================================================================
@@ -1375,7 +1715,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           BOTTOM-LEFT CLUSTER: Prototype 2 Vehicle Armor + Cel Vitals
           =================================================================== */}
       <div
-        className={`fixed z-20 left-3 sm:left-4 flex flex-col gap-1.5 ${
+        data-hud-widget="vitals"
+        data-hud-hidden={showVitalsHud ? 'false' : 'true'}
+        className={`fixed z-20 left-3 sm:left-4 flex flex-col gap-1.5 transition-opacity duration-500 ${
+          showVitalsHud ? 'opacity-100' : 'opacity-0 pointer-events-none'
+        } ${
           showMobileControls
             ? 'bottom-[228px] sm:bottom-[158px] [@media(max-height:540px)]:bottom-[138px] w-[154px] sm:w-[196px] lg:w-[210px]'
             : 'bottom-4 w-[196px] xl:w-[248px]'
@@ -1479,7 +1823,13 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           BOTTOM-CENTER SUPERPOWER DOCK (Hidden on narrow mobile touch mode)
           =================================================================== */}
       {!showMobileControls && (
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 flex items-end gap-1.5 xl:gap-2 pointer-events-auto">
+        <div
+          data-hud-widget="powers"
+          data-hud-hidden={showPowersHud ? 'false' : 'true'}
+          className={`fixed bottom-4 left-1/2 -translate-x-1/2 flex items-end gap-1.5 xl:gap-2 transition-opacity duration-500 ${
+            showPowersHud ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0'
+          }`}
+        >
           {powerSlots.map((slot) => {
             const onCd = slot.cd > 0.05;
             const cdPct = onCd ? Math.min(100, (slot.cd / Math.max(0.01, slot.cdMax)) * 100) : 0;
@@ -2300,9 +2650,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       {/* ===================================================================
           BOTTOM-RIGHT COMPACT MODE & LIVE REBOUND KEY HINTS (ZERO DOCK OVERLAP)
           =================================================================== */}
-      {!showMobileControls && (
+      {!showMobileControls && (showHintsHud || hud.isSonicBoom) && (
         <div
           data-hud-hints="true"
+          data-hud-widget="hints"
+          data-hud-hidden={showHintsHud ? 'false' : 'true'}
           className={`fixed right-4 hidden xl:flex flex-col items-end gap-1.5 ${
             hud.inSpace || hud.darkCelActive ? 'bottom-[86px] 2xl:bottom-4' : 'bottom-4'
           }`}
@@ -2312,23 +2664,27 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               SUPERSONIC SLIPSTREAM
             </div>
           )}
-          <div className="villain-panel cut-corner-sm px-3 py-1.5 font-mono-hud text-[9.5px] leading-relaxed tracking-[0.1em] text-[#cfc5e3] text-right max-w-[330px]">
-            {useSpacePowerLabels ? (
-              <>
-                <div>LMB PUNCH · {laserLbl} CARVE · HOLD {superLbl} SPLIT · {tkLbl} TK</div>
-                <div>1 HOLE · 2 NOVA · 3 MOON · B EARTH POWERS · FLY TO EARTH TO LAND</div>
-              </>
-            ) : (
-              <>
-                <div>
-                  HOLD {jumpLbl} JUMP · HOLD {parryLbl} HEAL · {hud.darkCelActive ? `${tkLbl} TK · ` : ''}RMB SWING
-                </div>
-                <div>
-                  {laserLbl} LASER · HOLD {superLbl} BEAM · {hijackLbl} ACT/HIJACK{hud.inSpace ? ' · B SPACE POWERS' : ''}
-                </div>
-              </>
-            )}
-          </div>
+          {showHintsHud && (
+            <div className="villain-panel cut-corner-sm px-3 py-1.5 font-mono-hud text-[9.5px] leading-relaxed tracking-[0.1em] text-[#cfc5e3] text-right max-w-[330px]">
+              {useSpacePowerLabels ? (
+                <>
+                  <div>LMB PUNCH · {laserLbl} CARVE · HOLD {superLbl} SPLIT · {tkLbl} TK</div>
+                  <div>
+                    1 HOLE · 2 NOVA · 3 MOON · {formatKeybindLabel(hud.keybinds.warp)} WARP · B EARTH POWERS
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div>
+                    HOLD {jumpLbl} JUMP · HOLD {parryLbl} HEAL · {hud.darkCelActive ? `${tkLbl} TK · ` : ''}RMB SWING
+                  </div>
+                  <div>
+                    {laserLbl} LASER · HOLD {superLbl} BEAM · {hijackLbl} ACT/HIJACK{hud.inSpace ? ` · ${formatKeybindLabel(hud.keybinds.warp)} WARP · B SPACE POWERS` : ''}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>

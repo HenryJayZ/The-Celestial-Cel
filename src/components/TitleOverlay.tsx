@@ -13,6 +13,7 @@ interface TitleOverlayProps {
   quality: QualityPreset;
   difficulty: DifficultyMode;
   keybinds: KeyBindings;
+  mobileInputActive?: boolean;
   onStart: () => void;
   onSetAtmosphere: (preset: AtmospherePreset) => void;
   onSetQuality: (quality: QualityPreset) => void;
@@ -25,6 +26,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   quality,
   difficulty,
   keybinds,
+  mobileInputActive = false,
   onStart,
   onSetAtmosphere,
   onSetQuality,
@@ -267,7 +269,8 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
 
       {/* Single flat borderless inline control hint line reflecting LIVE rebound keys */}
       <div className="relative z-10 mt-2 [@media(max-height:500px)]:mt-1 font-mono-hud text-[11px] [@media(max-height:500px)]:text-[9.5px] leading-snug tracking-[0.12em] text-[#cfc5e3]/90 uppercase hud-stroke">
-        {moveKeys} Move · Hold {jumpKey} Super-Jump · Hold {laserKey} Laser · Hold {superLaserKey} Hyper-Beam · {flightKey} Flight · RMB Swing · {interactKey} Interact/Hijack
+        {moveKeys} Move · Hold {jumpKey} Super-Jump · Hold {laserKey} Laser · Hold {superLaserKey} Hyper-Beam · {flightKey} Flight · RMB Swing ·{' '}
+        {mobileInputActive ? 'ACT Button' : interactKey} Interact/Hijack
       </div>
     </div>
   );

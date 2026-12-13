@@ -6,7 +6,9 @@ import {
   DistrictId,
   EarthZoneMode,
   GraphicsSettings,
+  HudAlwaysShowMap,
   HudSnapshot,
+  HudWidgetId,
   KeyBindings,
   MiniTaskId,
   MiniTaskSummary,
@@ -174,7 +176,7 @@ export const PauseOutcomeModal: React.FC<PauseOutcomeModalProps> = ({
                 TITLE SCREEN
               </button>
             </>
-          )}
+            )}
           </div>
         </div>
       </div>
@@ -971,6 +973,8 @@ interface ControlsModalProps {
   screenOrientation: ScreenOrientationMode;
   difficulty: DifficultyMode;
   allowInfiniteTerrain: boolean;
+  autoHideHud: boolean;
+  hudAlwaysShow: HudAlwaysShowMap;
   hardwareSummary?: string;
   onSetQuality: (quality: QualityPreset) => void;
   onUpdateGraphics: (partial: Partial<GraphicsSettings>) => void;
@@ -984,6 +988,9 @@ interface ControlsModalProps {
   onOpenHudLayoutEditor: () => void;
   onSetDifficulty: (mode: DifficultyMode) => void;
   onSetAllowInfiniteTerrain: (allow: boolean) => void;
+  onSetAutoHideHud: (enabled: boolean) => void;
+  onSetHudAlwaysShow: (widget: HudWidgetId, alwaysShow: boolean) => void;
+  onSetAllHudAlwaysShow: (alwaysShow: boolean) => void;
   onClearProps: () => void;
   onClearAllData: () => void;
   onRemap: (action: keyof KeyBindings, code: string) => void;
@@ -991,6 +998,18 @@ interface ControlsModalProps {
   onResetAllKeybinds: () => void;
   onClose: () => void;
 }
+
+const HUD_PIN_OPTIONS: Array<{ id: HudWidgetId; label: string }> = [
+  { id: 'vitals', label: 'VITALITY & SPEED' },
+  { id: 'powers', label: 'POWER DOCK' },
+  { id: 'minimap', label: 'RADAR & SECTOR' },
+  { id: 'mission', label: 'CONQUESTS & ARC' },
+  { id: 'heat', label: 'HEAT / BROKEN WORLDS' },
+  { id: 'spaceBar', label: 'SPACE / PLANET BAR' },
+  { id: 'spaceLabels', label: '3D PLANET TAGS' },
+  { id: 'hints', label: 'CONTROL HINTS' },
+  { id: 'fps', label: 'FPS COUNTER' },
+];
 
 const QUALITY_OPTIONS: Array<{ id: QualityPreset; label: string; desc: string }> = [
   { id: 'low', label: 'LOW', desc: 'Max FPS · 70% Scale · Fast' },
@@ -1027,6 +1046,7 @@ const KEY_LABELS: Array<{ key: keyof KeyBindings; label: string }> = [
   { key: 'telekinesis', label: 'Dark Cel Telekinesis (Grab / Hurl)' },
   { key: 'dodge', label: 'Shadow-Step Warp Dodge' },
   { key: 'hijack', label: 'Interact / Start Mission / Hijack / Service' },
+  { key: 'warp', label: 'Warp to Aimed Planet / Star / Galaxy (Space)' },
   { key: 'lockOn', label: 'Lock-On / Untarget' },
   { key: 'cameraView', label: '1st / 3rd Person Toggle' },
   { key: 'photoMode', label: 'Photo Mode Orbit' },
@@ -1046,6 +1066,8 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
   screenOrientation,
   difficulty,
   allowInfiniteTerrain,
+  autoHideHud,
+  hudAlwaysShow,
   hardwareSummary,
   onSetQuality,
   onUpdateGraphics,
@@ -1059,6 +1081,9 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
   onOpenHudLayoutEditor,
   onSetDifficulty,
   onSetAllowInfiniteTerrain,
+  onSetAutoHideHud,
+  onSetHudAlwaysShow,
+  onSetAllHudAlwaysShow,
   onClearProps,
   onClearAllData,
   onRemap,
@@ -1261,6 +1286,89 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                   </div>
                 </div>
 
+              {/* GTA 6-Style Immersive Dynamic Auto-Hide HUD + Always-Show Overrides */}
+              <div className="bg-[#120e21] border border-[#c084fc]/40 cut-corner-sm p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="font-mono-hud text-xs font-bold tracking-[0.16em] text-[#e9d5ff] uppercase">
+                      DYNAMIC AUTO-HIDE HUD (IMMERSIVE)
+                    </div>
+                    <p className="text-[11px] text-[#b5aac9] mt-0.5">
+                      Cleanly fades idle interface panels after 3.5s, waking them automatically on damage, combat, heat, or warp — pin any interface below to always show.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={autoHideHud}
+                    data-auto-hide-hud-toggle="true"
+                    data-ui-interactive="true"
+                    onClick={() => onSetAutoHideHud(!autoHideHud)}
+                    className={`cel-btn cut-corner-sm px-4 py-1.5 font-mono-hud text-[11px] font-bold uppercase cursor-pointer shrink-0 ${
+                      autoHideHud
+                        ? 'bg-[#38bdf8] text-[#07060d]'
+                        : 'bg-[#21193a] text-[#cfc5e3] border border-white/15'
+                    }`}
+                  >
+                    {autoHideHud ? 'AUTO-HIDE: ON' : 'AUTO-HIDE: OFF'}
+                  </button>
+                </div>
+
+                {autoHideHud && (
+                  <div className="pt-2 border-t border-white/10 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-mono-hud text-[10px] font-bold tracking-[0.16em] text-[#7dd3fc] uppercase">
+                        ALWAYS SHOW INTERFACES (OVERRIDES)
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          data-hud-pin-none="true"
+                          data-ui-interactive="true"
+                          onClick={() => onSetAllHudAlwaysShow(false)}
+                          className="cut-corner-sm bg-[#1c1530] hover:bg-[#2c214a] border border-white/10 px-2 py-0.5 font-mono-hud text-[9.5px] font-bold text-[#cfc5e3] uppercase cursor-pointer"
+                        >
+                          CLEAR PINS
+                        </button>
+                        <button
+                          type="button"
+                          data-hud-pin-all="true"
+                          data-ui-interactive="true"
+                          onClick={() => onSetAllHudAlwaysShow(true)}
+                          className="cut-corner-sm bg-[#1c1530] hover:bg-[#2c214a] border border-white/10 px-2 py-0.5 font-mono-hud text-[9.5px] font-bold text-[#7dd3fc] uppercase cursor-pointer"
+                        >
+                          PIN ALL
+                        </button>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                      {HUD_PIN_OPTIONS.map((opt) => {
+                        const pinned = Boolean(hudAlwaysShow[opt.id]);
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            role="switch"
+                            aria-checked={pinned}
+                            data-hud-pin={opt.id}
+                            data-ui-interactive="true"
+                            onClick={() => onSetHudAlwaysShow(opt.id, !pinned)}
+                            className={`cel-btn cut-corner-sm px-2.5 py-1.5 font-mono-hud text-[10px] font-bold uppercase text-left flex items-center justify-between gap-1.5 cursor-pointer ${
+                              pinned
+                                ? 'bg-[#a855f7] text-white border border-white/35'
+                                : 'bg-[#19132c] text-[#bfb5d4] hover:bg-[#261c42] border border-white/10'
+                            }`}
+                          >
+                            <span className="truncate">{opt.label}</span>
+                            <span className="shrink-0 text-[9px] opacity-90">{pinned ? 'PIN' : 'AUTO'}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+
               {/* Resolution Scaling (Biggest FPS Lever) */}
               <div className="bg-[#120e21] border border-[#38bdf8]/35 cut-corner-sm p-3.5">
                 <div className="flex items-center justify-between mb-1">
@@ -1460,6 +1568,9 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                           {dp.label}
                         </button>
                       ))}
+                    </div>
+                    <div className="mt-1 text-[10px] text-[#b5aac9] leading-snug">
+                      PHYSICS RUBBLE keeps sliced planet halves floating permanently; OPTIMIZED cleans up debris faster.
                     </div>
                   </div>
                 </div>

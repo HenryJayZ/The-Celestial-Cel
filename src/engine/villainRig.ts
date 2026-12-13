@@ -700,14 +700,14 @@ export function createVillainRig(
   const slipRingMat = new THREE.MeshBasicMaterial({
     color: 0xc4b5fd,
     transparent: true,
-    opacity: 0.34,
+    opacity: 0.2,
     side: THREE.DoubleSide,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
   const slipRings: THREE.Mesh[] = [];
   for (let i = 0; i < 3; i++) {
-    const r = new THREE.Mesh(new THREE.RingGeometry(0.62 + i * 0.22, 0.7 + i * 0.25, 28), slipRingMat);
+    const r = new THREE.Mesh(new THREE.RingGeometry(0.58 + i * 0.18, 0.62 + i * 0.2, 28), slipRingMat);
     r.position.set(0, 0, -0.55 - i * 1.1);
     slipstreamGroup.add(r);
     slipRings.push(r);
@@ -715,23 +715,23 @@ export function createVillainRig(
   const contrailMat = new THREE.MeshBasicMaterial({
     color: 0xd8b4fe,
     transparent: true,
-    opacity: 0.36,
+    opacity: 0.16,
     side: THREE.DoubleSide,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
-  const contrailGeo = new THREE.PlaneGeometry(0.075, 3.2);
+  const contrailGeo = new THREE.PlaneGeometry(0.028, 2.2);
   contrailGeo.rotateX(Math.PI / 2);
   const contrailL = new THREE.Mesh(contrailGeo, contrailMat);
-  contrailL.position.set(-0.48, 0.14, -1.9);
+  contrailL.position.set(-0.44, 0.12, -1.45);
   const contrailR = new THREE.Mesh(contrailGeo, contrailMat);
-  contrailR.position.set(0.48, 0.14, -1.9);
+  contrailR.position.set(0.44, 0.12, -1.45);
   const contrailBootL = new THREE.Mesh(contrailGeo, contrailMat);
-  contrailBootL.scale.set(0.7, 1, 0.75);
-  contrailBootL.position.set(-0.18, -0.18, -1.8);
+  contrailBootL.scale.set(0.65, 1, 0.7);
+  contrailBootL.position.set(-0.16, -0.16, -1.35);
   const contrailBootR = new THREE.Mesh(contrailGeo, contrailMat);
-  contrailBootR.scale.set(0.7, 1, 0.75);
-  contrailBootR.position.set(0.18, -0.18, -1.8);
+  contrailBootR.scale.set(0.65, 1, 0.7);
+  contrailBootR.position.set(0.16, -0.16, -1.35);
   slipstreamGroup.add(contrailL, contrailR, contrailBootL, contrailBootR);
   scene.add(slipstreamGroup);
 
@@ -847,7 +847,7 @@ export function createVillainRig(
   scene.add(superImpactGroup);
 
   const warpRing = new THREE.Mesh(
-    new THREE.TorusGeometry(1.15, 0.14, 10, 24),
+    new THREE.TorusGeometry(0.95, 0.035, 8, 28),
     new THREE.MeshBasicMaterial({
       color: 0xc084fc,
       transparent: true,
@@ -856,6 +856,7 @@ export function createVillainRig(
       depthWrite: false,
     }),
   );
+  warpRing.rotation.x = Math.PI / 2;
   warpRing.visible = false;
   scene.add(warpRing);
   let warpTimer = 0;
@@ -1402,9 +1403,9 @@ export function createVillainRig(
   };
 
   const triggerWarpFlash = (x: number, y: number, z: number) => {
-    warpRing.position.set(x, y + 1.0, z);
+    warpRing.position.set(x, y + 0.9, z);
     warpRing.visible = true;
-    warpTimer = 0.42;
+    warpTimer = 0.24;
   };
 
   const bodySpheres = [
@@ -1452,10 +1453,10 @@ export function createVillainRig(
 
     if (warpTimer > 0) {
       warpTimer = Math.max(0, warpTimer - dt);
-      const u = 1 - warpTimer / 0.42;
-      warpRing.scale.setScalar(0.8 + u * 2.2);
-      warpRing.rotation.y += dt * 9;
-      (warpRing.material as THREE.MeshBasicMaterial).opacity = (1 - u) * 0.85;
+      const u = 1 - warpTimer / 0.24;
+      warpRing.scale.setScalar(0.9 + u * 1.9);
+      warpRing.rotation.z += dt * 11;
+      (warpRing.material as THREE.MeshBasicMaterial).opacity = (1 - u) * 0.45;
       if (warpTimer <= 0) warpRing.visible = false;
     }
 
@@ -1568,12 +1569,12 @@ export function createVillainRig(
       slipstreamGroup.lookAt(Scratch.v1);
 
       const intensity = p.isSonicBoom ? 1.0 : Math.min(0.7, (p.speed - 20) / 38);
-      contrailMat.opacity = 0.16 + intensity * 0.3;
+      contrailMat.opacity = 0.08 + intensity * 0.14;
       contrailL.scale.z = 0.65 + intensity * 1.15;
       contrailR.scale.z = 0.65 + intensity * 1.15;
       contrailBootL.scale.z = 0.5 + intensity * 0.9;
       contrailBootR.scale.z = 0.5 + intensity * 0.9;
-      slipRingMat.opacity = p.isSonicBoom ? 0.36 : intensity * 0.18;
+      slipRingMat.opacity = p.isSonicBoom ? 0.22 : intensity * 0.11;
       for (let i = 0; i < slipRings.length; i++) {
         const ring = slipRings[i];
         const phase = (elapsed * 3.8 + i * 0.33) % 1;

@@ -9,8 +9,9 @@
     "build": "vite build",
     "build:apk": "bash scripts/build-apk.sh",
     "build:win": "npm run build && electron-builder --win portable",
+    "build:linux": "npm run build && electron-builder --linux AppImage --config.directories.output=release-linux",
     "preview": "vite preview",
-    "clean": "rm -rf dist server.js release-win",
+    "clean": "rm -rf dist server.js release-win release-linux",
     "lint": "tsc --noEmit"
   },
   "build": {
@@ -23,7 +24,7 @@
     "files": [
       "dist/**/*",
       "electron/**/*",
-      "build/icon.ico"
+      "build/**/*"
     ],
     "win": {
       "target": [
@@ -38,6 +39,23 @@
     },
     "portable": {
       "artifactName": "TheCelestialCel-Portable.exe"
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "category": "Game",
+      "icon": "build/icon.png",
+      "synopsis": "Offline 3D supervillain and cosmic universe sandbox",
+      "description": "Offline-ready 3D supervillain and cosmic universe sandbox with enterable districts, destructible buildings, planet slicing, and customizable controls."
+    },
+    "appImage": {
+      "artifactName": "TheCelestialCel-x86_64.AppImage"
     }
   },
   "dependencies": {
@@ -64,7 +82,7 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "autoprefixer": "^10.4.21",
-    "esbuild": "^0.25.0",
+    "esbuild": "^0.28.0",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
     "typescript": "^7.0.2",

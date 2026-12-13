@@ -932,6 +932,8 @@ export function createAtmosphere(
       baseFogColor.setHex(cfg.fogColor);
       fogExp.color.copy(baseFogColor);
       fogExp.density = cfg.fogDensity;
+      skyUniforms.uFogAmt.value = 0;
+      skyUniforms.uFogColor.value.copy(baseFogColor);
       return;
     }
     skyUniforms.uTopColor.value.setHex(spec.skyTop);
@@ -941,6 +943,8 @@ export function createAtmosphere(
     baseFogColor.setHex(spec.fogColor);
     fogExp.color.copy(baseFogColor);
     fogExp.density = spec.fogDensity;
+    skyUniforms.uFogAmt.value = spec.hasAtmosphere ? 0.58 : 0.08;
+    skyUniforms.uFogColor.value.copy(baseFogColor);
     sunLight.color.setHex(spec.sunColor);
     sunLight.intensity = spec.sunIntensity;
     hemiLight.color.setHex(spec.hemiSky);
@@ -1140,7 +1144,11 @@ export function createAtmosphere(
     if (planetaryOverride) {
       skyUniforms.uSpaceAmt.value = THREE.MathUtils.clamp((focusY - 340) / 220, 0, 1);
       fogExp.color.copy(baseFogColor);
-      fogExp.density = planetaryOverride.fogDensity * distFogScale * (1 - THREE.MathUtils.clamp((focusY - 260) / 240, 0, 1));
+      const pAltFade = 1 - THREE.MathUtils.clamp((focusY - 260) / 240, 0, 1);
+      fogExp.density = planetaryOverride.fogDensity * distFogScale * pAltFade;
+      skyUniforms.uFogAmt.value = (planetaryOverride.hasAtmosphere ? 0.58 : 0.08) * pAltFade;
+      skyUniforms.uFogColor.value.copy(baseFogColor);
+      const pDay = planetaryOverride.daylightFactor ?? 1.0;
       sunLight.color.setHex(planetaryOverride.sunColor);
       sunLight.intensity = planetaryOverride.sunIntensity * (1 - beamEclipse * 0.80);
       sunLight.position.set(focusX + 180, focusY + 210, focusZ - 140);
@@ -1148,7 +1156,7 @@ export function createAtmosphere(
       sunLight.target.updateMatrixWorld();
       hemiLight.color.setHex(planetaryOverride.hemiSky);
       hemiLight.groundColor.setHex(planetaryOverride.hemiGround);
-      hemiLight.intensity = 0.78 * (1 - beamEclipse * 0.80);
+      hemiLight.intensity = (0.03 + 0.75 * pDay) * (1 - beamEclipse * 0.80);
       rainMesh.visible = false;
       heavyRainMesh.visible = false;
       rainSprayMesh.visible = false;
@@ -1190,10 +1198,10 @@ export function createAtmosphere(
         cloudDeckHigh.position.set(focusX, 240, focusZ);
         cloudDeckLowMat.uniforms.uTime.value = elapsed;
         cloudDeckLowMat.uniforms.uFocusOffset.value.set(focusX, focusZ);
-        cloudDeckLowMat.uniforms.uOpacity.value = 0.68 * pCloudFade;
+        cloudDeckLowMat.uniforms.uOpacity.value = (0.14 + 0.54 * pDay) * pCloudFade;
         cloudDeckHighMat.uniforms.uTime.value = elapsed * 1.15;
         cloudDeckHighMat.uniforms.uFocusOffset.value.set(focusX, focusZ);
-        cloudDeckHighMat.uniforms.uOpacity.value = 0.52 * pCloudFade;
+        cloudDeckHighMat.uniforms.uOpacity.value = (0.1 + 0.42 * pDay) * pCloudFade;
       }
       return;
     }
@@ -1208,9 +1216,9 @@ export function createAtmosphere(
       sunLight.target.position.set(focusX, focusY, focusZ);
       sunLight.target.updateMatrixWorld();
       hemiLight.color.setHex(0x8aa8f8);
-      hemiLight.groundColor.setHex(0x06040d);
-      hemiLight.intensity = 0.14 * spaceDim;
-      rimLight.intensity = 0.65 * spaceDim;
+      hemiLight.groundColor.setHex(0x030208);
+      hemiLight.intensity = 0.016 * spaceDim;
+      rimLight.intensity = 0.18 * spaceDim;
       rainMesh.visible = false;
       heavyRainMesh.visible = false;
       rainSprayMesh.visible = false;

@@ -8,6 +8,7 @@ import {
   EarthZoneMode,
   GraphicsSettings,
   HudSnapshot,
+  HudWidgetId,
   KeyBindings,
   MiniTaskId,
   MobileControlsMode,
@@ -20,7 +21,7 @@ import { TitleOverlay } from './components/TitleOverlay';
 import { GameHUD } from './components/GameHUD';
 import { CheatMenu } from './components/CheatMenu';
 import { OfflineIndicator } from './components/PWAInstallBanner';
-import { syncDailyBountiesForDate } from './game/worldMath';
+import { DEFAULT_HUD_ALWAYS_SHOW, syncDailyBountiesForDate } from './game/worldMath';
 import {
   ControlsModal,
   EarthEntryModal,
@@ -359,6 +360,7 @@ export default function App() {
           quality={hud.quality}
           difficulty={hud.difficulty}
           keybinds={hud.keybinds}
+          mobileInputActive={hud.mobileInputActive}
           onStart={handleStart}
           onSetAtmosphere={handleSetAtmosphere}
           onSetQuality={handleSetQuality}
@@ -500,6 +502,8 @@ export default function App() {
           screenOrientation={hud?.screenOrientation ?? saveData.screenOrientation ?? 'auto'}
           difficulty={hud?.difficulty ?? saveData.difficulty}
           allowInfiniteTerrain={Boolean(hud?.allowInfiniteTerrain ?? saveData.allowInfiniteTerrain)}
+          autoHideHud={hud?.autoHideHud ?? saveData.autoHideHud ?? true}
+          hudAlwaysShow={hud?.hudAlwaysShow ?? saveData.hudAlwaysShow ?? DEFAULT_HUD_ALWAYS_SHOW}
           hardwareSummary={hud?.hardwareSummary}
           onSetQuality={handleSetQuality}
           onUpdateGraphics={handleUpdateGraphics}
@@ -527,6 +531,18 @@ export default function App() {
           onSetDifficulty={handleSetDifficulty}
           onSetAllowInfiniteTerrain={(allow) => {
             engineRef.current?.setAllowInfiniteTerrain(allow);
+            setUiVersion((v) => v + 1);
+          }}
+          onSetAutoHideHud={(enabled) => {
+            engineRef.current?.setAutoHideHud(enabled);
+            setUiVersion((v) => v + 1);
+          }}
+          onSetHudAlwaysShow={(widget, alwaysShow) => {
+            engineRef.current?.setHudAlwaysShow(widget, alwaysShow);
+            setUiVersion((v) => v + 1);
+          }}
+          onSetAllHudAlwaysShow={(alwaysShow) => {
+            engineRef.current?.setAllHudAlwaysShow(alwaysShow);
             setUiVersion((v) => v + 1);
           }}
           onClearProps={handleClearProps}
