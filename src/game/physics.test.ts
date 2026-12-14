@@ -16,6 +16,7 @@ import {
   claimDailyBountyReward,
   computeAttackDamage,
   computeBlackHoleGravitationalPull,
+  CELESTIAL_FORM_STATS,
   computeCameraLookOffsetRad,
   computeCosmicHazardDrainPerSec,
   computeDistantStarBillboardScale,
@@ -56,11 +57,30 @@ import {
   sanitizeGraphicsSettings,
   sanitizeHudAlwaysShow,
   sanitizeLoadedSave,
+  computeDefaultMobileHudLayout,
   sanitizeMobileHudLayout,
   shouldEnemyStayAggro,
   stepVehicleOverWater,
   syncDailyBountiesForDate,
 } from './worldMath.ts';
+import {
+  NASA_VISUAL_ORBIT_SCALE,
+  NASA_VISUAL_RADIUS_SCALE,
+} from '../engine/cosmicSandbox.ts';
+import { DEFAULT_KEYBINDS } from './types.ts';
+import {
+  BEING_MAX_HP_INSANE,
+  BEING_MAX_HP_NORMAL,
+  BEING_PRIMARY_HIT,
+  canForgeWhiteHole,
+  computeBeingHitDamage,
+  computeBeingMaxHp,
+  creationKindLabel,
+  formatAscendedSpeedLabel,
+  formatRealityResult,
+  nextCreationKind,
+  REALITY_POWER_LABEL,
+} from './endgame.ts';
 import {
   evaluateSodiumEntityLod,
   isSphereInFrustumPlanes,
@@ -642,10 +662,11 @@ test('Ch. 55 Shadow Cel mirror boss, Super Laser & Heli Missile damage, Act of S
     crowdDensity: 0.01,
   });
   assert.ok(safeGfx.resolutionScale >= 0.5 && safeGfx.resolutionScale <= 1.25);
-  assert.equal(safeGfx.fov, 105);
+  assert.equal(safeGfx.fov, 144);
   assert.equal(safeGfx.renderDistance, 320);
   assert.equal(safeGfx.bloomIntensity, 0.85);
-  assert.equal(safeGfx.crowdDensity, 0.35);
+  assert.equal(safeGfx.crowdDensity, 0.01);
+  assert.equal(getGraphicsPresetDefaults('low').showBodyLabels, true);
   assert.ok(getGraphicsPresetDefaults('low').resolutionScale < getGraphicsPresetDefaults('ultra').resolutionScale);
 
   // 6. Insane difficulty multiplies enemy power and CC rewards
@@ -686,6 +707,30 @@ test('HENRYJAYZ rolling cheat code detector and progressive cosmic flight speed 
   assert.equal(defSave.cheatUnlocked, false);
   assert.equal(defSave.darkCelUnlocked, false);
   assert.equal(defSave.darkCelActive, false);
+  assert.equal(defSave.celestialForm, 'base');
+  assert.equal(defSave.shadowCelUnlocked, false);
+  assert.equal(defSave.shadowCelActive, false);
+
+  // Form save migration: legacy Dark Cel saves stay dark, legacy shadow saves
+  // return to the mirror form, and empty saves start at base Cel.
+  const migratedDark = sanitizeLoadedSave({ darkCelUnlocked: true, darkCelActive: true });
+  assert.equal(migratedDark.celestialForm, 'dark');
+  assert.equal(migratedDark.shadowCelUnlocked, true);
+  assert.equal(migratedDark.darkCelActive, true);
+  const migratedShadow = sanitizeLoadedSave({ shadowCelUnlocked: true, shadowCelActive: true });
+  assert.equal(migratedShadow.celestialForm, 'shadow');
+  assert.equal(migratedShadow.darkCelActive, false);
+  assert.equal(sanitizeLoadedSave({}).celestialForm, 'base');
+  const explicitShadow = sanitizeLoadedSave({ darkCelUnlocked: true, celestialForm: 'shadow' });
+  assert.equal(explicitShadow.celestialForm, 'shadow');
+
+  // Stat ordering is strict: Dark Cel > Shadow Cel > base Cel.
+  assert.ok(CELESTIAL_FORM_STATS.shadow.damageMult > CELESTIAL_FORM_STATS.base.damageMult);
+  assert.ok(CELESTIAL_FORM_STATS.dark.damageMult > CELESTIAL_FORM_STATS.shadow.damageMult);
+  assert.ok(CELESTIAL_FORM_STATS.shadow.hpBonus > CELESTIAL_FORM_STATS.base.hpBonus);
+  assert.ok(CELESTIAL_FORM_STATS.dark.hpBonus > CELESTIAL_FORM_STATS.shadow.hpBonus);
+  assert.ok(CELESTIAL_FORM_STATS.shadow.flightMult > CELESTIAL_FORM_STATS.base.flightMult);
+  assert.ok(CELESTIAL_FORM_STATS.dark.flightMult > CELESTIAL_FORM_STATS.shadow.flightMult);
 
   // Progressive atmospheric flight ramps speed strictly monotonically over hold time
   const f0 = computeProgressiveFlightSpeed({ holdSec: 0, sprinting: false, isDarkCel: false, inSpace: false, thrustLevel: 0 });
@@ -697,18 +742,20 @@ test('HENRYJAYZ rolling cheat code detector and progressive cosmic flight speed 
 
   // Dark Cel & Space warp outpace normal atmospheric flight, and NaN holdSec stays finite
   const darkAtmo = computeProgressiveFlightSpeed({ holdSec: 6, sprinting: true, isDarkCel: true, inSpace: false, thrustLevel: 2 });
+  const shadowAtmo = computeProgressiveFlightSpeed({ holdSec: 6, sprinting: true, isDarkCel: false, isShadowCel: true, inSpace: false, thrustLevel: 2 });
   const darkSpace = computeProgressiveFlightSpeed({ holdSec: 6, sprinting: true, isDarkCel: true, inSpace: true, thrustLevel: 2 });
   const nanFlight = computeProgressiveFlightSpeed({ holdSec: Number.NaN, sprinting: false, isDarkCel: false, inSpace: false, thrustLevel: 0 });
-  assert.ok(darkAtmo.speed > f7.speed);
+  assert.ok(shadowAtmo.speed > f7.speed);
+  assert.ok(darkAtmo.speed > shadowAtmo.speed);
   assert.ok(darkSpace.speed > darkAtmo.speed);
   assert.ok(Number.isFinite(nanFlight.speed) && nanFlight.speed > 0);
 });
 
 test('Shift-flight building smash-through, cumulative deep crater digging, Alt Super Beam 1.1% drain, Tier 7+7 infinite upgrades, and Max preset', () => {
-  // Default keybinds: AltLeft for continuous Super Beam, KeyQ for Dark Cel Telekinesis
+  // Default keybinds: AltLeft for continuous Super Beam, KeyZ for Dark Cel Telekinesis
   const defSave = createDefaultSave();
   assert.equal(defSave.keybinds.superLaser, 'AltLeft');
-  assert.equal(defSave.keybinds.telekinesis, 'KeyQ');
+  assert.equal(defSave.keybinds.telekinesis, 'KeyZ');
   assert.equal(formatKeybindLabel('AltLeft'), 'ALT');
   assert.equal(formatKeybindLabel('AltRight'), 'ALT');
 
@@ -869,6 +916,14 @@ test('Durable save scoring, mobile HUD layout customizer sanitization, and 45-ch
     movementMode: 'joystick_unlocked',
   });
   assert.equal(unlockedLayout.movementMode, 'joystick_unlocked');
+  assert.equal(unlockedLayout.freeJoystick, false);
+  assert.equal(computeDefaultMobileHudLayout().freeJoystick, false);
+  assert.equal(computeDefaultMobileHudLayout().slots.act.yPct, 13);
+  const hiddenLabels = sanitizeGraphicsSettings(
+    { showBodyLabels: false },
+    getGraphicsPresetDefaults('high'),
+  );
+  assert.equal(hiddenLabels.showBodyLabels, false);
 
   // 3. Post-Ascension Villain Arc contains 45 distinct chapters ending with Ch.45 Singularity boss
   assert.equal(SHADOW_CEL_MISSIONS.length, 45);
@@ -1284,6 +1339,7 @@ test('Held-key HUD wake triggers, distant star brightness scaling, and custom di
     notoriety: 0,
     planetsDestroyed: 0,
     darkCelActive: false,
+    shadowCelActive: false,
     combo: 1,
     activeMissionId: null,
     missionsCompleted: 0,
@@ -1361,6 +1417,9 @@ test('Held-key HUD wake triggers, distant star brightness scaling, and custom di
   assert.ok(andromedaSun.spriteScale > plutoSun.spriteScale * 4);
   assert.ok(plutoSun.opacity > 0.9 && andromedaSun.opacity > 0.9);
   assert.ok(plutoSun.spriteScale / 25400 > 0.06, 'Sol retains visible angular size from Pluto');
+  assert.ok(NASA_VISUAL_RADIUS_SCALE.star > NASA_VISUAL_RADIUS_SCALE.gas);
+  assert.ok(NASA_VISUAL_RADIUS_SCALE.gas > NASA_VISUAL_RADIUS_SCALE.earth);
+  assert.ok(NASA_VISUAL_ORBIT_SCALE > 1);
 
   // Custom graphics distance textbox parser
   assert.equal(parseGraphicsDistanceInput('15000', 320, 100000, 960), 15000);
@@ -1373,18 +1432,19 @@ test('Held-key HUD wake triggers, distant star brightness scaling, and custom di
   assert.equal(parseGraphicsDistanceInput('', 200, 10000, 1400), 1400);
 });
 
-test('Super Alt -7 CC/ms cost, Q/E/CapsLock camera look, vehicle depenetration, water sinking, and 0-star police', () => {
-  // 1. Super Alt drains 7 CC per millisecond (7,000/s) and locks at 0 CC
-  const step1 = computeSuperLaserCcCost(1000, 0.05, 0); // 50ms -> 350 CC
-  assert.equal(step1.deducted, 350);
-  assert.equal(step1.nextCc, 650);
+test('Super Alt -77 CC/177ms cost, Q/E/CapsLock camera look, vehicle depenetration, water sinking, and 0-star police', () => {
+  // 1. Super Alt drains 77 Cel Chaos coins every 177ms and locks at 0 CC
+  const step1 = computeSuperLaserCcCost(1000, 0.177, 0); // one exact 177ms tick -> 77 CC
+  assert.equal(step1.deducted, 77);
+  assert.equal(step1.nextCc, 923);
   assert.equal(step1.depleted, false);
 
-  const subMs = computeSuperLaserCcCost(100, 0.0005, 0); // 0.5ms -> 3.5 CC -> deducts 3, carries 0.5
-  assert.equal(subMs.deducted, 3);
-  assert.ok(Math.abs(subMs.nextFrac - 0.5) < 1e-6);
-  const subMs2 = computeSuperLaserCcCost(subMs.nextCc, 0.0005, subMs.nextFrac); // 3.5 + 0.5 = 4 CC
-  assert.equal(subMs2.deducted, 4);
+  const twoHalfTicks = computeSuperLaserCcCost(1000, 0.0885, 0); // 88.5ms -> 38.5 CC -> deducts 38, carries 0.5
+  assert.equal(twoHalfTicks.deducted, 38);
+  assert.ok(Math.abs(twoHalfTicks.nextFrac - 0.5) < 1e-5);
+  const twoHalfTicks2 = computeSuperLaserCcCost(twoHalfTicks.nextCc, 0.0885, twoHalfTicks.nextFrac); // +38.5 + carry -> 39 more
+  assert.equal(twoHalfTicks2.deducted, 39);
+  assert.equal(twoHalfTicks.deducted + twoHalfTicks2.deducted, 77);
 
   const empty = computeSuperLaserCcCost(0, 0.016, 0.5);
   assert.equal(empty.deducted, 0);
@@ -1409,6 +1469,11 @@ test('Super Alt -7 CC/ms cost, Q/E/CapsLock camera look, vehicle depenetration, 
   assert.equal(defaultKeys.keybinds.lookBehind, 'CapsLock');
   assert.equal(defaultKeys.keybinds.vehLookLeft, 'KeyQ');
   assert.equal(defaultKeys.keybinds.vehLookRight, 'KeyE');
+  assert.equal(DEFAULT_KEYBINDS.flight, 'Backquote');
+  assert.equal(DEFAULT_KEYBINDS.parry, 'KeyQ');
+  assert.equal(DEFAULT_KEYBINDS.telekinesis, 'KeyZ');
+  assert.equal(DEFAULT_KEYBINDS.hijack, 'KeyF');
+  assert.equal(DEFAULT_KEYBINDS.lockOn, 'Mouse1');
 
   // 3. Car AABB depenetration + tangent slide prevents getting stuck on slight wall bumps
   const wallBox = [{ minX: 10, maxX: 20, minY: 0, maxY: 18, minZ: -10, maxZ: 10, tag: 'building' }];
@@ -1605,6 +1670,66 @@ test('Post-Shadow-Cel multi-stage waypoints (Blue off-Earth, Orange Horizon City
   });
   assert.equal(importantBoss.visible, true);
   assert.equal(importantBoss.animate, true);
+});
+
+test('Endgame: Reality power, Being HP scaling, white-hole forge, ascension labels and Total Creation cycle', () => {
+  // The Being is exactly 10 primary hits on Normal and 100 on Insane.
+  assert.equal(BEING_MAX_HP_NORMAL, BEING_PRIMARY_HIT * 10);
+  assert.equal(BEING_MAX_HP_INSANE, BEING_PRIMARY_HIT * 100);
+  assert.equal(computeBeingMaxHp('normal'), BEING_MAX_HP_NORMAL);
+  assert.equal(computeBeingMaxHp('insane'), BEING_MAX_HP_INSANE);
+  assert.equal(computeBeingMaxHp('insane') / computeBeingMaxHp('normal'), 10);
+
+  // Reality is the largest single hit, while laser/super-beam ticks stay small.
+  assert.equal(computeBeingHitDamage('reality'), 40);
+  assert.ok(computeBeingHitDamage('super_laser') > computeBeingHitDamage('laser'));
+  assert.ok(computeBeingHitDamage('reality') > computeBeingHitDamage('smash'));
+
+  // White holes require a hypermassive black hole (Phoenix A*/TON 618) colliding
+  // with another singularity. Ordinary planets can never forge one.
+  assert.equal(canForgeWhiteHole('phoenix_a', 'singularity', 3000, 2800), true);
+  assert.equal(canForgeWhiteHole('ton_618', 'singularity', 5000, 4260), true);
+  assert.equal(canForgeWhiteHole('singularity', 'phoenix_a', 3000, 2800), false);
+  assert.equal(canForgeWhiteHole('earth', 'singularity', 500, 400), false);
+  assert.equal(canForgeWhiteHole('phoenix_a', 'phoenix_a', 10, 100), false);
+  assert.equal(canForgeWhiteHole('phoenix_a', 'singularity', 999999, 2800), false);
+
+  // Post-ascension speed label must advertise the impossible velocity.
+  const ascended = formatAscendedSpeedLabel(48000, true);
+  assert.ok(ascended.includes('googolplex'));
+  const normal = formatAscendedSpeedLabel(48000, false);
+  assert.ok(!normal.includes('googolplex'));
+
+  // Reality banner carries the googolplex-factorial name.
+  assert.ok(REALITY_POWER_LABEL.includes('10^10^100'));
+  assert.ok(formatRealityResult(37).includes('37'));
+
+  // Total Creation wheel cycles through all four god actions.
+  const seen = new Set<string>();
+  let kind = nextCreationKind('galaxy');
+  for (let i = 0; i < 3; i++) {
+    seen.add(kind);
+    assert.ok(creationKindLabel(kind).length > 0);
+    kind = nextCreationKind(kind);
+  }
+  seen.add(kind);
+  assert.equal(seen.size, 4);
+  assert.equal(nextCreationKind('annihilate'), 'galaxy');
+
+  // Keybind defaults + save sanitization.
+  assert.equal(DEFAULT_KEYBINDS.reality, 'KeyR');
+  assert.equal(DEFAULT_KEYBINDS.creation, 'KeyC');
+  const save = sanitizeLoadedSave({
+    keybinds: { ...DEFAULT_KEYBINDS, reality: '', creation: '' },
+    cosmicAscended: true,
+    beingEndUnlocked: true,
+    totalCreationUnlocked: true,
+  });
+  assert.equal(save.keybinds.reality, 'KeyR');
+  assert.equal(save.keybinds.creation, 'KeyC');
+  assert.equal(save.cosmicAscended, true);
+  assert.equal(save.beingEndUnlocked, true);
+  assert.equal(save.totalCreationUnlocked, true);
 });
 
 

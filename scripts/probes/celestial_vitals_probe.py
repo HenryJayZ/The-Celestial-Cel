@@ -23,7 +23,7 @@ def seed_script(extra):
     save = {
         "mobileWizardCompleted": True,
         "mobileControlsMode": "on",
-        "mobilePerfMigration": 2,
+        "mobilePerfMigration": 3,
         "quality": "low",
     }
     save.update(extra)

@@ -233,9 +233,11 @@ export function createAtmosphere(
         if (uSpaceAmt > 0.01) {
           float mwBand = exp(-pow(dot(d, normalize(vec3(0.35, 0.62, -0.7))) * 4.2, 2.0));
           float neb1 = sin(d.x * 7.0 + d.z * 5.0) * cos(d.y * 6.0 - d.x * 4.0) * 0.5 + 0.5;
-          vec3 spaceCol = vec3(0.008, 0.01, 0.022);
-          spaceCol += vec3(0.09, 0.04, 0.16) * mwBand * (0.45 + neb1 * 0.55);
-          spaceCol += vec3(0.03, 0.08, 0.15) * mwBand * (1.0 - neb1) * 0.5;
+          // Deep space is almost pure black. Keep only the faintest galactic
+          // dust so bright stars, planets and black-hole rings dominate.
+          vec3 spaceCol = vec3(0.00022, 0.0003, 0.00072);
+          spaceCol += vec3(0.014, 0.005, 0.028) * mwBand * (0.35 + neb1 * 0.42);
+          spaceCol += vec3(0.003, 0.008, 0.018) * mwBand * (1.0 - neb1) * 0.32;
 
           vec3 cell = floor(d * 185.0);
           float starHash = hash31(cell);
@@ -265,6 +267,60 @@ export function createAtmosphere(
   skyMesh.frustumCulled = false;
   skyMesh.renderOrder = -9999;
   scene.add(skyMesh);
+
+  // Shared aurora borealis curtain layer: one low-cost cylinder shader covers
+  // Horizon City, Procedural Earth, and every landable planetary surface.
+  const auroraUniforms = {
+    uTime: { value: 0 },
+    uColorA: { value: new THREE.Color(0x34d399) },
+    uColorB: { value: new THREE.Color(0x818cf8) },
+    uOpacity: { value: 0.42 },
+  };
+  const auroraMat = new THREE.ShaderMaterial({
+    uniforms: auroraUniforms,
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+    side: THREE.BackSide,
+    blending: THREE.AdditiveBlending,
+    fog: false,
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform vec3 uColorA;
+      uniform vec3 uColorB;
+      uniform float uOpacity;
+      varying vec2 vUv;
+      void main() {
+        float lowerFade = smoothstep(0.03, 0.22, vUv.y);
+        float upperFade = 1.0 - smoothstep(0.62, 1.0, vUv.y);
+        float ripple = 0.52 + 0.48 * sin(vUv.x * 31.4159 + uTime * 0.42
+          + sin(vUv.y * 11.0 - uTime * 0.31) * 1.8);
+        float fine = 0.55 + 0.45 * sin(vUv.x * 94.2478 - uTime * 0.72 + vUv.y * 17.0);
+        float curtain = pow(ripple, 3.0) * (0.45 + 0.55 * fine);
+        float vertical = lowerFade * upperFade;
+        float alpha = curtain * vertical * uOpacity;
+        if (alpha < 0.008) discard;
+        vec3 col = mix(uColorA, uColorB, smoothstep(0.08, 0.94, vUv.y));
+        col += vec3(0.34, 0.55, 0.5) * pow(1.0 - vUv.y, 5.0) * 0.8;
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+  const auroraMesh = new THREE.Mesh(
+    new THREE.CylinderGeometry(1180, 1480, 420, 64, 1, true),
+    auroraMat,
+  );
+  auroraMesh.name = 'aurora_borealis_root';
+  auroraMesh.frustumCulled = false;
+  auroraMesh.renderOrder = -9980;
+  scene.add(auroraMesh);
 
   // Animated multi-tier reflective ocean plane surrounding all 5 islands
   const oceanUniforms = {
@@ -608,6 +664,31 @@ export function createAtmosphere(
   }
   scene.add(rainSprayMesh);
 
+  // Earth-only clear-air wind streaks, preallocated and budget-sized.
+  const earthWindCount = isSoftwareGl ? 14 : 28;
+  const earthWindGeo = new THREE.CylinderGeometry(0.025, 0.012, 10, 3);
+  earthWindGeo.rotateZ(Math.PI / 2);
+  const earthWindMat = new THREE.MeshBasicMaterial({
+    color: 0xd9f3ff,
+    transparent: true,
+    opacity: 0.18,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    fog: false,
+  });
+  const earthWindMesh = new THREE.InstancedMesh(earthWindGeo, earthWindMat, earthWindCount);
+  earthWindMesh.name = 'earth_wind_streaks';
+  earthWindMesh.frustumCulled = false;
+  earthWindMesh.visible = false;
+  const earthWindData = new Float32Array(earthWindCount * 4);
+  for (let i = 0; i < earthWindCount; i++) {
+    earthWindData[i * 4] = (Math.random() - 0.5) * 130;
+    earthWindData[i * 4 + 1] = 2.5 + Math.random() * 28;
+    earthWindData[i * 4 + 2] = (Math.random() - 0.5) * 130;
+    earthWindData[i * 4 + 3] = 18 + Math.random() * 26;
+  }
+  scene.add(earthWindMesh);
+
   // 3c. Dynamic Cosmic Dust Storms & Interplanetary Micrometeorite Streaks (Space & Alien Dusty Worlds)
   const cosmicDustCount = 520;
   const cosmicDustGeo = new THREE.IcosahedronGeometry(0.28, 0);
@@ -934,6 +1015,8 @@ export function createAtmosphere(
       fogExp.density = cfg.fogDensity;
       skyUniforms.uFogAmt.value = 0;
       skyUniforms.uFogColor.value.copy(baseFogColor);
+      auroraUniforms.uColorA.value.setHex(cfg.horizonColor);
+      auroraUniforms.uColorB.value.setHex(cfg.sunColor);
       return;
     }
     skyUniforms.uTopColor.value.setHex(spec.skyTop);
@@ -945,6 +1028,9 @@ export function createAtmosphere(
     fogExp.density = spec.fogDensity;
     skyUniforms.uFogAmt.value = spec.hasAtmosphere ? 0.58 : 0.08;
     skyUniforms.uFogColor.value.copy(baseFogColor);
+    auroraUniforms.uColorA.value.setHex(spec.skyHorizon);
+    auroraUniforms.uColorB.value.setHex(spec.sunColor);
+    auroraUniforms.uOpacity.value = 0.46;
     sunLight.color.setHex(spec.sunColor);
     sunLight.intensity = spec.sunIntensity;
     hemiLight.color.setHex(spec.hemiSky);
@@ -963,6 +1049,9 @@ export function createAtmosphere(
   ) => {
     currentPreset = preset;
     const cfg = PRESET_CONFIG[preset];
+    auroraUniforms.uColorA.value.setHex(cfg.horizonColor);
+    auroraUniforms.uColorB.value.setHex(preset === 'night_rain' ? 0x818cf8 : cfg.sunColor);
+    auroraUniforms.uOpacity.value = preset === 'night_rain' ? 0.52 : 0.3;
 
     skyUniforms.uTopColor.value.setHex(cfg.topColor);
     skyUniforms.uHorizonColor.value.setHex(cfg.horizonColor);
@@ -1083,7 +1172,7 @@ export function createAtmosphere(
       const streakSpeed = mode === 'space' ? 54 + stormPower * 88 : 42 + stormPower * 65;
 
       cosmicDustMesh.visible = true;
-      cosmicDustMat.opacity = (mode === 'space' ? 0.36 : 0.44) * stormPower;
+      cosmicDustMat.opacity = (mode === 'space' ? 0.14 : 0.44) * stormPower;
       for (let i = 0; i < activeCosmicDustCount; i++) {
         const idx4 = i * 4;
         const swirl = Math.sin(elapsed * 0.55 + i * 0.37) * 2.4;
@@ -1113,7 +1202,7 @@ export function createAtmosphere(
       cosmicStreakMesh.visible = showStreaks;
       if (showStreaks) {
         cosmicStreakMat.color.setHex(tintHex);
-        cosmicStreakMat.opacity = (mode === 'space' ? 0.38 : 0.48) * stormPower;
+        cosmicStreakMat.opacity = (mode === 'space' ? 0.2 : 0.48) * stormPower;
         const streakStretch = 0.85 + stormPower * 1.45;
         for (let i = 0; i < activeCosmicStreakCount; i++) {
           const idx4 = i * 4;
@@ -1142,6 +1231,10 @@ export function createAtmosphere(
 
     // Landed on an alien NASA planet or exoplanet: use its authentic sky, gravity, fog & atmospheric clouds
     if (planetaryOverride) {
+      auroraMesh.visible = true;
+      auroraMesh.position.set(focusX, focusY + 230, focusZ);
+      auroraUniforms.uTime.value = elapsed;
+      earthWindMesh.visible = false;
       skyUniforms.uSpaceAmt.value = THREE.MathUtils.clamp((focusY - 620) / 320, 0, 1);
       fogExp.color.copy(baseFogColor);
       const pAltFade = 1 - THREE.MathUtils.clamp((focusY - 560) / 360, 0, 1);
@@ -1208,6 +1301,8 @@ export function createAtmosphere(
 
     // In deep space: realistic dark space shadows + Super ALT 80% darken + destruction blackout
     if (inSpace) {
+      auroraMesh.visible = false;
+      earthWindMesh.visible = false;
       const spaceDim = Math.max(0.06, (1 - beamEclipse * 0.80) * (1 - blackoutAmt * 0.84));
       fogExp.density = 0;
       sunLight.color.setHex(0xfff4df);
@@ -1228,12 +1323,44 @@ export function createAtmosphere(
       cloudDeckHigh.visible = false;
       boltLine.visible = false;
       boltGlowMesh.visible = false;
-      updateCosmicDustSystem('space', 0xc084fc, 0.85 * spaceDim, elapsed * 0.035 + cameraYaw * 0.15);
+      scene.environmentIntensity = 0.08 * spaceDim;
+      updateCosmicDustSystem('space', 0x8b7bb5, 0.22 * spaceDim, elapsed * 0.035 + cameraYaw * 0.15);
       return;
     }
 
     cosmicDustMesh.visible = false;
     cosmicStreakMesh.visible = false;
+
+    // Earth/Horizon City aurora + clear-air wind streaks.
+    auroraMesh.visible = true;
+    auroraMesh.position.set(focusX, focusY + 230, focusZ);
+    auroraUniforms.uTime.value = elapsed;
+    auroraUniforms.uOpacity.value =
+      (currentPreset === 'night_rain' ? 0.6 : 0.28) *
+      (1 - THREE.MathUtils.clamp((focusY - 300) / 420, 0, 1));
+    const earthWindActive = focusY < 180;
+    earthWindMesh.visible = earthWindActive;
+    if (earthWindActive) {
+      const windDir = cameraYaw + 0.4;
+      const drift = (18 + weather.windStrength * 26) * dt;
+      for (let i = 0; i < earthWindCount; i++) {
+        const i4 = i * 4;
+        let ox = earthWindData[i4] + Math.cos(windDir) * drift;
+        let oz = earthWindData[i4 + 2] + Math.sin(windDir) * drift;
+        if (ox > 75) ox -= 150;
+        if (ox < -75) ox += 150;
+        if (oz > 75) oz -= 150;
+        if (oz < -75) oz += 150;
+        earthWindData[i4] = ox;
+        earthWindData[i4 + 2] = oz;
+        dummy.position.set(focusX + ox, earthWindData[i4 + 1], focusZ + oz);
+        dummy.rotation.set(0, -windDir, 0);
+        dummy.scale.set(1, 0.7, 0.7);
+        dummy.updateMatrix();
+        earthWindMesh.setMatrixAt(i, dummy.matrix);
+      }
+      earthWindMesh.instanceMatrix.needsUpdate = true;
+    }
 
     // Trigger fresh jagged lightning bolt geometry at start of each storm flash
     if (weather.lightningFlash > 0.78 && prevFlash <= 0.78) {

@@ -253,6 +253,7 @@ export interface CityWorld {
   wetMaterials: THREE.MeshStandardMaterial[];
   emissiveMaterials: THREE.MeshStandardMaterial[];
   buildingFootprints: Array<{ x: number; z: number; w: number; d: number; district: string }>;
+  debugDeformableMeshes?: THREE.Mesh[];
   getInteriorAt: (x: number, y: number, z: number) => EnterableZone | null;
   deformGroundAtCrater: (cx: number, cz: number, radius: number, depth: number) => void;
   setTextureRenderDistance: (dist: number) => void;
@@ -603,11 +604,13 @@ export function buildCityWorld(
     }),
   );
 
-  const seawallMat = new THREE.MeshStandardMaterial({
-    color: 0x4b505d,
-    roughness: 0.86,
-    metalness: 0.08,
-  });
+  const seawallMat = patchMaterialWithCraterClip(
+    new THREE.MeshStandardMaterial({
+      color: 0x4b505d,
+      roughness: 0.86,
+      metalness: 0.08,
+    }),
+  );
 
   const cliffRockMat = new THREE.MeshStandardMaterial({
     color: 0x4a4c54,
@@ -701,6 +704,10 @@ export function buildCityWorld(
     roughness: 0.82,
     metalness: 0.1,
   });
+  // Harbor GROUND-TOP variant only: craters punch this open so the excavated pit
+  // is visible. The shared harborConcreteMat above stays solid for depot facades,
+  // interiors and distant LOD blocks.
+  const harborTopMat = patchMaterialWithCraterClip(harborConcreteMat.clone());
 
   const foundationAoMat = new THREE.MeshBasicMaterial({
     map: textures.foundationAoTex,
@@ -1064,7 +1071,7 @@ export function buildCityWorld(
   addSculptedIsland(ISLAND_BOUNDS.midtown, sidewalkMat, false, 38);
   addSculptedIsland({ ...ISLAND_BOUNDS.vice, maxX: 620 }, sidewalkMat, false, 32);
   addSculptedIsland(ISLAND_BOUNDS.oakwood, parkGrassMat, true, 44);
-  addSculptedIsland(ISLAND_BOUNDS.harbor, harborConcreteMat, false, 28);
+  addSculptedIsland(ISLAND_BOUNDS.harbor, harborTopMat, false, 28);
 
   // Rolling Celestial North Waterfront Parkland Hills (organic lush park rising on Midtown's North bluff!)
   const addParkHillPatch = (cx: number, cz: number, w: number, d: number) => {
@@ -1181,12 +1188,14 @@ export function buildCityWorld(
   // 1B. NATURAL COASTAL GRASS EMBANKMENTS, LUSH BUSHES & MONUMENTAL SEAWALLS
   //     Replaces harsh flat slab drop-offs with lush green banks & stone walls!
   // =========================================================================
-  const coastalGrassMat = new THREE.MeshStandardMaterial({
-    color: 0x3b7a42,
-    map: textures.parkGrassMap,
-    roughness: 0.92,
-    metalness: 0.02,
-  });
+  const coastalGrassMat = patchMaterialWithCraterClip(
+    new THREE.MeshStandardMaterial({
+      color: 0x3b7a42,
+      map: textures.parkGrassMap,
+      roughness: 0.92,
+      metalness: 0.02,
+    }),
+  );
   const coastalBushMat = new THREE.MeshStandardMaterial({
     color: 0x2d6b38,
     roughness: 0.88,
@@ -1481,14 +1490,18 @@ export function buildCityWorld(
     [0, 430, 22.8, 20.8], [0, 545, 22.8, 20.8],
   ];
 
-  const raisedSidewalkMat = new THREE.MeshStandardMaterial({
-    map: textures.sidewalkMap,
-    normalMap: textures.sidewalkNormal,
-    normalScale: new THREE.Vector2(0.75, 0.75),
-    roughness: 0.84,
-    metalness: 0.05,
-    color: 0xd4dae3,
-  });
+  // Raised granite curb ribbons must be crater-clipped too, otherwise a floating
+  // gray sidewalk slab caps the excavated opening.
+  const raisedSidewalkMat = patchMaterialWithCraterClip(
+    new THREE.MeshStandardMaterial({
+      map: textures.sidewalkMap,
+      normalMap: textures.sidewalkNormal,
+      normalScale: new THREE.Vector2(0.75, 0.75),
+      roughness: 0.84,
+      metalness: 0.05,
+      color: 0xd4dae3,
+    }),
+  );
 
   const addSidewalkRibbon = (sx: number, sz: number, sw: number, sl: number, alongX: boolean) => {
     const segW = 2;
@@ -1625,15 +1638,17 @@ export function buildCityWorld(
   const juncTex = new THREE.CanvasTexture(juncCanvas);
   juncTex.colorSpace = THREE.SRGBColorSpace;
   juncTex.anisotropy = 4;
-  const juncMat = new THREE.MeshStandardMaterial({
-    map: juncTex,
-    roughnessMap: textures.asphaltRoughness,
-    roughness: 0.78,
-    metalness: 0.08,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
-  });
+  const juncMat = patchMaterialWithCraterClip(
+    new THREE.MeshStandardMaterial({
+      map: juncTex,
+      roughnessMap: textures.asphaltRoughness,
+      roughness: 0.78,
+      metalness: 0.08,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
+  );
   wetMaterials.push(juncMat);
   for (const [jx, jz, jw, jd] of allJunctions) {
     const jGeo = new THREE.PlaneGeometry(jw, jd, 6, 6);
@@ -1695,12 +1710,16 @@ export function buildCityWorld(
   // Helper: Dark Baked Architectural Foundation AO Skirt (Zero-alloc shared mats/geos!)
   // =========================================================================
   const unitPlaneGeo = new THREE.PlaneGeometry(1, 1);
-  const sharedApronMat = new THREE.MeshBasicMaterial({
-    color: 0x05060b,
-    transparent: true,
-    opacity: 0.34,
-    depthWrite: false,
-  });
+  // Ground-contact AO aprons are clipped as well so a dark floating pad can never
+  // sit on top of a crater under a building.
+  const sharedApronMat = patchMaterialWithCraterClip(
+    new THREE.MeshBasicMaterial({
+      color: 0x05060b,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+    }),
+  );
   const sharedRubbleMoundGeo = new THREE.ConeGeometry(0.56, 4.8, 7);
   const sharedRubbleSlabGeo = new THREE.BoxGeometry(3.5, 1.4, 2.8);
   const sharedRubbleEmberGeo = new THREE.DodecahedronGeometry(1.8, 0);
@@ -3929,7 +3948,9 @@ export function buildCityWorld(
   }
   const stripeGeo = new THREE.PlaneGeometry(1.15, 3.6);
   stripeGeo.rotateX(-Math.PI / 2);
-  const stripeMat = new THREE.MeshBasicMaterial({ color: 0xe8edf5 });
+  // Instanced paint decals hover 4.5 cm above the asphalt — discard them inside
+  // a crater so zebra stripes never bridge across the hole.
+  const stripeMat = patchMaterialWithCraterClip(new THREE.MeshBasicMaterial({ color: 0xe8edf5 }));
   const stripeInst = new THREE.InstancedMesh(stripeGeo, stripeMat, stripeCoords.length);
   stripeCoords.forEach(([sx, sz, rot], i) => {
     dummy.position.set(sx, 0.045, sz);
@@ -4257,9 +4278,11 @@ export function buildCityWorld(
 
   // Deform subdivided island top surfaces, roads, intersections & raised sidewalks downward into impact craters!
   const deformGroundAtCrater = (cx: number, cz: number, radius: number, depth: number) => {
-    const outerR = Math.max(2.2, radius * 1.18);
-    const rimR = radius * 1.38;
+    const holeR = Math.max(2.2, radius);
+    const outerR = holeR * 1.16;
+    const rimR = holeR * 1.34;
     const maxDip = Math.max(0.25, depth);
+    const profilePower = 2.35;
     for (let mi = 0; mi < deformableMeshes.length; mi++) {
       const entry = deformableMeshes[mi];
       if (
@@ -4283,16 +4306,19 @@ export function buildCityWorld(
         const dist = Math.hypot(vx - cx, vz - cz);
         if (dist >= rimR) continue;
         const curY = posAttr.getY(vi);
-        if (dist < outerR) {
-          const u = dist / outerR;
-          const bowl = Math.pow(Math.cos(u * Math.PI * 0.5), 1.4);
+        if (dist < holeR) {
+          const radialNorm = Math.min(1, dist / holeR);
+          const bowl = 1 - Math.pow(radialNorm, profilePower);
           const nextY = Math.max(-14.5, curY - maxDip * bowl);
           posAttr.setY(vi, nextY);
+          changed = true;
+        } else if (dist < outerR) {
+          posAttr.setY(vi, curY - 0.01);
           changed = true;
         } else {
           // Subtle raised asphalt/earth fracture lip around crater perimeter
           const rimU = (dist - outerR) / Math.max(0.01, rimR - outerR);
-          const lip = Math.sin(rimU * Math.PI) * Math.min(0.32, maxDip * 0.12);
+          const lip = Math.sin(rimU * Math.PI) * Math.min(0.18, maxDip * 0.06);
           posAttr.setY(vi, curY + lip);
           changed = true;
         }
@@ -4749,6 +4775,7 @@ export function buildCityWorld(
     buildingFootprints,
     getInteriorAt,
     deformGroundAtCrater,
+    debugDeformableMeshes: deformableMeshes.map((d) => d.mesh),
     setTextureRenderDistance,
     activateBuildingDetail: chunker.activateBuildingDetail,
     damageBuilding,

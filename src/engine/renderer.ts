@@ -121,11 +121,20 @@ const CosmicOpticsShader = {
         warped.y += uFisheye * 0.045 * (0.5 - abs(c.x));
       }
 
-      // Volcanic/barotropic thermal heat mirage ripple
+      // Volcanic/barotropic thermal heat mirage ripple.
+      // Two stacked convection scales: a fast micro shimmer plus a slow macro
+      // boil. The response is gamma-shaped (pow 1.7) so mid/far star distance
+      // stays almost glass-clear while the photosphere halo ramps up into a
+      // clearly readable heat haze. The radial mask keeps screen edges calm.
       if (uHeatShimmer > 0.002) {
-        float waveX = sin(warped.y * 42.0 + uTime * 5.2) * cos(warped.x * 16.0 - uTime * 2.4);
-        float waveY = cos(warped.x * 36.0 - uTime * 4.4);
-        warped += vec2(waveX, waveY * 0.55) * uHeatShimmer * 0.0055;
+        float heatAmp = min(0.018, pow(clamp(uHeatShimmer, 0.0, 1.0), 1.7) * 0.075);
+        float heatEdge = 1.0 - smoothstep(0.24, 0.82, length(warped - 0.5));
+        float microX = sin(warped.y * 42.0 + uTime * 5.2) * cos(warped.x * 16.0 - uTime * 2.4);
+        float microY = cos(warped.x * 36.0 - uTime * 4.4);
+        float macroX = sin(warped.y * 9.5 - uTime * 1.75) * cos(warped.x * 7.5 + uTime * 1.15);
+        float macroY = cos(warped.x * 8.5 + uTime * 1.5) * sin(warped.y * 6.5 - uTime * 1.2);
+        vec2 heatOffset = vec2(microX + macroX * 0.55, microY * 0.62 + macroY * 0.5);
+        warped += heatOffset * heatAmp * (0.35 + heatEdge * 0.65);
       }
 
       warped = clamp(warped, vec2(0.002), vec2(0.998));
@@ -448,7 +457,11 @@ export function createRendererContext(
       renderer.shadowMap.enabled = false;
       renderer.toneMappingExposure = 1.0;
       useComposer = false;
-      scene.environmentIntensity = settings.ambientOcclusion === 'off' ? 0.5 : 0.58;
+      scene.environmentIntensity = curInSpace
+        ? 0.09
+        : settings.ambientOcclusion === 'off'
+          ? 0.5
+          : 0.58;
       applyRenderDimensions();
       return;
     }
@@ -475,7 +488,11 @@ export function createRendererContext(
       renderer.toneMappingExposure = 1.0;
     }
     syncComposerEnabled();
-    scene.environmentIntensity = settings.ambientOcclusion === 'high' ? 0.62 : 0.54;
+    scene.environmentIntensity = curInSpace
+      ? 0.09
+      : settings.ambientOcclusion === 'high'
+        ? 0.62
+        : 0.54;
     renderer.shadowMap.needsUpdate = true;
     applyRenderDimensions();
   };

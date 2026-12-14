@@ -17,10 +17,19 @@ import {
   isHudWidgetVisible,
   sanitizeMobileHudLayout,
 } from '../game/worldMath';
+import {
+  CREATION_ORDER,
+  CreationKind,
+  creationKindHint,
+  creationKindLabel,
+  creationKindShortLabel,
+  REALITY_POWER_LABEL,
+} from '../game/endgame';
 
 interface GameHUDProps {
   hud: HudSnapshot;
   onAttachMinimap: (canvas: HTMLCanvasElement | null) => void;
+  onCycleMinimapZoom: () => void;
   onTriggerPower: (
     slot:
       | 'laser'
@@ -36,6 +45,7 @@ interface GameHUDProps {
       | 'lockOn',
   ) => void;
   onTogglePhoto: () => void;
+  onToggleCamera: () => void;
   onOpenMissions: () => void;
   onOpenSettings: () => void;
   onCancelMiniTask: () => void;
@@ -49,6 +59,9 @@ interface GameHUDProps {
   onSkipCutscene: () => void;
   onSkipDeathSequence: () => void;
   onToggleSpacePowerMode: () => void;
+  onTriggerReality: () => void;
+  onToggleCreationMenu: () => void;
+  onCastCreation: (kind: CreationKind) => void;
   onReturnToCity: () => void;
   onRestorePlanets: () => void;
   waypointsOpen: boolean;
@@ -78,7 +91,7 @@ const MOBILE_SLOT_LABELS: Record<MobileButtonId, string> = {
   smash: 'SMASH',
   act: 'ACT',
   jump: 'JUMP / SWING / UP',
-  sneak: 'SNEAK / DN',
+  sneak: 'DOWN',
 };
 
 type CelMobileTone =
@@ -137,8 +150,10 @@ function CelMobileActionButton({
 export const GameHUD: React.FC<GameHUDProps> = ({
   hud,
   onAttachMinimap,
+  onCycleMinimapZoom,
   onTriggerPower,
   onTogglePhoto,
+  onToggleCamera,
   onOpenMissions,
   onOpenSettings,
   onCancelMiniTask,
@@ -149,6 +164,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onSkipCutscene,
   onSkipDeathSequence,
   onToggleSpacePowerMode,
+  onTriggerReality,
+  onToggleCreationMenu,
+  onCastCreation,
   onReturnToCity,
   onRestorePlanets,
   waypointsOpen,
@@ -179,6 +197,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     floatCenterX?: number;
     floatCenterY?: number;
   }>({ active: false, dx: 0, dy: 0 });
+  const [joyBase, setJoyBase] = useState<{ x: number; y: number } | null>(null);
   const joySessionRef = useRef<{
     pointerId: number;
     originX: number;
@@ -190,6 +209,24 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const laserAimRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
   const superAimRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
   const jumpPressActionRef = useRef<'jump' | 'swing'>('jump');
+  const [smashMode, setSmashMode] = useState(0);
+  const smashModeRef = useRef(0);
+  const smashHoldStartRef = useRef(0);
+  const smashHoldTimerRef = useRef<number | null>(null);
+  const smashCycleTimerRef = useRef<number | null>(null);
+
+  const clearSmashTimers = useCallback(() => {
+    if (smashHoldTimerRef.current !== null) {
+      window.clearTimeout(smashHoldTimerRef.current);
+      smashHoldTimerRef.current = null;
+    }
+    if (smashCycleTimerRef.current !== null) {
+      window.clearInterval(smashCycleTimerRef.current);
+      smashCycleTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearSmashTimers, [clearSmashTimers]);
 
   // Brawl Stars HUD layout customizer draft state
   const [draftLayout, setDraftLayout] = useState<MobileHudLayout>(() =>
@@ -289,6 +326,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     notoriety: hud.notoriety,
     planetsDestroyed: hud.planetsDestroyed,
     darkCelActive: hud.darkCelActive,
+    shadowCelActive: hud.shadowCelActive,
     combo: hud.combo,
     activeMissionId: hud.activeMissionId,
     missionsCompleted: hud.missionsCompleted,
@@ -410,17 +448,29 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   if (hud.phase === 'cutscene' && hud.cutscene) {
     const progPct = Math.round(Math.max(0, Math.min(1, hud.cutscene.progress)) * 100);
     const isSingularity = hud.cutscene.variant === 'singularity_ending';
+    const isBeingEnding = hud.cutscene.variant === 'being_ending';
     return (
       <div
         data-cutscene-overlay="true"
+        data-cutscene-variant={hud.cutscene.variant ?? 'absorption'}
         className="fixed inset-0 z-30 pointer-events-none flex flex-col justify-between select-none"
       >
         {/* Top Letterbox Bar */}
-        <div className="w-full h-16 sm:h-20 bg-[#05020a]/95 border-b border-[#ff244c]/45 px-5 sm:px-8 flex items-center justify-between">
-          <div className="font-mono-hud text-[10px] sm:text-xs tracking-[0.26em] text-[#ff8fa3] uppercase">
-            {isSingularity
-              ? 'SINGULARITY EVENT HORIZON · FINALE'
-              : 'ASCENSION SEQUENCE · LIVE 3D CINEMATIC'}
+        <div
+          className={`w-full h-16 sm:h-20 bg-[#05020a]/95 border-b px-5 sm:px-8 flex items-center justify-between ${
+            isBeingEnding ? 'border-[#fde68a]/55' : 'border-[#ff244c]/45'
+          }`}
+        >
+          <div
+            className={`font-mono-hud text-[10px] sm:text-xs tracking-[0.26em] uppercase ${
+              isBeingEnding ? 'text-[#fde68a]' : 'text-[#ff8fa3]'
+            }`}
+          >
+            {isBeingEnding
+              ? 'THE EDGE OF THE UNIVERSE · FINAL ASCENSION'
+              : isSingularity
+                ? 'SINGULARITY EVENT HORIZON · FINALE'
+                : 'ASCENSION SEQUENCE · LIVE 3D CINEMATIC'}
           </div>
           <button
             type="button"
@@ -623,7 +673,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </svg>
       ),
     },
-    ...(hud.darkCelActive || hud.telekinesisActive
+    ...(hud.darkCelActive || hud.shadowCelActive || hud.telekinesisActive
       ? [
           {
             id: 'telekinesis' as const,
@@ -699,6 +749,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     const mv = sanitizeMobileHudLayout(hud.mobileHudLayout).slots.movement;
     return mv.xPct < 52 && mv.yPct < 48;
   })();
+  const mobilePortrait =
+    showMobileControls &&
+    typeof window !== 'undefined' &&
+    window.innerHeight > window.innerWidth;
 
   /** Cel vitality + vehicle armor card, shared by the desktop and mobile HUD. */
   const renderCelVitals = (variant: 'desktop' | 'mobile') => {
@@ -740,12 +794,22 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
         )}
 
-        <div className={`villain-panel cut-corner px-3 xl:px-4 ${compact ? 'py-1.5' : 'py-2 xl:py-3'}`}>
-          <div className="flex items-baseline justify-between mb-1">
+        <div
+          className={`villain-panel cut-corner px-3 xl:px-4 ${compact ? 'py-1.5' : 'py-2 xl:py-3'}`}
+          data-hud-speed={hud.speedMph}
+          data-hud-flying={hud.isFlying ? 'true' : 'false'}
+        >
+          <div
+            className={
+              variant === 'mobile'
+                ? 'flex flex-col items-start gap-0.5 mb-1'
+                : 'flex items-baseline justify-between mb-1'
+            }
+          >
             <span className="font-mono-hud text-[9px] sm:text-[10px] tracking-[0.18em] text-[#ff8fa3] uppercase">
               VITALITY
             </span>
-            <span className="font-mono-hud text-xs xl:text-sm font-bold text-white">
+            <span className="font-mono-hud text-xs xl:text-sm font-bold text-white whitespace-nowrap">
               {hud.hp} <span className="text-[#9488ab] text-[10px] xl:text-xs">/ {hud.maxHp}</span>
             </span>
           </div>
@@ -904,7 +968,322 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
   return (
     <div className="fixed inset-0 z-20 pointer-events-none select-none">
-      {/* Peripheral screen-edge feedback for damage / critical HP / perfect parry / healing */}
+      {hud.insideGasRing && (
+        <div
+          data-gas-ring-sky="true"
+          className="fixed inset-0 z-0 pointer-events-none overflow-hidden mix-blend-screen"
+          style={{ opacity: 0.18 + hud.insideGasRing.intensity * 0.38 }}
+        >
+          <div className="absolute left-1/2 top-[18%] h-[46vh] w-[155vw] -translate-x-1/2 -rotate-[13deg] rounded-[50%] border-[22px] border-[#eadfc5]/48 shadow-[0_0_48px_rgba(255,238,196,0.25)]" />
+          <div className="absolute left-1/2 top-[22%] h-[55vh] w-[175vw] -translate-x-1/2 -rotate-[13deg] rounded-[50%] border-[7px] border-[#bfae8e]/55" />
+          <div className="absolute left-1/2 top-[26%] h-[61vh] w-[188vw] -translate-x-1/2 -rotate-[13deg] rounded-[50%] border-[2px] border-[#f8efcf]/28" />
+          <div className="absolute left-1/2 top-[13%] h-[38vh] w-[132vw] -translate-x-1/2 -rotate-[13deg] rounded-[50%] border-[30px] border-[#b8a383]/20 blur-[2px]" />
+        </div>
+      )}
+      {hud.sunGlare?.visible && (
+        <div
+          data-sun-glare="true"
+          className="fixed inset-0 z-0 pointer-events-none overflow-hidden mix-blend-screen"
+          style={{ opacity: Math.min(1, hud.sunGlare.intensity) }}
+        >
+          <div
+            className="cel-sun-flare absolute -translate-x-1/2 -translate-y-1/2"
+            style={{
+              left: `${hud.sunGlare.x * 100}%`,
+              top: `${hud.sunGlare.y * 100}%`,
+              width: 'min(42vw, 560px)',
+              height: 'min(42vw, 560px)',
+            }}
+          />
+          <div
+            className="absolute -translate-x-1/2 -translate-y-1/2 rounded-full border border-[#fff6d6]/55 bg-[radial-gradient(circle,rgba(255,250,225,0.24),rgba(255,214,117,0.09)_55%,transparent_72%)]"
+            style={{
+              left: `${hud.sunGlare.x * 100}%`,
+              top: `${hud.sunGlare.y * 100}%`,
+              width: '72px',
+              height: '72px',
+              boxShadow: '0 0 42px rgba(255,238,184,0.5)',
+            }}
+          />
+          {[0.22, 0.42, 0.66, 0.86].map((t, i) => {
+            const cx = hud.sunGlare!.x + (0.5 - hud.sunGlare!.x) * t;
+            const cy = hud.sunGlare!.y + (0.5 - hud.sunGlare!.y) * t;
+            const size = [12, 5, 18, 7][i];
+            return (
+              <div
+                key={t}
+                className="absolute rounded-full border border-[#ffe9a8]/45 bg-[#fff3c4]/14"
+                style={{
+                  left: `${cx * 100}%`,
+                  top: `${cy * 100}%`,
+                  width: `${size}px`,
+                  height: `${size}px`,
+                  transform: 'translate(-50%, -50%)',
+                  boxShadow: '0 0 18px rgba(255,226,150,0.3)',
+                }}
+              />
+            );
+          })}
+        </div>
+      )}
+      {hud.universeTear > 0.01 && (
+        <div
+          data-universe-tear="true"
+          className="fixed inset-0 z-10 pointer-events-none overflow-hidden"
+          style={{ opacity: Math.min(1, 0.35 + hud.universeTear * 0.9) }}
+        >
+          <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_50%,rgba(255,255,255,0.98)_0%,rgba(255,252,240,0.72)_20%,rgba(255,255,255,0.22)_45%,transparent_72%)] mix-blend-screen" />
+          <div
+            className="absolute inset-y-[-6%] left-1/2 -translate-x-1/2"
+            style={{ width: `${12 + hud.universeTear * 24}vw`, filter: 'drop-shadow(0 0 46px rgba(255,255,255,0.95))' }}
+          >
+            <div
+              className="absolute inset-0 bg-white"
+              style={{
+                clipPath:
+                  'polygon(18% 0%, 27% 5%, 16% 11%, 31% 17%, 20% 24%, 36% 30%, 19% 37%, 33% 43%, 17% 50%, 34% 56%, 20% 63%, 37% 69%, 21% 76%, 35% 82%, 18% 89%, 32% 95%, 24% 100%, 78% 100%, 69% 95%, 82% 89%, 66% 82%, 81% 76%, 64% 69%, 82% 63%, 67% 56%, 84% 50%, 68% 43%, 83% 37%, 66% 30%, 84% 24%, 69% 17%, 85% 11%, 72% 5%, 80% 0%)',
+              }}
+            />
+            <div
+              className="absolute inset-0 bg-[linear-gradient(100deg,rgba(255,255,255,0.35),rgba(255,255,255,1)_38%,rgba(255,255,255,1)_62%,rgba(255,255,255,0.35))] mix-blend-screen"
+              style={{
+                clipPath:
+                  'polygon(18% 0%, 27% 5%, 16% 11%, 31% 17%, 20% 24%, 36% 30%, 19% 37%, 33% 43%, 17% 50%, 34% 56%, 20% 63%, 37% 69%, 21% 76%, 35% 82%, 18% 89%, 32% 95%, 24% 100%, 78% 100%, 69% 95%, 82% 89%, 66% 82%, 81% 76%, 64% 69%, 82% 63%, 67% 56%, 84% 50%, 68% 43%, 83% 37%, 66% 30%, 84% 24%, 69% 17%, 85% 11%, 72% 5%, 80% 0%)',
+              }}
+            />
+            <div
+              className="absolute inset-0"
+              style={{
+                clipPath:
+                  'polygon(18% 0%, 27% 5%, 16% 11%, 31% 17%, 20% 24%, 36% 30%, 19% 37%, 33% 43%, 17% 50%, 34% 56%, 20% 63%, 37% 69%, 21% 76%, 35% 82%, 18% 89%, 32% 95%, 24% 100%, 78% 100%, 69% 95%, 82% 89%, 66% 82%, 81% 76%, 64% 69%, 82% 63%, 67% 56%, 84% 50%, 68% 43%, 83% 37%, 66% 30%, 84% 24%, 69% 17%, 85% 11%, 72% 5%, 80% 0%)',
+                boxShadow:
+                  'inset 14px 0 24px rgba(46,26,12,0.75), inset -14px 0 24px rgba(46,26,12,0.75), inset 0 0 30px rgba(255,244,210,0.9)',
+              }}
+            />
+          </div>
+          <svg
+            className="absolute inset-0 w-full h-full"
+            viewBox="0 0 100 100"
+            preserveAspectRatio="none"
+            aria-hidden="true"
+          >
+            <path
+              d="M45 0 L48 7 L42 14 L49 21 L41 29 L47 36 L40 44 L46 51 L39 59 L47 66 L41 74 L48 81 L42 89 L47 96 L44 100"
+              fill="none"
+              stroke="rgba(255,255,255,0.98)"
+              strokeWidth="0.9"
+              vectorEffect="non-scaling-stroke"
+            />
+            <path
+              d="M57 0 L60 8 L54 16 L61 24 L53 31 L60 39 L53 47 L59 55 L52 63 L60 71 L54 79 L60 87 L55 94 L58 100"
+              fill="none"
+              stroke="rgba(255,246,216,0.9)"
+              strokeWidth="0.55"
+              vectorEffect="non-scaling-stroke"
+            />
+            <path
+              d="M49 18 L58 15 M43 34 L36 31 M52 50 L61 47 M44 66 L37 70 M50 82 L59 86"
+              fill="none"
+              stroke="rgba(255,255,255,0.75)"
+              strokeWidth="0.34"
+              vectorEffect="non-scaling-stroke"
+            />
+          </svg>
+          <div className="absolute inset-0 bg-[repeating-linear-gradient(78deg,rgba(120,90,60,0.09)_0px,rgba(120,90,60,0.09)_1px,transparent_1px,transparent_6px)] mix-blend-multiply" />
+        </div>
+      )}
+      {hud.realityFlash > 0.01 && (
+        <div
+          data-reality-flash="true"
+          className="fixed inset-0 z-20 pointer-events-none overflow-hidden mix-blend-screen"
+          style={{ opacity: Math.min(1, hud.realityFlash) }}
+        >
+          <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_50%,rgba(255,255,255,1)_0%,rgba(255,236,190,0.7)_18%,rgba(192,132,252,0.24)_44%,transparent_72%)]" />
+          <div className="absolute left-1/2 top-1/2 h-[140vmax] w-[140vmax] -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/70" />
+          <div className="absolute left-1/2 top-1/2 h-[88vmax] w-[88vmax] -translate-x-1/2 -translate-y-1/2 rounded-full border border-[#e9d5ff]/50" />
+          <div className="absolute left-1/2 top-1/2 h-[46vmax] w-[46vmax] -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white/60" />
+        </div>
+      )}
+      {hud.edgeArenaActive && (
+        <div
+          data-edge-arena="true"
+          className="fixed top-1.5 left-1/2 z-30 -translate-x-1/2 pointer-events-none flex flex-col items-center"
+        >
+          <div className="bg-[#05020a]/92 border border-[#fde68a]/60 px-4 sm:px-7 py-1.5 cut-corner-sm shadow-[0_0_38px_rgba(253,230,138,0.28)]">
+            <div className="font-display font-extrabold italic text-sm sm:text-lg tracking-[0.28em] text-[#fef3c7] uppercase text-center">
+              {hud.edgeArenaName}
+            </div>
+            <div className="font-mono-hud text-[7.5px] sm:text-[9px] tracking-[0.3em] text-[#fbbf24]/90 uppercase text-center">
+              THE BEING OF THE END · FINAL HORIZON
+            </div>
+          </div>
+        </div>
+      )}
+      {hud.whiteHoleActive && !hud.edgeArenaActive && (
+        <div
+          data-white-hole-prompt="true"
+          className="fixed top-1.5 left-1/2 z-30 -translate-x-1/2 pointer-events-none flex flex-col items-center gap-1"
+        >
+          <div className="bg-[#f8fafc]/95 border-2 border-white px-4 py-1.5 cut-corner-sm shadow-[0_0_42px_rgba(255,255,255,0.75)] animate-pulse">
+            <div className="font-display font-extrabold italic text-sm sm:text-base tracking-[0.24em] text-[#05020a] uppercase text-center">
+              VIOLENT WHITE HOLE
+            </div>
+            <div className="font-mono-hud text-[8px] sm:text-[10px] font-bold tracking-[0.18em] text-[#7c2d12] uppercase text-center">
+              DO NOT ENTER · WARP [{formatKeybindLabel(hud.keybinds.warp)}] TO BE LAUNCHED BEYOND CREATION
+            </div>
+          </div>
+        </div>
+      )}
+      {(hud.transitionVeil ?? 0) > 0.01 && (
+        <div
+          data-space-transition="true"
+          className="cel-transition-veil fixed inset-0 z-30 pointer-events-none"
+          style={{ opacity: Math.min(1, (hud.transitionVeil ?? 0) * 1.35) }}
+        >
+          <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_55%,rgba(255,255,255,0.18)_0%,rgba(125,211,252,0.22)_28%,rgba(8,15,32,0.78)_66%,rgba(3,5,12,0.98)_100%)]" />
+          <div className="absolute inset-0 flex items-center justify-center">
+            <div className="font-display font-extrabold italic text-xl sm:text-3xl tracking-[0.22em] text-white/92 hud-stroke uppercase text-center px-6">
+              {hud.transitionLabel || 'ATMOSPHERIC TRANSIT'}
+            </div>
+          </div>
+        </div>
+      )}
+      {(hud.inSpace || hud.cosmicAscended) && (
+        <div
+          data-reality-panel="true"
+          className="fixed left-1/2 bottom-[150px] sm:bottom-[168px] z-20 -translate-x-1/2 pointer-events-none flex flex-col items-center gap-1"
+        >
+          <div className="flex items-stretch gap-1">
+            <button
+              type="button"
+              tabIndex={-1}
+              data-reality-button="true"
+              data-ui-interactive="true"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onTriggerReality();
+              }}
+              className={`pointer-events-auto cut-corner-sm px-3 py-1.5 border transition-colors cursor-pointer ${
+                hud.realityCooldown <= 0.05
+                  ? 'bg-[#f8fafc] hover:bg-white border-white text-[#05020a] shadow-[0_0_28px_rgba(255,255,255,0.55)]'
+                  : 'bg-[#120a1e] border-white/30 text-white/55'
+              }`}
+            >
+              <div className="font-display font-extrabold italic text-[11px] sm:text-sm tracking-[0.16em] uppercase">
+                REALITY {REALITY_POWER_LABEL}
+              </div>
+              <div className="font-mono-hud text-[8px] sm:text-[9px] font-bold tracking-[0.18em] uppercase">
+                [{formatKeybindLabel(hud.keybinds.reality)}] {hud.realityCooldown <= 0.05 ? 'UNMAKE EVERYTHING' : `RECHARGING ${hud.realityCooldown.toFixed(1)}S`}
+              </div>
+              <div className="mt-1 h-1 w-full bg-black/25 overflow-hidden">
+                <div
+                  className="h-full bg-[#ff244c] transition-all duration-100"
+                  style={{
+                    width: `${
+                      hud.realityCooldown <= 0.05
+                        ? 100
+                        : Math.max(0, 100 - (hud.realityCooldown / Math.max(0.01, hud.realityMaxCooldown)) * 100)
+                    }%`,
+                  }}
+                />
+              </div>
+            </button>
+            {hud.totalCreationUnlocked && (
+              <button
+                type="button"
+                tabIndex={-1}
+                data-total-creation-button="true"
+                data-ui-interactive="true"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onToggleCreationMenu();
+                }}
+                className="pointer-events-auto cut-corner-sm px-3 py-1.5 border border-[#fde68a]/70 bg-[#1a1030] hover:bg-[#2a1a4d] text-[#fef3c7] cursor-pointer"
+              >
+                <div className="font-display font-extrabold italic text-[11px] sm:text-sm tracking-[0.16em] uppercase">
+                  TOTAL CREATION
+                </div>
+                <div className="font-mono-hud text-[8px] sm:text-[9px] font-bold tracking-[0.18em] uppercase">
+                  [{formatKeybindLabel(hud.keybinds.creation)}] OPEN
+                </div>
+              </button>
+            )}
+          </div>
+          {hud.cosmicAscended && (
+            <div className="font-mono-hud text-[7.5px] sm:text-[9px] tracking-[0.22em] text-[#fde68a]/85 uppercase">
+              POWER · googol^googolplex!googolplex
+            </div>
+          )}
+        </div>
+      )}
+      {hud.creationMenuOpen && (
+        <div
+          data-creation-wheel="true"
+          className="fixed inset-0 z-40 pointer-events-auto bg-[#04020a]/68 backdrop-blur-[2px] flex items-center justify-center px-4"
+        >
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label="Close Total Creation"
+            className="absolute inset-0 cursor-default"
+            onClick={() => onToggleCreationMenu()}
+          />
+          <div className="relative w-[min(720px,calc(100vw-2rem))] bg-[#07040f]/96 border border-[#fde68a]/55 cut-corner p-4 sm:p-6 shadow-[0_26px_90px_rgba(253,230,138,0.22)]">
+            <div className="flex items-baseline justify-between border-b border-white/10 pb-2 mb-4">
+              <div>
+                <div className="font-display font-extrabold italic text-xl sm:text-3xl tracking-[0.18em] text-[#fef3c7] uppercase">
+                  TOTAL CREATION
+                </div>
+                <div className="font-mono-hud text-[8px] sm:text-[10px] tracking-[0.24em] text-[#e9d5ff]/80 uppercase">
+                  THE CELESTIAL CEL · SOVEREIGN OF EVERY UNIVERSE
+                </div>
+              </div>
+              <div className="font-mono-hud text-[8px] sm:text-[10px] text-white/55 uppercase">
+                PRESS 1–4 · [{formatKeybindLabel(hud.keybinds.creation)}] TO CLOSE
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {CREATION_ORDER.map((kind, index) => {
+                const selected = hud.creationSelection === kind;
+                return (
+                  <button
+                    key={kind}
+                    type="button"
+                    tabIndex={-1}
+                    data-creation-kind={kind}
+                    data-selected={selected ? 'true' : 'false'}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onCastCreation(kind);
+                    }}
+                    className={`cut-corner-sm border p-3 text-left transition-colors cursor-pointer ${
+                      selected
+                        ? 'bg-[#fef3c7] border-white text-[#05020a]'
+                        : 'bg-[#100a1c] hover:bg-[#1c1230] border-[#fde68a]/35 text-[#f5e9c8]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="font-display font-extrabold italic text-sm sm:text-base tracking-[0.12em] uppercase">
+                        {creationKindLabel(kind)}
+                      </span>
+                      <span className="font-mono-hud text-[9px] font-bold opacity-70">[{index + 1}]</span>
+                    </div>
+                    <div className={`mt-1 font-mono-hud text-[8px] sm:text-[9px] leading-relaxed uppercase ${selected ? 'text-[#3b1d0a]' : 'text-white/60'}`}>
+                      {creationKindHint(kind)}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="mt-4 flex items-center justify-between font-mono-hud text-[8px] sm:text-[9px] tracking-[0.16em] uppercase">
+              <span className="text-[#fde68a]/80">SELECTED · {creationKindShortLabel(hud.creationSelection)}</span>
+              <span className="text-white/45">
+                {hud.creationCooldown > 0.05 ? `RECHARGING ${hud.creationCooldown.toFixed(1)}S` : 'CREATION READY'}
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
       {(hud.damageFlash > 0.02 || criticalHp) && (
         <div
           className="fixed inset-0 pointer-events-none"
@@ -966,13 +1345,21 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           }`}
         >
           {/* Status Row: Form / Difficulty / Combo */}
-          {showHeatHud && (hud.darkCelActive || hud.difficulty === 'insane' || hud.combo > 1 || hud.inSpace) && (
+          {showHeatHud && (hud.darkCelActive || hud.shadowCelActive || hud.difficulty === 'insane' || hud.combo > 1 || hud.inSpace) && (
             <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1.5 pb-1.5 border-b border-white/10">
               <div className="flex items-center gap-1.5">
+                {hud.celestialForm === 'shadow' && (
+                  <span
+                    data-shadow-cel-badge="true"
+                    className="bg-gradient-to-r from-[#1e1b4b] via-[#6d28d9] to-[#0f172a] border border-[#c4b5fd]/70 px-1.5 py-0.5 font-mono-hud text-[9px] font-bold tracking-[0.14em] text-[#ede9fe] uppercase shadow-[0_0_12px_rgba(139,92,246,0.5)]"
+                  >
+                    SHADOW CEL
+                  </span>
+                )}
                 {hud.darkCelActive && (
                   <span
                     data-dark-cel-badge="true"
-                    className="bg-gradient-to-r from-[#be123c] to-[#7e22ce] px-1.5 py-0.5 font-mono-hud text-[9px] font-bold tracking-[0.14em] text-white uppercase"
+                    className="bg-gradient-to-r from-[#050505] via-[#3f0713] to-[#7f1d1d] border border-[#7f1d1d] px-1.5 py-0.5 font-mono-hud text-[9px] font-bold tracking-[0.14em] text-[#ffb3c1] uppercase shadow-[0_0_14px_rgba(127,29,29,0.65)]"
                   >
                     DARK CEL
                   </span>
@@ -982,7 +1369,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     INSANE
                   </span>
                 )}
-                {hud.inSpace && !hud.darkCelActive && (
+                {hud.inSpace && !hud.darkCelActive && !hud.shadowCelActive && (
                   <span className="bg-[#0284c7] px-1.5 py-0.5 font-mono-hud text-[8.5px] font-bold tracking-wider text-white uppercase">
                     COSMOS
                   </span>
@@ -1067,7 +1454,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               <span className="font-mono-hud text-[9px] sm:text-[10px] tracking-[0.16em] text-[#ff8fa3] uppercase">
                 CONQUEST {hud.missionsCompleted}/{hud.totalMissions}
               </span>
-              <span className="font-mono-hud text-[9px] sm:text-[10px] text-[#e9d5ff]" title="Cel Coins (CC)">
+              <span className="font-mono-hud text-[9px] sm:text-[10px] text-[#e9d5ff]" title="Cel Chaos (CC)">
                 {hud.chaosPoints.toLocaleString()} CC
               </span>
             </div>
@@ -1149,7 +1536,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             data-hud-vitals-variant="mobile"
             data-hud-vitals-anchor={mobileTopLeftCrowded ? 'top-right' : 'top-left'}
             data-hud-hidden={showVitalsHud ? 'false' : 'true'}
-            className={`transition-opacity duration-500 ${
+            className={`order-first transition-opacity duration-500 ${
               mobileTopLeftCrowded ? 'fixed right-3 top-[78px] w-[150px] z-20' : 'w-[154px]'
             } ${showVitalsHud ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
             style={{ zoom: mobileLayoutScale }}
@@ -1163,9 +1550,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           <div
             data-hud-toast="true"
             data-hud-toast-variant="mobile"
-            className="cel-toast-in w-[154px] pointer-events-none"
+            className="cel-toast-in w-full max-w-[min(62vw,220px)] pointer-events-none"
           >
-            <div className="villain-panel-crimson cut-corner-sm px-2.5 py-1.5 font-mono-hud font-bold tracking-[0.1em] text-[10px] leading-snug text-white uppercase shadow-[0_6px_18px_rgba(0,0,0,0.6)]">
+            <div className="villain-panel-crimson cut-corner-sm px-2.5 py-1.5 font-mono-hud font-bold tracking-[0.08em] text-[10px] leading-snug text-white uppercase shadow-[0_6px_18px_rgba(0,0,0,0.6)] whitespace-normal break-words">
               {hud.bannerText}
             </div>
           </div>
@@ -1175,10 +1562,12 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       {/* ===================================================================
           TOP-CENTER BOSS BAR OR SPACE COSMOS PLANET TELEMETRY BAR
           =================================================================== */}
-      {hud.boss && (!hud.inSpace || hud.singularityArenaActive) && (
+      {hud.boss && (!hud.inSpace || hud.singularityArenaActive || hud.edgeArenaActive) && (
         <div
           data-boss-bar="true"
-          className="fixed z-20 top-2.5 sm:top-4 left-1/2 -translate-x-1/2 w-[min(320px,46vw)] sm:w-[min(410px,40vw)] villain-panel-crimson cut-corner px-2.5 sm:px-4 py-1.5 sm:py-2.5"
+          className={`fixed z-20 left-1/2 -translate-x-1/2 w-[min(320px,46vw)] sm:w-[min(410px,40vw)] villain-panel-crimson cut-corner px-2.5 sm:px-4 py-1.5 sm:py-2.5 ${
+            hud.edgeArenaActive ? 'top-[74px] sm:top-[86px]' : 'top-2.5 sm:top-4'
+          }`}
         >
           <div className="flex items-baseline justify-between gap-2 mb-1">
             <span className="font-display font-extrabold italic text-xs sm:text-lg tracking-[0.12em] text-white uppercase truncate">
@@ -1218,7 +1607,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               data-space-choking-banner="true"
               className="mt-1.5 bg-[#3b0a1a]/95 border border-[#ff244c] px-2.5 py-1 font-mono-hud text-[9.5px] font-bold tracking-[0.12em] text-[#fda4af] uppercase animate-pulse"
             >
-              VACUUM SUFFOCATION (-1 HP/S) — ASCEND TO DARK CEL TO BREATHE
+              VACUUM SUFFOCATION (-1 HP/S) — ASCEND TO SHADOW OR DARK CEL TO BREATHE
             </div>
           )}
         </div>
@@ -1275,13 +1664,16 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       )}
 
-      {hud.inSpace && !hud.landedPlanetId && !hud.singularityArenaActive && (
+      {hud.inSpace && !hud.landedPlanetId && !hud.singularityArenaActive && !hud.edgeArenaActive && (
         <div
           data-hud-widget="spaceBar"
           data-hud-hidden={showSpaceBarHud ? 'false' : 'true'}
-          className={`fixed z-20 top-1.5 sm:top-2.5 left-[calc(50%-18px)] lg:left-1/2 -translate-x-1/2 w-fit max-w-[calc(100vw-384px)] lg:max-w-[min(860px,calc(100vw-410px))] flex flex-col items-center gap-1.5 pointer-events-none transition-opacity duration-500 ${
-            showSpaceBarHud ? 'opacity-100' : 'opacity-0'
-          }`}
+          data-space-hud-portrait={mobilePortrait ? 'true' : 'false'}
+          className={`fixed z-20 w-fit max-w-[calc(100vw-1rem)] flex flex-col gap-1.5 pointer-events-none transition-opacity duration-500 ${
+            mobilePortrait
+              ? 'left-2 top-24 translate-x-0 items-start max-w-[min(62vw,260px)]'
+              : 'top-1.5 sm:top-2.5 left-[calc(50%-18px)] lg:left-1/2 -translate-x-1/2 items-center max-w-[calc(100vw-384px)] lg:max-w-[min(860px,calc(100vw-410px))]'
+          } ${showSpaceBarHud ? 'opacity-100' : 'opacity-0'}`}
         >
           <div
             data-space-hud="true"
@@ -1289,8 +1681,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               showSpaceBarHud ? 'pointer-events-auto' : 'pointer-events-none'
             }`}
           >
-            <div className="flex items-center justify-between gap-2 sm:gap-3">
-              <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+            <div className={`flex items-center justify-between gap-2 sm:gap-3 ${mobilePortrait ? 'flex-wrap' : ''}`}>
+              <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-wrap">
                 <span className="font-display font-extrabold italic text-xs sm:text-sm tracking-[0.08em] text-white uppercase truncate">
                   {hud.nearestPlanetName || 'DEEP VOID'}
                 </span>
@@ -1302,6 +1694,14 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 {hud.nearestPlanetSliced && (
                   <span className="bg-[#ff244c] px-1 py-px font-mono-hud text-[7.5px] font-bold text-white uppercase shrink-0">
                     SLICED
+                  </span>
+                )}
+                {hud.gasInteriorName && (
+                  <span
+                    data-gas-interior="true"
+                    className="bg-[#3a2208] border border-[#fbbf24]/80 px-1.5 py-px font-mono-hud text-[7.5px] sm:text-[8.5px] font-bold tracking-[0.08em] text-[#fde68a] uppercase shrink-0 animate-pulse"
+                  >
+                    INSIDE {hud.gasInteriorName} CLOUDS · NO GROUND
                   </span>
                 )}
                 {hud.spaceReentryCooldown > 0.1 && (
@@ -1332,7 +1732,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 )}
               </div>
 
-              <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+              <div className={`flex items-center gap-1 sm:gap-1.5 shrink-0 ${mobilePortrait ? 'flex-wrap' : ''}`}>
                 <button
                   type="button"
                   tabIndex={-1}
@@ -1455,6 +1855,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 {hud.spaceWaypoints.map((wp) => {
                   const isHole = wp.category === 'blackhole';
                   const isGalaxy = wp.category === 'galaxy' || wp.category === 'star';
+                  const isEdge = wp.category === 'edge';
                   return (
                     <button
                       key={wp.id}
@@ -1468,11 +1869,13 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                         onToggleWaypoints();
                       }}
                       className={`cut-corner-sm px-2.5 py-1.5 text-left cursor-pointer border transition-colors ${
-                        isHole
-                          ? 'bg-[#220718] hover:bg-[#380b27] border-[#ff244c]/55 text-[#fda4af]'
-                          : isGalaxy
-                            ? 'bg-[#1a1030] hover:bg-[#2a1a4d] border-[#c084fc]/50 text-[#e9d5ff]'
-                            : 'bg-[#0e1930] hover:bg-[#182c54] border-[#38bdf8]/40 text-[#e0f2fe]'
+                        isEdge
+                          ? 'bg-[#2a1d07] hover:bg-[#46310b] border-[#fde68a]/80 text-[#fef3c7] shadow-[0_0_22px_rgba(253,230,138,0.25)]'
+                          : isHole
+                            ? 'bg-[#220718] hover:bg-[#380b27] border-[#ff244c]/55 text-[#fda4af]'
+                            : isGalaxy
+                              ? 'bg-[#1a1030] hover:bg-[#2a1a4d] border-[#c084fc]/50 text-[#e9d5ff]'
+                              : 'bg-[#0e1930] hover:bg-[#182c54] border-[#38bdf8]/40 text-[#e0f2fe]'
                       }`}
                     >
                       <div className="font-mono-hud text-[9.5px] font-bold uppercase truncate">
@@ -1492,6 +1895,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
       {/* 3D Projected Celestial Body Labels in Space Mode (Smart Screen-Space Decluttered + Auto-Hide Aim Focus) */}
       {hud.inSpace &&
+        hud.graphics.showBodyLabels &&
         (() => {
           const decluttered = declutterSpaceLabels(
             hud.spaceLabels,
@@ -1611,19 +2015,19 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           <button
             type="button"
             tabIndex={-1}
-            title="Settings, Graphics, Weather & Controls"
-            aria-label="Settings and Controls"
-            data-settings-btn="true"
+            title="Switch Camera Perspective"
+            aria-label="Switch Camera Perspective"
+            data-camera-btn="true"
             data-ui-interactive="true"
             onClick={(e) => {
               e.currentTarget.blur();
-              onOpenSettings();
+              onToggleCamera();
             }}
-            className="villain-panel cut-corner-sm w-9 h-9 flex items-center justify-center text-[#e9d5ff] hover:border-[#c084fc] cursor-pointer"
+            className="villain-panel cut-corner-sm w-9 h-9 flex items-center justify-center text-[#e9d5ff] hover:border-[#38bdf8] cursor-pointer"
           >
             <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2">
-              <circle cx="12" cy="12" r="3" />
-              <path d="M12 2V5M12 19V22M4.9 4.9L7 7M17 17L19.1 19.1M2 12H5M19 12H22M4.9 19.1L7 17M17 7L19.1 4.9" />
+              <path d="M4 8H7L9 5H15L17 8H20V19H4V8Z" />
+              <circle cx="12" cy="13" r="3.4" />
             </svg>
           </button>
 
@@ -1666,9 +2070,18 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               <canvas
                 ref={attachMinimapCanvas}
                 data-minimap-canvas="true"
+                data-ui-interactive="true"
+                role="button"
+                tabIndex={-1}
+                aria-label="Cycle map zoom level"
+                title="Tap map to cycle zoom levels"
                 width={132}
                 height={132}
-                className="block rounded-full w-[92px] h-[92px] sm:w-[126px] sm:h-[126px]"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onCycleMinimapZoom();
+                }}
+                className="block rounded-full w-[92px] h-[92px] sm:w-[126px] sm:h-[126px] cursor-zoom-in pointer-events-auto"
               />
             </div>
             <div
@@ -1677,9 +2090,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               }`}
             >
               {hud.inSpace
-                ? hud.landedPlanetId
-                  ? hud.landedPlanetName || 'PLANET SURFACE'
-                  : hud.district
+                ? hud.edgeArenaActive
+                  ? 'THE EDGE OF THE UNIVERSE'
+                  : hud.landedPlanetId
+                    ? hud.landedPlanetName || 'PLANET SURFACE'
+                    : hud.district
                 : hud.earthMode === 'procedural_earth'
                   ? 'PROCEDURAL EARTH'
                   : hud.district}
@@ -1707,6 +2122,14 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 className="mt-1 bg-[#1e1036]/95 border border-[#fbbf24]/80 cut-corner-sm px-2.5 py-0.5 font-mono-hud text-[9px] sm:text-[10px] font-bold tracking-[0.12em] text-[#fde68a] uppercase shadow-[0_0_16px_rgba(251,191,36,0.3)]"
               >
                 INSIDE · {hud.interiorName}
+              </div>
+            )}
+            {hud.totalCreationUnlocked && (
+              <div
+                data-celestial-cel-badge="true"
+                className="mt-1 bg-[#fef3c7] border border-white cut-corner-sm px-2.5 py-0.5 font-display font-extrabold italic text-[9px] sm:text-[11px] tracking-[0.16em] text-[#05020a] uppercase shadow-[0_0_26px_rgba(255,255,255,0.45)]"
+              >
+                THE CELESTIAL CEL · TOTAL CREATION
               </div>
             )}
           </div>
@@ -1846,9 +2269,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       {!showMobileControls && hud.bannerText && (
         <div
           data-hud-toast="true"
-          className="fixed left-3 sm:left-4 top-[178px] sm:top-[206px] max-w-[270px] pointer-events-none z-20 cel-toast-in"
+          className="fixed left-3 sm:left-4 top-[178px] sm:top-[206px] max-w-[min(46vw,270px)] pointer-events-none z-20 cel-toast-in"
         >
-          <div className="villain-panel-crimson cut-corner-sm px-3 py-1.5 font-mono-hud font-bold tracking-[0.1em] text-[10.5px] sm:text-xs text-white uppercase shadow-[0_6px_18px_rgba(0,0,0,0.6)]">
+          <div className="villain-panel-crimson cut-corner-sm px-3 py-1.5 font-mono-hud font-bold tracking-[0.08em] text-[10.5px] sm:text-xs text-white uppercase shadow-[0_6px_18px_rgba(0,0,0,0.6)] whitespace-normal break-words">
             {hud.bannerText}
           </div>
         </div>
@@ -1857,15 +2280,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       {/* Contextual Action Warning / Telekinesis Lock / Interact Prompt */}
       {(hud.promptText || hud.isHealing || hud.telekinesisActive) && (
         <div
-          className={`fixed left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 pointer-events-none max-w-[92vw] ${
-            hud.chargePct > 0.04 || hud.superLaserCharge > 0.02
-              ? showMobileControls
-                ? 'bottom-[284px] [@media(max-height:540px)]:bottom-[156px]'
-                : 'bottom-[156px]'
-              : showMobileControls
-                ? 'bottom-[272px] [@media(max-height:540px)]:bottom-[152px]'
-                : 'bottom-28'
-          }`}
+          data-hud-context-notice="true"
+          className="fixed left-3 sm:left-4 top-[236px] sm:top-[258px] z-20 flex flex-col items-start gap-1.5 pointer-events-none max-w-[min(78vw,340px)] whitespace-normal"
         >
           {hud.isHealing && (
             <div
@@ -1884,7 +2300,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             </div>
           )}
           {hud.promptText && (
-            <div className="villain-panel cut-corner-sm px-3.5 sm:px-4 py-1 font-mono-hud text-[11px] sm:text-xs font-bold tracking-[0.14em] text-[#38bdf8] uppercase text-center">
+            <div className="villain-panel cut-corner-sm px-3.5 sm:px-4 py-1 font-mono-hud text-[11px] sm:text-xs font-bold tracking-[0.12em] text-[#38bdf8] uppercase text-left whitespace-normal break-words">
               {hud.promptText}
             </div>
           )}
@@ -2012,7 +2428,26 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           } else if (mag <= 0.88 && !mobileSprintOn) {
             onMobileAction('sprint', false);
           }
-          setJoyVisual((prev) => ({ ...prev, active: true, dx, dy }));
+          if (layout.freeJoystick) {
+            setJoyBase({ x: clientX, y: clientY });
+            setJoyVisual((prev) => ({ ...prev, active: true, dx: 0, dy: 0 }));
+          } else {
+            setJoyVisual((prev) => ({ ...prev, active: true, dx, dy }));
+          }
+        };
+
+        const spawnJoystickAt = (clientX: number, clientY: number, pointerId: number) => {
+          const stickEl = document.querySelector('[data-mobile-joystick]') as HTMLElement | null;
+          const rect = stickEl?.getBoundingClientRect();
+          setJoyBase({ x: clientX, y: clientY });
+          joySessionRef.current = {
+            pointerId,
+            originX: clientX,
+            originY: clientY,
+            radius: Math.max(8, (rect?.width ?? 118) / 2 - 20),
+          };
+          setJoyVisual({ active: true, dx: 0, dy: 0 });
+          onMobileMove(0, 0);
         };
 
         const endJoystick = () => {
@@ -2026,6 +2461,32 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
         return (
           <div data-mobile-controls="true" className="fixed inset-0 pointer-events-none z-10">
+            {/* Unlocked stick spawn surface: any left-side touch relocates the base there. */}
+            {layout.movementMode === 'joystick_unlocked' && (
+              <div
+                data-mobile-joystick-spawn="true"
+                data-ui-interactive="true"
+                aria-label="Unlocked movement joystick area"
+                className="fixed left-0 top-14 bottom-0 w-[48vw] pointer-events-auto"
+                style={{ touchAction: 'none' }}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  spawnJoystickAt(e.clientX, e.clientY, e.pointerId);
+                }}
+                onPointerMove={(e) => {
+                  if (joySessionRef.current?.pointerId !== e.pointerId) return;
+                  updateJoystickFromPoint(e.clientX, e.clientY);
+                }}
+                onPointerUp={(e) => {
+                  if (joySessionRef.current?.pointerId === e.pointerId) endJoystick();
+                }}
+                onPointerCancel={(e) => {
+                  if (joySessionRef.current?.pointerId === e.pointerId) endJoystick();
+                }}
+              />
+            )}
+
             {/* Movement Slot: Minecraft D-Pad OR Analog Virtual Joystick (Locked / Unlocked) */}
             {/* Movement: round D-pad OR analog floating stick */}
             {layout.movementMode === 'dpad' ? (
@@ -2130,6 +2591,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   e.preventDefault();
                   e.currentTarget.setPointerCapture(e.pointerId);
                   const rect = e.currentTarget.getBoundingClientRect();
+                  const knob = e.currentTarget.querySelector('.cel-mobile-stick-knob');
+                  const knobRect = knob ? knob.getBoundingClientRect() : null;
                   const centerX =
                     layout.movementMode === 'joystick_unlocked'
                       ? e.clientX
@@ -2142,7 +2605,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     pointerId: e.pointerId,
                     originX: centerX,
                     originY: centerY,
-                    radius: Math.max(36, rect.width * 0.36),
+                    // Let the knob's midpoint reach the base rim instead of stopping short.
+                    radius: Math.max(8, rect.width / 2 - (knobRect?.width ?? 40) / 2),
                   };
                   setJoyVisual({
                     active: true,
@@ -2164,7 +2628,15 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 }}
                 onPointerCancel={endJoystick}
                 className="cel-mobile-stick fixed pointer-events-auto"
-                style={slotStyle('movement')}
+                style={
+                  layout.movementMode === 'joystick_unlocked' && joyBase
+                    ? {
+                        ...slotStyle('movement'),
+                        left: `${joyBase.x}px`,
+                        top: `${joyBase.y}px`,
+                      }
+                    : slotStyle('movement')
+                }
               >
                 <svg className="cel-mobile-stick-guide" viewBox="0 0 64 64" aria-hidden="true">
                   <use href="/assets/mobile/controls.svg#icon-move" />
@@ -2277,28 +2749,16 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               active={hud.isFlying}
               disabled={hud.isDriving}
               slotStyle={slotStyle('flight')}
-              onClick={() => onTriggerPower('flight')}
+              onPointerDown={(e) => {
+                if (hud.isDriving) return;
+                e.preventDefault();
+                onTriggerPower('flight');
+              }}
             >
               FLY
             </CelMobileActionButton>
 
-            <CelMobileActionButton
-              id="swing"
-              icon={hud.isPilotingHeli ? 'super' : 'swing'}
-              tone="swing"
-              disabled={hud.isDriving && !hud.isPilotingHeli}
-              slotStyle={slotStyle('swing')}
-              onPointerDown={(e) => {
-                if (hud.isDriving && !hud.isPilotingHeli) return;
-                e.preventDefault();
-                e.currentTarget.setPointerCapture(e.pointerId);
-                onMobileAction('swing', true);
-              }}
-              onPointerUp={() => onMobileAction('swing', false)}
-              onPointerCancel={() => onMobileAction('swing', false)}
-            >
-              {hud.isPilotingHeli ? 'MISSILE' : 'SWING'}
-            </CelMobileActionButton>
+            {/* Dedicated Swing removed: the contextual JUMP button becomes SWING only while airborne. */}
 
             <CelMobileActionButton
               id="melee"
@@ -2343,11 +2803,15 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               icon="tk"
               tone="tk"
               active={hud.telekinesisActive}
-              disabled={hud.isDriving && hud.darkCelActive}
+              disabled={hud.isDriving && (hud.darkCelActive || hud.shadowCelActive)}
               slotStyle={slotStyle('tk')}
-              onClick={() => onTriggerPower(hud.darkCelActive || hud.telekinesisActive ? 'telekinesis' : 'lockOn')}
+              onPointerDown={(e) => {
+                if (hud.isDriving && (hud.darkCelActive || hud.shadowCelActive)) return;
+                e.preventDefault();
+                onTriggerPower(hud.darkCelActive || hud.shadowCelActive || hud.telekinesisActive ? 'telekinesis' : 'lockOn');
+              }}
             >
-              {hud.darkCelActive || hud.telekinesisActive ? 'TK' : 'LOCK'}
+              {hud.darkCelActive || hud.shadowCelActive || hud.telekinesisActive ? 'TK' : 'LOCK'}
             </CelMobileActionButton>
 
             <CelMobileActionButton
@@ -2356,9 +2820,33 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               tone="smash"
               disabled={hud.isDriving}
               slotStyle={slotStyle('smash')}
-              onClick={() => onTriggerPower('bioSlam')}
+              aria-label="Tap to use Smash, Spikes, or Tendrils. Hold to cycle powers."
+              onPointerDown={(e) => {
+                if (hud.isDriving) return;
+                e.preventDefault();
+                e.currentTarget.setPointerCapture(e.pointerId);
+                clearSmashTimers();
+                smashHoldStartRef.current = performance.now();
+                smashHoldTimerRef.current = window.setTimeout(() => {
+                  const cycle = () => {
+                    smashModeRef.current = (smashModeRef.current + 1) % 3;
+                    setSmashMode(smashModeRef.current);
+                  };
+                  cycle();
+                  smashCycleTimerRef.current = window.setInterval(cycle, 620);
+                }, 520);
+              }}
+              onPointerUp={() => {
+                const heldMs = performance.now() - smashHoldStartRef.current;
+                clearSmashTimers();
+                if (heldMs < 520) {
+                  const mode = smashModeRef.current;
+                  onTriggerPower(mode === 0 ? 'bioSlam' : mode === 1 ? 'devastator' : 'tendrils');
+                }
+              }}
+              onPointerCancel={clearSmashTimers}
             >
-              SMASH
+              {smashMode === 0 ? 'SMASH' : smashMode === 1 ? 'SPIKES' : 'TENDRILS'}
             </CelMobileActionButton>
 
             <CelMobileActionButton
@@ -2366,7 +2854,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               icon="act"
               tone="act"
               slotStyle={slotStyle('act')}
-              onClick={() => onTriggerPower('hijack')}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                onTriggerPower('hijack');
+              }}
             >
               ACT
             </CelMobileActionButton>
@@ -2390,22 +2881,24 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               {mobileJumpLabel}
             </CelMobileActionButton>
 
-            <CelMobileActionButton
-              id="sneak"
-              icon="sneak"
-              tone="swing"
-              aria-label="Sneak or Fly Down"
-              slotStyle={slotStyle('sneak')}
-              onPointerDown={(e) => {
-                e.preventDefault();
-                e.currentTarget.setPointerCapture(e.pointerId);
-                onMobileAction('sneak', true);
-              }}
-              onPointerUp={() => onMobileAction('sneak', false)}
-              onPointerCancel={() => onMobileAction('sneak', false)}
-            >
-              {hud.isFlying ? 'DOWN' : 'SNEAK'}
-            </CelMobileActionButton>
+            {(hud.isFlying || hud.isPilotingHeli || hud.isDriving || hud.inSpace) && (
+              <CelMobileActionButton
+                id="sneak"
+                icon="sneak"
+                tone="swing"
+                aria-label="Descend or Fly Down"
+                slotStyle={slotStyle('sneak')}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  onMobileAction('sneak', true);
+                }}
+                onPointerUp={() => onMobileAction('sneak', false)}
+                onPointerCancel={() => onMobileAction('sneak', false)}
+              >
+                DOWN
+              </CelMobileActionButton>
+            )}
           </div>
         );
       })()}
@@ -2504,6 +2997,23 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     </button>
                   ))}
                 </div>
+                {layout.movementMode === 'joystick_unlocked' && (
+                  <button
+                    type="button"
+                    data-wizard-free-joystick="true"
+                    data-ui-interactive="true"
+                    onClick={() =>
+                      onUpdateMobileHudLayout({ ...layout, freeJoystick: !layout.freeJoystick })
+                    }
+                    className={`mt-1.5 w-full cut-corner-sm py-1.5 font-mono-hud text-[9.5px] font-bold uppercase cursor-pointer border ${
+                      layout.freeJoystick
+                        ? 'bg-[#0c2238] text-[#7dd3fc] border-[#38bdf8]/65'
+                        : 'bg-[#1a1430] text-[#9d91b5] border-white/15'
+                    }`}
+                  >
+                    FREE JOYSTICK FOLLOW: {layout.freeJoystick ? 'ON' : 'OFF (DEFAULT)'}
+                  </button>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10">
@@ -2594,6 +3104,23 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   {m.label}
                 </button>
               ))}
+              {draftLayout.movementMode === 'joystick_unlocked' && (
+                <button
+                  type="button"
+                  data-layout-free-joystick="true"
+                  data-ui-interactive="true"
+                  onClick={() =>
+                    setDraftLayout((prev) => ({ ...prev, freeJoystick: !prev.freeJoystick }))
+                  }
+                  className={`cut-corner-sm px-2.5 py-1 font-mono-hud text-[10px] font-bold uppercase cursor-pointer border ${
+                    draftLayout.freeJoystick
+                      ? 'bg-[#0c2238] text-[#7dd3fc] border-[#38bdf8]/65'
+                      : 'bg-[#1a1430] text-[#9d91b5] border-white/15'
+                  }`}
+                >
+                  FREE FOLLOW: {draftLayout.freeJoystick ? 'ON' : 'OFF'}
+                </button>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
@@ -2681,7 +3208,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
 
           {/* Draggable Ghost Control Slots */}
-          {(Object.keys(draftLayout.slots) as MobileButtonId[]).map((slotId) => {
+          {(Object.keys(draftLayout.slots) as MobileButtonId[]).filter((slotId) => slotId !== 'swing').map((slotId) => {
             const slot = draftLayout.slots[slotId];
             const isSel = selectedSlot === slotId;
             const isMove = slotId === 'movement';
@@ -2734,7 +3261,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           data-hud-widget="hints"
           data-hud-hidden={showHintsHud ? 'false' : 'true'}
           className={`fixed right-4 hidden xl:flex flex-col items-end gap-1.5 ${
-            hud.inSpace || hud.darkCelActive ? 'bottom-[86px] 2xl:bottom-4' : 'bottom-4'
+            hud.inSpace || hud.darkCelActive || hud.shadowCelActive ? 'bottom-[86px] 2xl:bottom-4' : 'bottom-4'
           }`}
         >
           {hud.isSonicBoom && (
@@ -2754,7 +3281,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               ) : (
                 <>
                   <div>
-                    HOLD {jumpLbl} JUMP · HOLD {parryLbl} HEAL · {hud.darkCelActive ? `${tkLbl} TK · ` : ''}RMB SWING
+                    HOLD {jumpLbl} JUMP · HOLD {parryLbl} HEAL · {hud.darkCelActive || hud.shadowCelActive ? `${tkLbl} TK · ` : ''}RMB SWING
                   </div>
                   <div>
                     {laserLbl} LASER · HOLD {superLbl} BEAM · {hijackLbl} ACT/HIJACK{hud.inSpace ? ` · ${formatKeybindLabel(hud.keybinds.warp)} WARP · B SPACE POWERS` : ''}

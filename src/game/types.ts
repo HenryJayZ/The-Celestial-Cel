@@ -52,6 +52,8 @@ export interface MobileButtonSlot {
 export interface MobileHudLayout {
   movementMode: MobileMovementMode;
   globalScale: number;
+  /** Unlocked stick: base follows the thumb when enabled. Defaults off. */
+  freeJoystick: boolean;
   slots: Record<MobileButtonId, MobileButtonSlot>;
 }
 
@@ -64,6 +66,7 @@ export interface CheatState {
   noCooldowns: boolean;
   oneHitKill: boolean;
   superSpeed: boolean;
+  unlimitedCc: boolean;
 }
 
 export interface SpacePlanetLabel {
@@ -91,7 +94,7 @@ export interface PlanetaryOpticsSpec {
 export interface SpaceWaypoint {
   id: string;
   name: string;
-  category: 'star' | 'planet' | 'gas' | 'moon' | 'blackhole' | 'belt' | 'galaxy';
+  category: 'star' | 'planet' | 'gas' | 'moon' | 'blackhole' | 'belt' | 'galaxy' | 'edge';
   distance: number;
   x: number;
   y: number;
@@ -100,7 +103,7 @@ export interface SpaceWaypoint {
 
 export type EarthZoneMode = 'horizon_city' | 'procedural_earth';
 
-export type CutsceneVariant = 'absorption' | 'singularity_ending';
+export type CutsceneVariant = 'absorption' | 'singularity_ending' | 'being_ending';
 
 export interface CutsceneState {
   active: boolean;
@@ -112,7 +115,7 @@ export interface CutsceneState {
 
 export interface GraphicsSettings {
   resolutionScale: number;        // 0.5 .. 1.25 internal render scale
-  fov: number;                    // 55 .. 105 degrees
+  fov: number;                    // 22 .. 144 degrees
   renderDistance: number;         // 320 .. 100000 meters (x100 in space)
   textureRenderDistance: number;  // 200 .. 2200 meters (building/entity far texture sharpness & anisotropy)
   bloomIntensity: number;         // 0.0 .. 0.85
@@ -120,8 +123,9 @@ export interface GraphicsSettings {
   shadowQuality: 'off' | 'low' | 'medium' | 'high';
   waterQuality: WaterQuality;
   destructionPhysics: DestructionPhysicsMode;
-  crowdDensity: number;           // 0.35 .. 1.0
+  crowdDensity: number;           // 0.0 .. 1.0
   showOrbitLines: boolean;        // Toggle Keplerian planetary/lunar/galactic orbit rings in space
+  showBodyLabels: boolean;        // Toggle celestial object GUI name tags in space
   adaptivePerformance: boolean;   // Hardware-adaptive dynamic resolution, LOD budget & shadow cadence engine
 }
 
@@ -142,7 +146,8 @@ export type DistrictId =
   | 'LANTERN WARD'
   | 'OCEAN'
   | 'STRATOSPHERE'
-  | 'DEEP SPACE';
+  | 'DEEP SPACE'
+  | 'THE EDGE OF THE UNIVERSE';
 
 export type EnemyKind =
   | 'enforcer'       // Street trooper / tactical police chaser
@@ -167,7 +172,18 @@ export type BossMechanicPhase =
   | 'pylon_shield'
   | 'laser_immune'
   | 'melee_immune'
-  | 'phase_shield';
+  | 'phase_shield'
+  // Singularity event-horizon mechanics (Ch.45 finale)
+  | 'gravity_well'
+  | 'collapse'
+  | 'orb_barrage'
+  | 'accretion_sweep'
+  | 'phase_rift'
+  | 'regen'
+  | 'desperation';
+
+/** Cel's persistent form identity. Gameplay powers unlock at 'shadow' and above. */
+export type CelestialForm = 'base' | 'shadow' | 'dark';
 
 export type TelegraphType = 'none' | 'parry_blue' | 'dodge_red';
 
@@ -239,6 +255,8 @@ export interface KeyBindings {
   cameraView: string;
   photoMode: string;
   warp: string;
+  reality: string;
+  creation: string;
   lookBehind: string;
   vehLookLeft: string;
   vehLookRight: string;
@@ -251,20 +269,22 @@ export const DEFAULT_KEYBINDS: KeyBindings = {
   right: 'KeyD',
   jump: 'Space',
   sprint: 'ShiftLeft',
-  flight: 'KeyR',
+  flight: 'Backquote',
   laserEyes: 'KeyE',
   superLaser: 'AltLeft',
-  telekinesis: 'KeyQ',
+  telekinesis: 'KeyZ',
   tendrils: 'Digit1',
   bioSlam: 'Digit2',
   devastator: 'Digit3',
-  parry: 'KeyF',
+  parry: 'KeyQ',
   dodge: 'ControlLeft',
-  hijack: 'KeyG',
-  lockOn: 'Tab',
+  hijack: 'KeyF',
+  lockOn: 'Mouse1',
   cameraView: 'KeyV',
   photoMode: 'KeyU',
   warp: 'KeyX',
+  reality: 'KeyR',
+  creation: 'KeyC',
   lookBehind: 'CapsLock',
   vehLookLeft: 'KeyQ',
   vehLookRight: 'KeyE',
@@ -361,7 +381,10 @@ export interface MiniTaskHudInfo {
 
 export type DailyBountyCategory = 'buildings' | 'vehicles' | 'props';
 
-export type CityDistrictId = Exclude<DistrictId, 'OCEAN' | 'STRATOSPHERE' | 'DEEP SPACE'>;
+export type CityDistrictId = Exclude<
+  DistrictId,
+  'OCEAN' | 'STRATOSPHERE' | 'DEEP SPACE' | 'THE EDGE OF THE UNIVERSE'
+>;
 
 export interface DailyBountyTask {
   id: string;
@@ -400,6 +423,16 @@ export interface SaveData {
   cheatUnlocked: boolean;
   darkCelUnlocked: boolean;
   darkCelActive: boolean;
+  /** Form identity: base Cel, Shadow Cel (Ch.55 absorption) or Dark Cel (Ch.45 Singularity). */
+  celestialForm: CelestialForm;
+  shadowCelUnlocked: boolean;
+  shadowCelActive: boolean;
+  /** Singularity has been absorbed; all powers are conceptually unbounded. */
+  cosmicAscended?: boolean;
+  /** The Being of the End waypoint / fight is unlocked. */
+  beingEndUnlocked?: boolean;
+  /** Final reward: TOTAL CREATION god powers. */
+  totalCreationUnlocked?: boolean;
   allowInfiniteTerrain?: boolean;
   autoHideHud?: boolean;
   hudAlwaysShow?: HudAlwaysShowMap;
@@ -462,6 +495,14 @@ export interface MinimapBlip {
   kind: 'enemy' | 'boss' | 'police' | 'heli' | 'objective' | 'vehicle' | 'task' | 'checkpoint';
 }
 
+export interface SunGlareInfo {
+  visible: boolean;
+  x: number;
+  y: number;
+  intensity: number;
+  source: 'space' | 'planet' | 'earth';
+}
+
 export interface HudSnapshot {
   phase: GamePhase;
   hp: number;
@@ -518,6 +559,9 @@ export interface HudSnapshot {
   cheats: CheatState;
   darkCelUnlocked: boolean;
   darkCelActive: boolean;
+  shadowCelUnlocked: boolean;
+  shadowCelActive: boolean;
+  celestialForm: CelestialForm;
   isHealing: boolean;
   telekinesisActive: boolean;
   telekinesisLabel: string;
@@ -584,4 +628,25 @@ export interface HudSnapshot {
   dailyBounties: DailyBountyState;
   hardwareSummary: string;
   hasActiveInput?: boolean;
+  transitionVeil?: number;
+  transitionLabel?: string;
+  sunGlare?: SunGlareInfo;
+  insideGasRing?: { name: string; intensity: number } | null;
+  gasInteriorName: string;
+  cosmicAscended: boolean;
+  beingEndUnlocked: boolean;
+  totalCreationUnlocked: boolean;
+  edgeArenaActive: boolean;
+  edgeArenaName: string;
+  whiteHoleActive: boolean;
+  whiteHoleX: number;
+  whiteHoleY: number;
+  whiteHoleZ: number;
+  realityCooldown: number;
+  realityMaxCooldown: number;
+  realityFlash: number;
+  universeTear: number;
+  creationMenuOpen: boolean;
+  creationSelection: import('./endgame').CreationKind;
+  creationCooldown: number;
 }

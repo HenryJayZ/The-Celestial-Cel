@@ -6,6 +6,7 @@ interface CheatMenuProps {
   missions: MissionDef[];
   upgrades: UpgradeState;
   onToggleCheat: (key: keyof CheatState) => void;
+  onSetChaosPoints: (amount: number) => void;
   onSetDarkCelActive: (active: boolean) => void;
   onReplayAbsorptionCutscene: () => void;
   onWarpToShadowCel: () => void;
@@ -24,6 +25,7 @@ export const CheatMenu: React.FC<CheatMenuProps> = ({
   missions,
   upgrades,
   onToggleCheat,
+  onSetChaosPoints,
   onSetDarkCelActive,
   onReplayAbsorptionCutscene,
   onWarpToShadowCel,
@@ -40,12 +42,17 @@ export const CheatMenu: React.FC<CheatMenuProps> = ({
   const [maxUpgradePreview, setMaxUpgradePreview] = useState(false);
   const maxChapter = Math.max(1, missions.length || hud.totalMissions || 55);
   const [selectedChapter, setSelectedChapter] = useState<number>(hud.activeMissionChapter || 1);
+  const [ccDraft, setCcDraft] = useState<string>(String(Math.round(hud.chaosPoints)));
 
   useEffect(() => {
     if (hud.activeMissionChapter >= 1 && hud.activeMissionChapter <= maxChapter) {
       setSelectedChapter(hud.activeMissionChapter);
     }
   }, [hud.activeMissionChapter, maxChapter]);
+
+  useEffect(() => {
+    setCcDraft(String(Math.round(hud.chaosPoints)));
+  }, [hud.chaosPoints]);
 
   if (!hud.cheatUnlocked) return null;
 
@@ -71,6 +78,7 @@ export const CheatMenu: React.FC<CheatMenuProps> = ({
     { key: 'noCooldowns', label: 'NO COOLDOWNS' },
     { key: 'oneHitKill', label: 'ONE-HIT KILL' },
     { key: 'superSpeed', label: 'SUPER SPEED' },
+    { key: 'unlimitedCc', label: 'UNLIMITED CEL CHAOS' },
   ];
 
   return (
@@ -151,6 +159,52 @@ export const CheatMenu: React.FC<CheatMenuProps> = ({
                   </button>
                 );
               })}
+            </div>
+          </div>
+
+          {/* Cel Chaos editor: intentionally unrestricted input */}
+          <div className="bg-[#150d24] border border-[#fbbf24]/35 cut-corner-sm p-2.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono-hud text-[9px] tracking-[0.18em] text-[#fde68a] uppercase">
+                CEL CHAOS BALANCE (CC)
+              </span>
+              <span className="font-mono-hud text-[10px] font-bold text-white">
+                {hud.chaosPoints.toLocaleString()}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                inputMode="numeric"
+                autoComplete="off"
+                aria-label="Set Cel Chaos amount"
+                data-cheat-cc-input="true"
+                data-ui-interactive="true"
+                value={ccDraft}
+                onChange={(e) => setCcDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === 'Enter') {
+                    onSetChaosPoints(Number(ccDraft));
+                  }
+                }}
+                className="min-w-0 flex-1 px-2 py-1 bg-[#090712] border border-[#fbbf24]/45 cut-corner-sm font-mono-hud text-[11px] font-bold text-white focus:outline-none focus:border-[#fbbf24]"
+              />
+              <button
+                type="button"
+                data-cheat-cc-apply="true"
+                data-ui-interactive="true"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onSetChaosPoints(Number(ccDraft));
+                }}
+                className="cut-corner-sm bg-[#f59e0b] hover:bg-[#fbbf24] px-2.5 py-1 font-mono-hud text-[10px] font-bold text-[#07060d] uppercase cursor-pointer"
+              >
+                SET
+              </button>
+            </div>
+            <div className="font-mono-hud text-[9px] leading-snug text-[#b5aac9]">
+              No artificial cap. Use Unlimited Cel Chaos above to keep the super beam free forever.
             </div>
           </div>
 

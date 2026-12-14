@@ -713,6 +713,7 @@ export function createPlanetaryWorld(scene: THREE.Scene, isSoftwareGl: boolean):
       }
     `,
   });
+  eclipseMat.depthTest = true;
   const eclipseMesh = new THREE.Mesh(eclipseGeo, eclipseMat);
   eclipseMesh.position.set(14, 140, -214);
   eclipseMesh.frustumCulled = false;
@@ -751,6 +752,7 @@ export function createPlanetaryWorld(scene: THREE.Scene, isSoftwareGl: boolean):
       }
     `,
   });
+  companionMat.depthTest = true;
   const companionMesh = new THREE.Mesh(companionGeo, companionMat);
   companionMesh.position.set(-148, 86, -182);
   companionMesh.frustumCulled = false;

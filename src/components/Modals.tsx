@@ -38,6 +38,7 @@ interface PauseOutcomeModalProps {
   onRespawnCheckpoint: () => void;
   onOpenSettings: () => void;
   onOpenMissions: () => void;
+  onOpenLan: () => void;
   onTitle: () => void;
 }
 
@@ -47,6 +48,7 @@ export const PauseOutcomeModal: React.FC<PauseOutcomeModalProps> = ({
   onRespawnCheckpoint,
   onOpenSettings,
   onOpenMissions,
+  onOpenLan,
   onTitle,
 }) => {
   if (hud.phase !== 'paused' && hud.phase !== 'gameover' && hud.phase !== 'victory') {
@@ -74,7 +76,7 @@ export const PauseOutcomeModal: React.FC<PauseOutcomeModalProps> = ({
         {/* 3 Tabular Stat Tiles */}
         <div className="grid grid-cols-3 gap-2.5 mb-6">
           <div className="villain-panel cut-corner-sm p-3">
-            <div className="font-mono-hud text-[10px] text-[#b8a9d1]">CEL COINS (CC)</div>
+            <div className="font-mono-hud text-[10px] text-[#b8a9d1]">CEL CHAOS (CC)</div>
             <div className="font-display font-extrabold text-2xl text-white font-mono-hud">
               {hud.chaosPoints.toLocaleString()}
             </div>
@@ -112,6 +114,15 @@ export const PauseOutcomeModal: React.FC<PauseOutcomeModalProps> = ({
                 className="cel-btn cut-corner-sm bg-[#23183d] hover:bg-[#332258] border border-[#c084fc]/55 text-white font-display font-bold text-lg tracking-[0.14em] py-2.5 cursor-pointer"
               >
                 SETTINGS & CONTROLS
+              </button>
+              <button
+                type="button"
+                data-ui-interactive="true"
+                data-lan-pause-entry="true"
+                onClick={onOpenLan}
+                className="cel-btn cut-corner-sm bg-[#071a2a] hover:bg-[#0b2b42] border border-[#38bdf8]/55 text-[#c7f0ff] font-display font-bold text-lg tracking-[0.14em] py-2.5 cursor-pointer"
+              >
+                LAN MULTIPLAYER
               </button>
               <div className="grid grid-cols-2 gap-2.5">
                 <button
@@ -200,13 +211,13 @@ interface MissionsUpgradesModalProps {
   onWarpToSingularityBoss: () => void;
   onStartMiniTask: (id: MiniTaskId) => void;
   onClaimDailyBounty: (id: string) => void;
-  onTeleportDistrict: (district: Exclude<DistrictId, 'OCEAN' | 'STRATOSPHERE' | 'DEEP SPACE'>) => void;
+  onTeleportDistrict: (district: Exclude<DistrictId, 'OCEAN' | 'STRATOSPHERE' | 'DEEP SPACE' | 'THE EDGE OF THE UNIVERSE'>) => void;
   onBuyUpgrade: (key: keyof UpgradeState) => void;
   onBuyLimitBreak: () => void;
   onClose: () => void;
 }
 
-const DISTRICTS: Array<{ id: Exclude<DistrictId, 'OCEAN' | 'STRATOSPHERE' | 'DEEP SPACE'>; tag: string }> = [
+const DISTRICTS: Array<{ id: Exclude<DistrictId, 'OCEAN' | 'STRATOSPHERE' | 'DEEP SPACE' | 'THE EDGE OF THE UNIVERSE'>; tag: string }> = [
   { id: 'APEX CORE', tag: 'Mega Skyscrapers & Citadel' },
   { id: 'LANTERN WARD', tag: 'North Arcades & Sanctuary' },
   { id: 'SOLARIS STRIP', tag: 'Neon Boardwalk & Atrium' },
@@ -415,7 +426,7 @@ export const MissionsUpgradesModal: React.FC<MissionsUpgradesModalProps> = ({
             <div className="hidden sm:block mt-auto pt-3 border-t border-white/10 font-mono-hud text-[10px] font-bold tracking-wider text-[#c084fc] space-y-1">
               <div>{completedCount}/{missions.length} CONQUERED</div>
               <div>{villainArc.completedCount}/{villainArc.totalChapters} DARK CH.</div>
-              <div className="text-[#fde68a]">{save.chaosPoints.toLocaleString()} CEL COINS</div>
+              <div className="text-[#fde68a]">{save.chaosPoints.toLocaleString()} CEL CHAOS</div>
             </div>
           </div>
 
@@ -659,7 +670,7 @@ export const MissionsUpgradesModal: React.FC<MissionsUpgradesModalProps> = ({
                         DAILY DISTRICT DEMOLITION BOUNTIES
                       </div>
                       <p className="text-xs text-[#d8c9f0] mt-0.5">
-                        Smash target buildings, street props, or vehicles in the assigned Horizon City district to claim bonus Cel Coins (CC).
+                        Smash target buildings, street props, or vehicles in the assigned Horizon City district to claim bonus Cel Chaos (CC).
                       </p>
                     </div>
                     <div className="font-mono-hud text-[11px] font-bold tracking-wider text-[#fde68a]">
@@ -885,7 +896,7 @@ export const MissionsUpgradesModal: React.FC<MissionsUpgradesModalProps> = ({
                         );
                       })}
 
-                      {/* Infinite Limit Break (+7 Max Tier Cap for 150,000 Cel Coins!) */}
+                      {/* Infinite Limit Break (+7 Max Tier Cap for 150,000 Cel Chaos!) */}
                       <div className="bg-[#1e0b24] border border-[#fbbf24]/55 cut-corner-sm p-3.5">
                         <div className="flex items-center justify-between gap-2 mb-1">
                           <span className="font-display font-extrabold italic text-lg tracking-wider text-[#fde68a]">
@@ -910,7 +921,7 @@ export const MissionsUpgradesModal: React.FC<MissionsUpgradesModalProps> = ({
                               : 'bg-white/10 text-[#8e84a3] cursor-not-allowed'
                           }`}
                         >
-                          UNLOCK +{UPGRADE_CAP_STEP} TIERS · {LIMIT_BREAK_COST.toLocaleString()} CEL COINS (CC)
+                          UNLOCK +{UPGRADE_CAP_STEP} TIERS · {LIMIT_BREAK_COST.toLocaleString()} CEL CHAOS (CC)
                         </button>
                       </div>
                     </div>
@@ -970,6 +981,7 @@ interface ControlsModalProps {
   isFirstPerson: boolean;
   muted: boolean;
   mobileControlsMode: MobileControlsMode;
+  mobileHudScale: number;
   screenOrientation: ScreenOrientationMode;
   difficulty: DifficultyMode;
   allowInfiniteTerrain: boolean;
@@ -984,6 +996,8 @@ interface ControlsModalProps {
   onTogglePhoto: () => void;
   onToggleMute: () => void;
   onSetMobileControlsMode: (mode: MobileControlsMode) => void;
+  onSetMobileHudScale: (scale: number) => void;
+  onUnlockCheatCode: (code: string) => boolean;
   onSetScreenOrientation: (mode: ScreenOrientationMode) => void;
   onOpenHudLayoutEditor: () => void;
   onSetDifficulty: (mode: DifficultyMode) => void;
@@ -1038,13 +1052,15 @@ const KEY_LABELS: Array<{ key: keyof KeyBindings; label: string; group?: 'vehicl
   { key: 'sprint', label: 'Sprint / Supersonic Boost' },
   { key: 'flight', label: 'Toggle Superman Flight' },
   { key: 'laserEyes', label: 'Twin Laser Eyes (Hold)' },
-  { key: 'superLaser', label: 'Super Beam (Hold Alt — -7 CC/ms)' },
+  { key: 'superLaser', label: 'Super Beam (Hold Alt — -77 CC/177ms)' },
+  { key: 'reality', label: 'REALITY (10^10^100)! — Unmake Every Celestial Body (Space / Edge)' },
+  { key: 'creation', label: 'TOTAL CREATION Wheel (After The Being of the End)' },
   { key: 'tendrils', label: 'Whip Lash (Long-Range)' },
   { key: 'bioSlam', label: 'Smash Shockwave (Homing Leap)' },
   { key: 'devastator', label: 'Thorns Eruption (Targeted)' },
   { key: 'parry', label: 'Parry (Tap) / Kneel Heal (Hold)' },
   { key: 'telekinesis', label: 'Dark Cel Telekinesis (Grab / Hurl)' },
-  { key: 'dodge', label: 'Shadow-Step Warp Dodge' },
+  { key: 'dodge', label: 'Shadow-Step Warp Dodge / Hold CTRL Flying to Charge Warp Boost' },
   { key: 'hijack', label: 'Interact / Start Mission / Hijack / Service' },
   { key: 'warp', label: 'Warp to Aimed Planet / Star / Galaxy (Space)' },
   { key: 'lockOn', label: 'Lock-On / Untarget' },
@@ -1066,6 +1082,7 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
   isFirstPerson,
   muted,
   mobileControlsMode,
+  mobileHudScale,
   screenOrientation,
   difficulty,
   allowInfiniteTerrain,
@@ -1080,6 +1097,8 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
   onTogglePhoto,
   onToggleMute,
   onSetMobileControlsMode,
+  onSetMobileHudScale,
+  onUnlockCheatCode,
   onSetScreenOrientation,
   onOpenHudLayoutEditor,
   onSetDifficulty,
@@ -1094,11 +1113,13 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
   onResetAllKeybinds,
   onClose,
 }) => {
-  const [tab, setTab] = useState<'graphics' | 'world' | 'keybinds'>('graphics');
+  const [tab, setTab] = useState<'graphics' | 'display' | 'world' | 'mobile' | 'keybinds'>('graphics');
   const [listening, setListening] = useState<keyof KeyBindings | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const [renderDistDraft, setRenderDistDraft] = useState(String(Math.round(graphics.renderDistance)));
   const [textureDistDraft, setTextureDistDraft] = useState(String(Math.round(graphics.textureRenderDistance)));
+  const [cheatCodeDraft, setCheatCodeDraft] = useState('');
+  const [cheatCodeStatus, setCheatCodeStatus] = useState<'idle' | 'ok' | 'bad'>('idle');
   const confirmBoxRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -1241,7 +1262,21 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                   : 'bg-[#171229] text-[#c7bddb] hover:text-white border border-white/10'
               }`}
             >
-              GRAPHICS &amp; DISPLAY
+              GRAPHICS
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'display'}
+              data-ui-interactive="true"
+              onClick={() => setTab('display')}
+              className={`cel-btn cut-corner-sm px-3 py-2 font-mono-hud text-[11px] font-bold tracking-wider text-left whitespace-nowrap sm:whitespace-normal cursor-pointer shrink-0 ${
+                tab === 'display'
+                  ? 'bg-[#38bdf8] text-[#07060d]'
+                  : 'bg-[#171229] text-[#c7bddb] hover:text-white border border-white/10'
+              }`}
+            >
+              DISPLAY &amp; HUD
             </button>
             <button
               type="button"
@@ -1255,7 +1290,21 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                   : 'bg-[#171229] text-[#c7bddb] hover:text-white border border-white/10'
               }`}
             >
-              WORLD &amp; MOBILE
+              WORLD
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'mobile'}
+              data-ui-interactive="true"
+              onClick={() => setTab('mobile')}
+              className={`cel-btn cut-corner-sm px-3 py-2 font-mono-hud text-[11px] font-bold tracking-wider text-left whitespace-nowrap sm:whitespace-normal cursor-pointer shrink-0 ${
+                tab === 'mobile'
+                  ? 'bg-[#34d399] text-[#052e16]'
+                  : 'bg-[#171229] text-[#c7bddb] hover:text-white border border-white/10'
+              }`}
+            >
+              MOBILE &amp; TOUCH
             </button>
             <button
               type="button"
@@ -1280,9 +1329,9 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
           </div>
 
           {/* Scrollable Sub-Settings Right Panel */}
-          <div className="flex-1 min-w-0 overflow-y-auto pr-1 space-y-4">
-            {/* ==================== TAB 1: GRAPHICS & RESOLUTION ==================== */}
-            {tab === 'graphics' && (
+          <div className="cel-scroll-pane flex-1 min-w-0 overflow-y-auto pr-1 space-y-4">
+            {/* ==================== TAB 1/2: GRAPHICS + DISPLAY ==================== */}
+            {(tab === 'graphics' || tab === 'display') && (
               <>
                 <div className="bg-[#120e21] border border-white/10 cut-corner-sm p-3.5">
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
@@ -1315,6 +1364,9 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                   </div>
                 </div>
 
+              {/* Display/HUD-only sub-settings */}
+              {tab === 'display' && (
+                <>
               {/* GTA 6-Style Immersive Dynamic Auto-Hide HUD + Always-Show Overrides */}
               <div className="bg-[#120e21] border border-[#c084fc]/40 cut-corner-sm p-3.5 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1397,8 +1449,11 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                   </div>
                 )}
               </div>
+                </>
+              )}
 
-              {/* Resolution Scaling (Biggest FPS Lever) */}
+              {/* Resolution Scaling (Biggest FPS Lever) — graphics only */}
+              {tab === 'graphics' && (
               <div className="bg-[#120e21] border border-[#38bdf8]/35 cut-corner-sm p-3.5">
                 <div className="flex items-center justify-between mb-1">
                   <span className="font-mono-hud text-xs font-bold tracking-[0.16em] text-[#7dd3fc] uppercase">
@@ -1429,8 +1484,100 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                   ))}
                 </div>
               </div>
+              )}
+
+              {/* GUI scale (shared with the mobile layout editor's ALL SCALE) */}
+              {tab === 'display' && (
+              <div className="bg-[#120e21] border border-[#c084fc]/35 cut-corner-sm p-3.5">
+                <label className="block">
+                  <div className="flex justify-between font-mono-hud text-[11px] text-[#e9d5ff] mb-1">
+                    <span>CHANGE GUI SIZE</span>
+                    <span className="text-white font-bold">{Math.round(mobileHudScale * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="Change GUI Size"
+                    data-gui-size-slider="true"
+                    data-ui-interactive="true"
+                    min={65}
+                    max={145}
+                    step={5}
+                    value={Math.round(mobileHudScale * 100)}
+                    onChange={(e) => onSetMobileHudScale(Number(e.target.value) / 100)}
+                    className="w-full accent-[#c084fc] cursor-pointer"
+                  />
+                  <p className="text-[10px] text-[#b5aac9] mt-1">
+                    Scales mobile controls, vitality, and top-left notifications together (65–145%).
+                  </p>
+                </label>
+              </div>
+              )}
+
+              {tab === 'display' && (
+                <div className="bg-[#120e21] border border-[#38bdf8]/35 cut-corner-sm p-3.5 space-y-3">
+                  <div>
+                    <div className="font-mono-hud text-xs font-bold tracking-[0.16em] text-[#7dd3fc] uppercase">
+                      SOLAR SYSTEM DISPLAY
+                    </div>
+                    <p className="text-[10px] text-[#b5aac9] mt-0.5">
+                      Visual toggles for orbital guides and celestial object name tags.
+                    </p>
+                  </div>
+                  <div className="flex items-center justify-between gap-3 pt-2 border-t border-white/10">
+                    <div>
+                      <div className="font-mono-hud text-[11px] text-[#7dd3fc] uppercase">
+                        SHOW PLANETARY ORBIT LINES
+                      </div>
+                      <div className="text-[10px] text-[#b5aac9]">
+                        Renders Keplerian orbital ellipses for Solar System &amp; outer star systems in Space.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={graphics.showOrbitLines}
+                      data-orbit-lines-toggle="true"
+                      data-ui-interactive="true"
+                      onClick={() => onUpdateGraphics({ showOrbitLines: !graphics.showOrbitLines })}
+                      className={`cut-corner-sm px-4 py-1.5 font-mono-hud text-[11px] font-bold uppercase cursor-pointer shrink-0 ${
+                        graphics.showOrbitLines
+                          ? 'bg-[#38bdf8] text-[#07060d]'
+                          : 'bg-[#21193a] text-[#cfc5e3] border border-white/15'
+                      }`}
+                    >
+                      {graphics.showOrbitLines ? 'ON' : 'OFF'}
+                    </button>
+                  </div>
+                  <div className="flex items-center justify-between gap-3 pt-2 border-t border-white/10">
+                    <div>
+                      <div className="font-mono-hud text-[11px] text-[#7dd3fc] uppercase">
+                        SHOW CELESTIAL OBJECT NAMES
+                      </div>
+                      <div className="text-[10px] text-[#b5aac9]">
+                        Toggles planet, moon, star, and galaxy name tags for a clean minimal deep-space view.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={graphics.showBodyLabels}
+                      data-body-labels-toggle="true"
+                      data-ui-interactive="true"
+                      onClick={() => onUpdateGraphics({ showBodyLabels: !graphics.showBodyLabels })}
+                      className={`cut-corner-sm px-4 py-1.5 font-mono-hud text-[11px] font-bold uppercase cursor-pointer shrink-0 ${
+                        graphics.showBodyLabels
+                          ? 'bg-[#38bdf8] text-[#07060d]'
+                          : 'bg-[#21193a] text-[#cfc5e3] border border-white/15'
+                      }`}
+                    >
+                      {graphics.showBodyLabels ? 'ON' : 'OFF'}
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Custom Sliders: FOV, Render Distance, Bloom, Crowd Density */}
+              {tab === 'graphics' && (
               <div className="bg-[#120e21] border border-white/10 cut-corner-sm p-3.5 space-y-3.5">
                 <div className="font-mono-hud text-xs font-bold tracking-[0.18em] text-[#e9d5ff] uppercase">
                   CUSTOM ENGINE TUNING
@@ -1443,8 +1590,8 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                   </div>
                   <input
                     type="range"
-                    min={55}
-                    max={105}
+                    min={22}
+                    max={144}
                     step={1}
                     value={Math.round(graphics.fov)}
                     onChange={(e) => onUpdateGraphics({ fov: Number(e.target.value) })}
@@ -1592,7 +1739,7 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                   </div>
                   <input
                     type="range"
-                    min={35}
+                    min={0}
                     max={100}
                     step={5}
                     value={Math.round(graphics.crowdDensity * 100)}
@@ -1699,33 +1846,6 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                   </div>
                 </div>
 
-                {/* Space Orbit Lines Toggle */}
-                <div className="flex items-center justify-between gap-3 pt-2 border-t border-white/10">
-                  <div>
-                    <div className="font-mono-hud text-[11px] text-[#7dd3fc] uppercase">
-                      SHOW PLANETARY ORBIT LINES
-                    </div>
-                    <div className="text-[10px] text-[#b5aac9]">
-                      Renders Keplerian orbital ellipses for Solar System &amp; outer star systems in Space.
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={graphics.showOrbitLines}
-                    data-orbit-lines-toggle="true"
-                    data-ui-interactive="true"
-                    onClick={() => onUpdateGraphics({ showOrbitLines: !graphics.showOrbitLines })}
-                    className={`cut-corner-sm px-4 py-1.5 font-mono-hud text-[11px] font-bold uppercase cursor-pointer shrink-0 ${
-                      graphics.showOrbitLines
-                        ? 'bg-[#38bdf8] text-[#07060d]'
-                        : 'bg-[#21193a] text-[#cfc5e3] border border-white/15'
-                    }`}
-                  >
-                    {graphics.showOrbitLines ? 'ON' : 'OFF'}
-                  </button>
-                </div>
-
                 {/* Hardware-Adaptive CPU/GPU/RAM Performance & Batching Engine */}
                 <div className="flex items-center justify-between gap-3 pt-2 border-t border-white/10">
                   <div>
@@ -1763,19 +1883,22 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                   </button>
                 </div>
               </div>
+              )}
             </>
           )}
 
-          {/* ==================== TAB 2: WORLD, MODE & MOBILE ==================== */}
-          {tab === 'world' && (
+          {/* ==================== TAB 3/4: WORLD + MOBILE ==================== */}
+          {(tab === 'world' || tab === 'mobile') && (
             <>
+              {tab === 'world' && (
+                <>
               {/* Difficulty Selector */}
               <div className="bg-[#120e21] border border-[#ff244c]/35 cut-corner-sm p-3.5">
                 <div className="font-mono-hud text-xs font-bold tracking-[0.16em] text-[#ff8fa3] uppercase mb-1">
                   DIFFICULTY MODE
                 </div>
                 <p className="text-[11px] text-[#b5aac9] mb-2.5">
-                  Insane Mode scales enemies &amp; bosses to 2.2x HP, 1.95x damage, faster attacks, resets mission &amp; boss health on death, and awards 1.75x Cel Coins (CC).
+                  Insane Mode scales enemies &amp; bosses to 2.2x HP, 1.95x damage, faster attacks, resets mission &amp; boss health on death, and awards 1.75x Cel Chaos (CC).
                 </p>
                 <div className="grid grid-cols-2 gap-2">
                   <button
@@ -1904,6 +2027,10 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                 </div>
               </div>
 
+                </>
+              )}
+              {tab === 'mobile' && (
+                <>
               {/* Mobile Screen Orientation */}
               <div className="bg-[#120e21] border border-white/10 cut-corner-sm p-3.5 space-y-2">
                 <div>
@@ -1983,7 +2110,10 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                   ))}
                 </div>
               </div>
-
+                </>
+              )}
+              {tab === 'world' && (
+                <>
               {/* Infinite Procedural Terrain Memory */}
               <div className="bg-[#120e21] border border-[#38bdf8]/35 cut-corner-sm p-3.5 flex flex-wrap items-center justify-between gap-3">
                 <div>
@@ -2029,6 +2159,68 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                 </button>
               </div>
 
+              {/* Secret keyword entrance for the persistent God Console */}
+              <div className="bg-[#120e21] border border-[#fbbf24]/45 cut-corner-sm p-3.5 space-y-2">
+                <div>
+                  <div className="font-mono-hud text-xs font-bold tracking-[0.16em] text-[#fde68a] uppercase">
+                    GOD CONSOLE ACCESS
+                  </div>
+                  <p className="text-[11px] text-[#b5aac9] mt-0.5">
+                    Enter the secret keyword to unlock the permanent cheats console. The keyword is never shown here.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    autoComplete="off"
+                    spellCheck={false}
+                    aria-label="Secret cheat keyword"
+                    data-cheat-keyword-input="true"
+                    data-ui-interactive="true"
+                    placeholder="Enter secret keyword"
+                    value={cheatCodeDraft}
+                    onChange={(e) => {
+                      setCheatCodeDraft(e.target.value);
+                      setCheatCodeStatus('idle');
+                    }}
+                    onKeyDown={(e) => {
+                      e.stopPropagation();
+                      if (e.key === 'Enter') {
+                        const ok = onUnlockCheatCode(cheatCodeDraft);
+                        setCheatCodeStatus(ok ? 'ok' : 'bad');
+                        if (ok) setCheatCodeDraft('');
+                      }
+                    }}
+                    className="flex-1 min-w-[170px] px-2.5 py-1.5 bg-[#090712] border border-[#fbbf24]/45 cut-corner-sm font-mono-hud text-[11px] font-bold text-white focus:outline-none focus:border-[#fbbf24]"
+                  />
+                  <button
+                    type="button"
+                    data-unlock-cheat-code="true"
+                    data-ui-interactive="true"
+                    onClick={() => {
+                      const ok = onUnlockCheatCode(cheatCodeDraft);
+                      setCheatCodeStatus(ok ? 'ok' : 'bad');
+                      if (ok) setCheatCodeDraft('');
+                    }}
+                    className="cut-corner-sm bg-[#f59e0b] hover:bg-[#fbbf24] px-3.5 py-1.5 font-mono-hud text-[11px] font-bold text-[#07060d] uppercase cursor-pointer"
+                  >
+                    UNLOCK
+                  </button>
+                </div>
+                {cheatCodeStatus !== 'idle' && (
+                  <div
+                    data-cheat-code-status={cheatCodeStatus}
+                    className={`font-mono-hud text-[10px] font-bold uppercase ${
+                      cheatCodeStatus === 'ok' ? 'text-[#34d399]' : 'text-[#ff5c7c]'
+                    }`}
+                  >
+                    {cheatCodeStatus === 'ok'
+                      ? 'GOD CONSOLE UNLOCKED PERMANENTLY.'
+                      : 'KEYWORD REJECTED.'}
+                  </div>
+                )}
+              </div>
+
               {/* Deep Settings Danger Zone: Clear All Save Data (PC & Mobile) */}
               <div className="bg-[#210912] border border-[#ff244c]/60 cut-corner-sm p-3.5 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -2037,7 +2229,7 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                       DANGER ZONE · CLEAR ALL DATA
                     </div>
                     <div className="text-[11px] text-[#fbcfe8] mt-0.5">
-                      Permanently wipes all story progress, Villain Arc chapters, Cel Coins, upgrades, keybinds, mobile layout &amp; cheats (PC + Mobile).
+                      Permanently wipes all story progress, Villain Arc chapters, Cel Chaos, upgrades, keybinds, mobile layout &amp; cheats (PC + Mobile).
                     </div>
                   </div>
                   {!confirmReset && (
@@ -2089,10 +2281,12 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                   </div>
                 )}
               </div>
+                </>
+              )}
             </>
           )}
 
-          {/* ==================== TAB 3: KEYBINDS & GAMING MOUSE ==================== */}
+          {/* ==================== TAB 5: KEYBINDS & GAMING MOUSE ==================== */}
           {tab === 'keybinds' && (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2 bg-[#120e21] border border-white/10 cut-corner-sm px-3.5 py-2.5">

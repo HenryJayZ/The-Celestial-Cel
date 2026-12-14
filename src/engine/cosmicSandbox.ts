@@ -11,6 +11,19 @@ import {
 } from '../game/worldMath';
 import { BlackHoleLensScreenHole } from './renderer';
 
+// NASA-inspired compressed display scale. True 1:1 scale would make every body
+// a sub-pixel dot at gameplay distances, so the hierarchy is exaggerated while
+// preserving the correct "gas giants are enormous, stars dwarf planets" read.
+export const NASA_VISUAL_ORBIT_SCALE = 2.1;
+export const NASA_VISUAL_RADIUS_SCALE = {
+  star: 3.2,
+  gas: 2.3,
+  earth: 1.8,
+  planet: 1.7,
+  moon: 1.6,
+} as const;
+export const NASA_VISUAL_RING_SCALE = 2.3;
+
 export interface CosmicBody {
   id: string;
   name: string;
@@ -52,11 +65,23 @@ export interface CosmicBody {
   orbitAngle: number;
   orbitSpeed: number;
   orbitLine?: THREE.LineLoop;
+  ringMesh?: THREE.Mesh;
+  gasShellMaterial?: THREE.ShaderMaterial;
+  cloudShell?: THREE.Mesh;
+  coreMesh?: THREE.Mesh;
   tkDetached?: boolean;
   starDirUniform?: { value: THREE.Vector3 };
   gasTimeUniform?: { value: number };
   ownedMaterials?: THREE.Material[];
   flareSprite?: THREE.Sprite;
+  farGlowSprite?: THREE.Sprite;
+  blackHoleHalo?: THREE.Sprite;
+  /** Ghostly materialization progress (0 = invisible, 1 = fully real). */
+  reveal: number;
+  /** Ghostly dissolution timer (-1 = not dissolving). */
+  dissolve: number;
+  /** Original material opacities so reveal can fade without losing authored values. */
+  baseOpacities?: Map<THREE.Material, number>;
 }
 
 interface InteractiveStar {
@@ -93,6 +118,26 @@ interface ShockRing {
   maxLife: number;
 }
 
+interface CosmicExplosionFlash {
+  group: THREE.Group;
+  flash: THREE.Sprite;
+  shell: THREE.Mesh;
+  fireSprites: THREE.Sprite[];
+  life: number;
+  maxLife: number;
+}
+
+interface CosmicBlastWave {
+  origin: THREE.Vector3;
+  radius: number;
+  previousRadius: number;
+  maxRadius: number;
+  speed: number;
+  power: number;
+  life: number;
+  sourceId: string;
+}
+
 interface RoguePlanetoid {
   mesh: THREE.Mesh;
   pos: THREE.Vector3;
@@ -109,6 +154,18 @@ interface MicroSingularity {
   mass: number;
   radius: number;
   life: number;
+}
+
+interface SupernovaRemnant {
+  group: THREE.Group;
+  core: THREE.Mesh;
+  coreGlow: THREE.Sprite;
+  shell: THREE.Mesh;
+  dust: THREE.Points;
+  velocities: Float32Array;
+  coreGeomRadius: number;
+  life: number;
+  maxLife: number;
 }
 
 export interface SpaceGravitySample {
@@ -186,6 +243,13 @@ export interface CosmicSandbox {
   ) => { sliced: boolean; shattered: boolean; message?: string };
   shatterPlanet: (body: CosmicBody) => void;
   spawnMicroBlackHole: (pos: THREE.Vector3) => void;
+  spawnWhiteHole: (pos: THREE.Vector3) => void;
+  getWhiteHole: () => { pos: THREE.Vector3; radius: number } | null;
+  consumeWhiteHole: () => void;
+  spawnGalaxyAt: (pos: THREE.Vector3) => void;
+  spawnPlanetAt: (pos: THREE.Vector3) => CosmicBody | null;
+  annihilateNearestBlackHole: (origin: THREE.Vector3, dir: THREE.Vector3) => string | null;
+  realityObliterate: (origin: THREE.Vector3, isDarkCel: boolean) => { destroyed: number; names: string[] };
   triggerCosmicNova: (origin: THREE.Vector3, isDarkCel: boolean) => string;
   launchRogueMoon: (origin: THREE.Vector3, dir: THREE.Vector3, isDarkCel: boolean) => void;
   telekinesisHoldBody: (body: CosmicBody, targetWorld: THREE.Vector3, dt: number) => void;
@@ -435,7 +499,10 @@ function createGasGiantShaderMaterial(
       uColC: { value: new THREE.Color(colC) },
       uStorm: { value: hasStormSpot ? 1.0 : 0.0 },
       uStarDir: starDirUniform,
+      uShellOpacity: { value: 1.0 },
     },
+    transparent: true,
+    side: THREE.DoubleSide,
     vertexShader: `
       varying vec2 vUv;
       varying vec3 vNormalW;
@@ -452,6 +519,7 @@ function createGasGiantShaderMaterial(
       uniform vec3 uColC;
       uniform float uStorm;
       uniform vec3 uStarDir;
+      uniform float uShellOpacity;
       varying vec2 vUv;
       varying vec3 vNormalW;
       void main() {
@@ -474,7 +542,7 @@ function createGasGiantShaderMaterial(
         vec3 nightCol = col * 0.014;
         vec3 dayCol = col * (0.04 + sunAmt * 1.15 + max(ndl, 0.0) * 0.22);
         vec3 duskScatter = mix(vec3(0.95, 0.45, 0.18), uColC, 0.4) * col * termBand * 0.48;
-        gl_FragColor = vec4(mix(nightCol, dayCol, dayLit) + duskScatter, 1.0);
+        gl_FragColor = vec4(mix(nightCol, dayCol, dayLit) + duskScatter, uShellOpacity);
       }
     `,
   });
@@ -596,6 +664,7 @@ function createSolarShaderMaterial(
       uCoreCol: { value: new THREE.Color(coreCol) },
       uFlareCol: { value: new THREE.Color(flareCol) },
       uGlareBoost: { value: 0 },
+      uOpacity: { value: 1 },
     },
     vertexShader: `
       varying vec3 vPos;
@@ -611,6 +680,7 @@ function createSolarShaderMaterial(
       uniform vec3 uCoreCol;
       uniform vec3 uFlareCol;
       uniform float uGlareBoost;
+      uniform float uOpacity;
       varying vec3 vPos;
       varying vec3 vNormalW;
       void main() {
@@ -620,7 +690,7 @@ function createSolarShaderMaterial(
         float boil = clamp((g1 * 0.6 + g2 * 0.4) * 0.5 + 0.5, 0.0, 1.0);
         vec3 col = mix(uFlareCol, uCoreCol, boil);
         col = mix(col, vec3(1.0), smoothstep(0.72, 0.97, boil) * 0.55);
-        gl_FragColor = vec4(col * (1.45 + uGlareBoost * 1.15), 1.0);
+        gl_FragColor = vec4(col * (1.45 + uGlareBoost * 1.15), uOpacity);
       }
     `,
   });
@@ -698,6 +768,180 @@ function createOrbitLoop(
   return new THREE.LineLoop(geo, mat);
 }
 
+function createGasCloudTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 1024;
+  c.height = 512;
+  const ctx = c.getContext('2d')!;
+  const grad = ctx.createLinearGradient(0, 0, 0, 512);
+  grad.addColorStop(0, 'rgba(255,244,212,0.9)');
+  grad.addColorStop(0.3, 'rgba(255,220,160,0.55)');
+  grad.addColorStop(0.55, 'rgba(238,190,136,0.72)');
+  grad.addColorStop(0.8, 'rgba(255,232,188,0.58)');
+  grad.addColorStop(1, 'rgba(196,145,98,0.82)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 1024, 512);
+
+  for (let i = 0; i < 90; i++) {
+    const y = (i * 37) % 512;
+    const x = (i * 137) % 1024;
+    const r = 42 + (i % 9) * 28;
+    const puff = ctx.createRadialGradient(x, y, 0, x, y, r);
+    const warm = i % 3 === 0;
+    puff.addColorStop(0, warm ? 'rgba(255,238,196,0.34)' : 'rgba(150,95,62,0.22)');
+    puff.addColorStop(0.6, warm ? 'rgba(255,226,170,0.14)' : 'rgba(120,78,58,0.1)');
+    puff.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = puff;
+    ctx.beginPath();
+    ctx.ellipse(x, y, r * (1.5 + (i % 4) * 0.35), r * 0.55, (i % 5) * 0.14, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
+}
+
+function createBlackHoleRingTexture(): THREE.CanvasTexture {
+  const size = 512;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  const cx = size / 2;
+  const cy = size / 2;
+  ctx.clearRect(0, 0, size, size);
+  const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, size * 0.5);
+  g.addColorStop(0, 'rgba(0,0,0,0)');
+  g.addColorStop(0.29, 'rgba(0,0,0,0)');
+  g.addColorStop(0.31, 'rgba(255,244,212,0.03)');
+  g.addColorStop(0.325, 'rgba(255,250,228,0.72)');
+  g.addColorStop(0.35, 'rgba(255,190,96,0.56)');
+  g.addColorStop(0.4, 'rgba(255,98,38,0.28)');
+  g.addColorStop(0.52, 'rgba(160,50,190,0.1)');
+  g.addColorStop(0.72, 'rgba(56,20,100,0.035)');
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 40; i++) {
+    const a = (i / 40) * Math.PI * 2;
+    const rr = size * (0.33 + (i % 5) * 0.004);
+    const lens = ctx.createRadialGradient(
+      cx + Math.cos(a) * rr,
+      cy + Math.sin(a) * rr,
+      0,
+      cx + Math.cos(a) * rr,
+      cy + Math.sin(a) * rr,
+      size * 0.018,
+    );
+    lens.addColorStop(0, 'rgba(255,255,240,0.5)');
+    lens.addColorStop(1, 'rgba(255,180,80,0)');
+    ctx.fillStyle = lens;
+    ctx.fillRect(0, 0, size, size);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createExplosionFireTexture(): THREE.CanvasTexture {
+  const size = 512;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  const cx = size / 2;
+  const cy = size / 2;
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 44; i++) {
+    const a = (i / 44) * Math.PI * 2 + Math.sin(i * 3.1) * 0.35;
+    const rr = size * (0.04 + (i % 7) * 0.038);
+    const px = cx + Math.cos(a) * rr;
+    const py = cy + Math.sin(a) * rr * 0.9;
+    const rad = size * (0.08 + ((i * 13) % 11) * 0.013);
+    const g = ctx.createRadialGradient(px, py, 0, px, py, rad);
+    const whiteHot = i % 5 < 2;
+    g.addColorStop(0, whiteHot ? 'rgba(255,255,236,0.92)' : 'rgba(255,214,102,0.82)');
+    g.addColorStop(0.28, whiteHot ? 'rgba(255,247,196,0.58)' : 'rgba(255,137,38,0.64)');
+    g.addColorStop(0.64, 'rgba(224,63,12,0.25)');
+    g.addColorStop(1, 'rgba(64,8,0,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(px, py, rad, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const core = ctx.createRadialGradient(cx, cy, 0, cx, cy, size * 0.34);
+  core.addColorStop(0, 'rgba(255,255,250,1)');
+  core.addColorStop(0.24, 'rgba(255,247,202,0.92)');
+  core.addColorStop(0.55, 'rgba(255,158,56,0.48)');
+  core.addColorStop(1, 'rgba(255,80,12,0)');
+  ctx.fillStyle = core;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createExplosionCrackMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uProgress: { value: 0 },
+    },
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vN;
+      void main() {
+        vUv = uv;
+        vN = normalize(normalMatrix * normal);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uProgress;
+      varying vec2 vUv;
+      varying vec3 vN;
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+      void main() {
+        vec2 p = vUv * vec2(11.0, 6.0);
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        float d1 = 8.0;
+        float d2 = 8.0;
+        for (int y = -1; y <= 1; y++) {
+          for (int x = -1; x <= 1; x++) {
+            vec2 g = vec2(float(x), float(y));
+            vec2 o = vec2(hash21(i + g), hash21(i + g + 19.7));
+            vec2 r = g + o - f;
+            float d = dot(r, r);
+            if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) { d2 = d; }
+          }
+        }
+        float edge = sqrt(d2) - sqrt(d1);
+        float cracks = 1.0 - smoothstep(0.018 + uProgress * 0.055, 0.075 + uProgress * 0.12, edge);
+        float fissure = smoothstep(0.55, 0.98, sin((vUv.x + vUv.y) * 68.0 + uTime * 2.1) * 0.5 + 0.5);
+        vec3 rock = mix(vec3(0.035, 0.018, 0.012), vec3(0.22, 0.07, 0.025), 0.55 + 0.45 * sin(vUv.y * 23.0));
+        vec3 lava = mix(vec3(1.0, 0.16, 0.015), vec3(1.0, 0.88, 0.38), fissure);
+        vec3 col = mix(rock, lava, cracks);
+        col += lava * fissure * 0.32;
+        float alpha = (1.0 - smoothstep(0.72, 1.0, uProgress)) * (0.25 + cracks * 0.75);
+        gl_FragColor = vec4(col * 1.5, alpha);
+      }
+    `,
+  });
+}
+
 function createStarFlareTexture(): THREE.CanvasTexture {
   const size = 128;
   const canvas = document.createElement('canvas');
@@ -741,6 +985,45 @@ function createStarFlareTexture(): THREE.CanvasTexture {
 // =========================================================================
 // MAIN COSMIC SANDBOX FACTORY
 // =========================================================================
+// TOTAL CREATION GALAXY & ENDGAME TEXTURES
+// =========================================================================
+function createCreatedGalaxyTexture(): THREE.CanvasTexture {
+  const size = 512;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, size, size);
+  const cx = size / 2;
+  const cy = size / 2;
+  const core = ctx.createRadialGradient(cx, cy, 0, cx, cy, size * 0.24);
+  core.addColorStop(0, 'rgba(255,255,255,1)');
+  core.addColorStop(0.2, 'rgba(255,241,205,0.95)');
+  core.addColorStop(0.55, 'rgba(196,132,252,0.4)');
+  core.addColorStop(1, 'rgba(20,8,40,0)');
+  ctx.fillStyle = core;
+  ctx.fillRect(0, 0, size, size);
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 3200; i++) {
+    const arm = i % 4;
+    const t = Math.pow(Math.random(), 0.58);
+    const radius = 10 + t * size * 0.47;
+    const angle = (arm / 4) * Math.PI * 2 + t * 6.2 + (Math.random() - 0.5) * 0.5;
+    const x = cx + Math.cos(angle) * radius + (Math.random() - 0.5) * 14;
+    const y = cy + Math.sin(angle) * radius * 0.66 + (Math.random() - 0.5) * 14;
+    const warm = Math.random() > 0.45;
+    ctx.fillStyle = warm
+      ? `rgba(255,${210 + Math.floor(Math.random() * 40)},${160 + Math.floor(Math.random() * 70)},${0.16 + Math.random() * 0.75})`
+      : `rgba(${120 + Math.floor(Math.random() * 80)},${170 + Math.floor(Math.random() * 60)},255,${0.16 + Math.random() * 0.7})`;
+    const s = Math.random() < 0.06 ? 2.6 : 0.7 + Math.random();
+    ctx.fillRect(x, y, s, s);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// =========================================================================
 export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): CosmicSandbox {
   const root = new THREE.Group();
   root.visible = false;
@@ -751,6 +1034,9 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
   root.add(orbitLinesGroup);
 
   const moltenCoreTex = createMoltenCoreTexture();
+  const gasCloudTex = createGasCloudTexture();
+  const explosionFireTex = createExplosionFireTexture();
+  const blackHoleRingTex = createBlackHoleRingTexture();
   const saturnRingTex = createSaturnRingTexture('gold');
   const uranusRingTex = createSaturnRingTexture('ice');
   const earthTex = createPlanetTexture('earth');
@@ -777,8 +1063,30 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
   const bodies: CosmicBody[] = [];
   const debris: DebrisChunk[] = [];
   const shockRings: ShockRing[] = [];
+  const explosionFlashes: CosmicExplosionFlash[] = [];
+  const blastWaves: CosmicBlastWave[] = [];
   const rogueMoons: RoguePlanetoid[] = [];
   const microHoles: MicroSingularity[] = [];
+  interface CreatedGalaxy {
+    group: THREE.Group;
+    spin: number;
+    life: number;
+    dust: THREE.Points;
+  }
+  interface WhiteHole {
+    group: THREE.Group;
+    pos: THREE.Vector3;
+    radius: number;
+    core: THREE.Mesh;
+    halo: THREE.Sprite;
+    rings: THREE.Mesh[];
+    spin: number;
+  }
+  const createdGalaxies: CreatedGalaxy[] = [];
+  const supernovaRemnants: SupernovaRemnant[] = [];
+  let whiteHole: WhiteHole | null = null;
+  let createdPlanetCounter = 0;
+  const createdGalaxyTex = createCreatedGalaxyTexture();
   const satellites: OrbitingSatellite[] = [];
   const interactiveStars: InteractiveStar[] = [];
 
@@ -820,6 +1128,85 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
     mesh.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, 0);
     root.add(mesh);
     shockRings.push({ mesh, maxScale, life: maxLife, maxLife });
+  };
+
+  const releaseOrbitingChildren = (parent: CosmicBody) => {
+    for (const child of bodies) {
+      if (child.parentId !== parent.id || child.shattered || child.tkDetached) continue;
+      const dx = child.pos.x - parent.pos.x;
+      const dz = child.pos.z - parent.pos.z;
+      const tangent = new THREE.Vector3(-dz, 0.08, dx);
+      if (tangent.lengthSq() < 1e-4) tangent.set(1, 0, 0);
+      tangent.normalize();
+      // Tangential escape velocity: visibly leaves the old orbit instead of hanging in place.
+      const orbitalSpeed =
+        Math.abs(child.orbitSpeed) * Math.max(120, child.orbitA) * 1.85 + 2.4;
+      child.vel.addScaledVector(tangent, orbitalSpeed);
+      child.tkDetached = true;
+      if (child.orbitLine) child.orbitLine.visible = false;
+      releaseOrbitingChildren(child);
+    }
+  };
+
+  const spawnCosmicExplosion = (body: CosmicBody) => {
+    if (explosionFlashes.length >= 4) {
+      const old = explosionFlashes.shift();
+      if (old) {
+        root.remove(old.group);
+        old.shell.geometry.dispose();
+        (old.shell.material as THREE.Material).dispose();
+        (old.flash.material as THREE.Material).dispose();
+      }
+    }
+    const group = new THREE.Group();
+    group.name = 'cosmic_multistage_explosion';
+    group.position.copy(body.pos);
+    const flashMat = new THREE.SpriteMaterial({
+      map: starFlareTex,
+      color: 0xfff4cf,
+      transparent: true,
+      opacity: 1,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      depthTest: false,
+      fog: false,
+    });
+    const flash = new THREE.Sprite(flashMat);
+    flash.scale.setScalar(body.radius * (isSoftwareGl ? 5.2 : 7.6));
+    flash.frustumCulled = false;
+    const shellMat = createExplosionCrackMaterial();
+    const shell = new THREE.Mesh(
+      new THREE.SphereGeometry(body.radius * 1.025, isSoftwareGl ? 36 : 64, isSoftwareGl ? 24 : 40),
+      shellMat,
+    );
+    const fireSprites: THREE.Sprite[] = [];
+    const fireCount = isSoftwareGl ? 2 : 4;
+    for (let i = 0; i < fireCount; i++) {
+      const fireMat = new THREE.SpriteMaterial({
+        map: explosionFireTex,
+        color: i === 0 ? 0xffffff : i % 2 === 0 ? 0xffe6a0 : 0xff9f3c,
+        transparent: true,
+        opacity: 0.92,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        depthTest: true,
+        fog: false,
+      });
+      const fire = new THREE.Sprite(fireMat);
+      const a = (i / fireCount) * Math.PI * 2;
+      fire.position.set(
+        Math.cos(a) * body.radius * 0.42,
+        Math.sin(a * 1.6) * body.radius * 0.24,
+        Math.sin(a) * body.radius * 0.42,
+      );
+      fire.scale.setScalar(body.radius * (1.15 + i * 0.22));
+      fire.renderOrder = 7 + i;
+      group.add(fire);
+      fireSprites.push(fire);
+    }
+    group.add(shell, flash);
+    root.add(group);
+    explosionFlashes.push({ group, flash, shell, fireSprites, life: 2.9, maxLife: 2.9 });
   };
 
   const spawnPolygonChunks = (
@@ -979,6 +1366,18 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
     ringOuter?: number;
     axialTiltRad?: number;
   }): CosmicBody => {
+    const radiusScale =
+      cfg.categoryTag === 'moon'
+        ? NASA_VISUAL_RADIUS_SCALE.moon
+        : cfg.kind === 'gas'
+          ? NASA_VISUAL_RADIUS_SCALE.gas
+          : cfg.kind === 'earth'
+            ? NASA_VISUAL_RADIUS_SCALE.earth
+            : NASA_VISUAL_RADIUS_SCALE.planet;
+    cfg.radius *= radiusScale;
+    if (cfg.orbitA !== undefined) cfg.orbitA *= NASA_VISUAL_ORBIT_SCALE;
+    if (cfg.ringInner !== undefined) cfg.ringInner *= NASA_VISUAL_RING_SCALE;
+    if (cfg.ringOuter !== undefined) cfg.ringOuter *= NASA_VISUAL_RING_SCALE;
     const group = new THREE.Group();
     const orbitA = cfg.orbitA ?? 0;
     const orbitEcc = cfg.orbitEcc ?? 0.02;
@@ -1034,6 +1433,57 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
       group.add(atmo);
     }
 
+    let coreMesh: THREE.Mesh | undefined;
+    let cloudShell: THREE.Mesh | undefined;
+    if (cfg.kind === 'gas') {
+      const coreMeshRadius = cfg.radius * 0.12;
+      const coreMat = new THREE.MeshBasicMaterial({
+        color: 0xff9a4c,
+        transparent: true,
+        opacity: 0.5,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+      });
+      coreMesh = new THREE.Mesh(new THREE.SphereGeometry(coreMeshRadius, 24, 16), coreMat);
+      coreMesh.name = 'gas_giant_bright_core';
+      ownedMaterials.push(coreMat);
+      group.add(coreMesh);
+
+      const coreGlowMat = new THREE.SpriteMaterial({
+        map: starFlareTex,
+        color: 0xffb86b,
+        transparent: true,
+        opacity: 0.2,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+      });
+      const coreGlow = new THREE.Sprite(coreGlowMat);
+      coreGlow.scale.setScalar(cfg.radius * 0.72);
+      coreGlow.renderOrder = 3;
+      ownedMaterials.push(coreGlowMat);
+      group.add(coreGlow);
+
+      const cloudMat = new THREE.MeshBasicMaterial({
+        map: gasCloudTex,
+        color: cfg.gasShader ? cfg.gasShader.colC : 0xf6e8be,
+        transparent: true,
+        opacity: 0.62,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.NormalBlending,
+        fog: false,
+      });
+      cloudShell = new THREE.Mesh(new THREE.SphereGeometry(cfg.radius * 0.79, 48, 28), cloudMat);
+      cloudShell.name = 'gas_giant_massive_cloud_shell';
+      cloudShell.renderOrder = 2;
+      cloudShell.visible = false;
+      ownedMaterials.push(cloudMat);
+      group.add(cloudShell);
+    }
+
+    let ringMesh: THREE.Mesh | undefined;
     if (cfg.ringTex && cfg.ringInner && cfg.ringOuter) {
       const ringMat = new THREE.MeshBasicMaterial({
         map: cfg.ringTex,
@@ -1043,10 +1493,13 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
         depthWrite: false,
       });
       ownedMaterials.push(ringMat);
-      const ringMesh = new THREE.Mesh(
+      ringMesh = new THREE.Mesh(
         new THREE.RingGeometry(cfg.ringInner, cfg.ringOuter, 96),
         ringMat,
       );
+      ringMesh.name = 'planet_ring_inner_view';
+      ringMesh.renderOrder = 8;
+      ringMat.opacity = 1.0;
       if (cfg.axialTiltRad) {
         // Uranus 97.8 deg tilt puts rings nearly vertical!
         ringMesh.rotation.y = Math.PI * 0.5;
@@ -1081,7 +1534,7 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
       kind: cfg.kind,
       categoryTag: cfg.categoryTag ?? (cfg.kind === 'gas' ? 'gas' : 'planet'),
       isEarth: cfg.isEarth,
-      canLand: cfg.canLand,
+      canLand: cfg.kind === 'gas' ? false : cfg.canLand,
       group,
       mesh,
       pos: initPos.clone(),
@@ -1107,10 +1560,31 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
       orbitAngle,
       orbitSpeed,
       orbitLine,
+      ringMesh,
+      gasShellMaterial: gasTimeUniform ? (mesh.material as THREE.ShaderMaterial) : undefined,
+      cloudShell,
+      coreMesh,
       starDirUniform,
       gasTimeUniform,
       ownedMaterials,
+      reveal: 0,
+      dissolve: -1,
     };
+    const baseOpacities = new Map<THREE.Material, number>();
+    group.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      const material = mesh.material as THREE.Material | THREE.Material[] | undefined;
+      if (!material) return;
+      const mats = Array.isArray(material) ? material : [material];
+      for (const m of mats) {
+        if (!baseOpacities.has(m)) {
+          baseOpacities.set(m, typeof (m as THREE.MeshBasicMaterial).opacity === 'number'
+            ? (m as THREE.MeshBasicMaterial).opacity
+            : 1);
+        }
+      }
+    });
+    body.baseOpacities = baseOpacities;
     getHostStarPos(body, _hostStarTmp);
     starDirUniform.value.copy(_hostStarTmp).sub(body.pos);
     if (starDirUniform.value.lengthSq() < 1e-6) {
@@ -1138,6 +1612,8 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
     orbitSpeed?: number;
     categoryTag?: 'star' | 'galaxy';
   }): CosmicBody => {
+    cfg.radius *= NASA_VISUAL_RADIUS_SCALE.star;
+    if (cfg.orbitA !== undefined) cfg.orbitA *= NASA_VISUAL_ORBIT_SCALE;
     const group = new THREE.Group();
     const orbitA = cfg.orbitA ?? 0;
     const orbitAngle = cfg.orbitAngle ?? 0;
@@ -1186,7 +1662,24 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
     flareSprite.frustumCulled = false;
     flareSprite.renderOrder = 2;
 
-    group.add(mesh, corona, flareSprite);
+    // Extra white-hot corona overlay: at long range the surface detail is
+    // completely veiled by glare, exactly like a real bright star.
+    const farGlowMat = new THREE.SpriteMaterial({
+      map: starFlareTex,
+      color: 0xfff8e8,
+      transparent: true,
+      opacity: 0.34,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      depthTest: true,
+      fog: false,
+    });
+    const farGlowSprite = new THREE.Sprite(farGlowMat);
+    farGlowSprite.scale.setScalar(initScale * 1.85);
+    farGlowSprite.renderOrder = 3;
+    farGlowSprite.frustumCulled = false;
+
+    group.add(mesh, corona, flareSprite, farGlowSprite);
     root.add(group);
 
     let orbitLine: THREE.LineLoop | undefined;
@@ -1226,10 +1719,13 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
       orbitEcc: 0.04,
       orbitInclination: 0.05,
       orbitAngle,
+      reveal: 0,
+      dissolve: -1,
       orbitSpeed: cfg.orbitSpeed ?? 0,
       orbitLine,
-      ownedMaterials: [coronaMat, flareMat],
+      ownedMaterials: [coronaMat, flareMat, farGlowMat],
       flareSprite,
+      farGlowSprite,
     };
     bodies.push(body);
     return body;
@@ -1295,7 +1791,22 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
     jetBot.rotation.x = Math.PI;
     jetBot.position.y = -r * 3.6;
 
-    group.add(horizon, photonRing, einsteinHalo, disk, jetTop, jetBot);
+    const haloMat = new THREE.SpriteMaterial({
+      map: blackHoleRingTex,
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.58,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      depthTest: true,
+      fog: false,
+    });
+    const halo = new THREE.Sprite(haloMat);
+    halo.scale.setScalar(r * 3.4);
+    halo.renderOrder = 4;
+    halo.frustumCulled = false;
+
+    group.add(horizon, photonRing, einsteinHalo, disk, jetTop, jetBot, halo);
     root.add(group);
     bodies.push({
       id: cfg.id,
@@ -1327,6 +1838,9 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
       orbitInclination: 0,
       orbitAngle: 0,
       orbitSpeed: 0,
+      blackHoleHalo: halo,
+      reveal: 0,
+      dissolve: -1,
     });
   };
 
@@ -1336,9 +1850,9 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
     const beaconMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
 
     const satSpecs = [
-      { r: earthBody.radius + 78, angle: 0.3, speed: 0.14, incl: 0.48 },
-      { r: earthBody.radius + 115, angle: 2.2, speed: 0.1, incl: -0.62 },
-      { r: earthBody.radius + 152, angle: 4.1, speed: 0.085, incl: 0.25 },
+      { r: earthBody.radius + 78 * NASA_VISUAL_ORBIT_SCALE, angle: 0.3, speed: 0.14, incl: 0.48 },
+      { r: earthBody.radius + 115 * NASA_VISUAL_ORBIT_SCALE, angle: 2.2, speed: 0.1, incl: -0.62 },
+      { r: earthBody.radius + 152 * NASA_VISUAL_ORBIT_SCALE, angle: 4.1, speed: 0.085, incl: 0.25 },
     ];
     for (const s of satSpecs) {
       const satGroup = new THREE.Group();
@@ -1372,11 +1886,11 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
     asteroidOrbitData = new Float32Array(count * 5); // a, angle, speed, yOff, scale
     const dum = new THREE.Object3D();
     for (let i = 0; i < count; i++) {
-      const a = 6400 + Math.random() * 1900;
+      const a = (6400 + Math.random() * 1900) * NASA_VISUAL_ORBIT_SCALE;
       const angle = Math.random() * Math.PI * 2;
-      const speed = 0.0085 * Math.pow(6400 / a, 1.5);
-      const yOff = (Math.random() - 0.5) * 320;
-      const scale = 8 + Math.random() * 24;
+      const speed = 0.0085 * Math.pow((6400 * NASA_VISUAL_ORBIT_SCALE) / a, 1.5);
+      const yOff = (Math.random() - 0.5) * 320 * NASA_VISUAL_ORBIT_SCALE;
+      const scale = (8 + Math.random() * 24) * 1.35;
       asteroidOrbitData[i * 5] = a;
       asteroidOrbitData[i * 5 + 1] = angle;
       asteroidOrbitData[i * 5 + 2] = speed;
@@ -1397,11 +1911,11 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
     kuiperBeltMesh.frustumCulled = false;
     kuiperOrbitData = new Float32Array(kCount * 5);
     for (let i = 0; i < kCount; i++) {
-      const a = 24800 + Math.random() * 4400;
+      const a = (24800 + Math.random() * 4400) * NASA_VISUAL_ORBIT_SCALE;
       const angle = Math.random() * Math.PI * 2;
-      const speed = 0.0022 * Math.pow(24800 / a, 1.5);
-      const yOff = (Math.random() - 0.5) * 650;
-      const scale = 14 + Math.random() * 34;
+      const speed = 0.0022 * Math.pow((24800 * NASA_VISUAL_ORBIT_SCALE) / a, 1.5);
+      const yOff = (Math.random() - 0.5) * 650 * NASA_VISUAL_ORBIT_SCALE;
+      const scale = (14 + Math.random() * 34) * 1.35;
       kuiperOrbitData[i * 5] = a;
       kuiperOrbitData[i * 5 + 1] = angle;
       kuiperOrbitData[i * 5 + 2] = speed;
@@ -2523,22 +3037,168 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
     };
   };
 
+  // =========================================================================
+  // SUPERNOVA REMNANTS — stars must leave matter behind, never vanish
+  // =========================================================================
+  const spawnSupernovaRemnant = (body: CosmicBody) => {
+    const group = new THREE.Group();
+    group.position.copy(body.pos);
+    group.name = `${body.id}_supernova_remnant`;
+    const coreR = Math.max(12, body.radius * 0.07);
+    const core = new THREE.Mesh(
+      new THREE.SphereGeometry(coreR, 24, 16),
+      new THREE.MeshBasicMaterial({ color: 0xf8fbff }),
+    );
+    const coreGlow = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: starFlareTex,
+        color: 0xbfe8ff,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    coreGlow.scale.setScalar(body.radius * 3.2);
+    const shell = new THREE.Mesh(
+      new THREE.SphereGeometry(body.radius * 0.9, 28, 18),
+      new THREE.MeshBasicMaterial({
+        color: 0x9bd7ff,
+        transparent: true,
+        opacity: 0.2,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        wireframe: true,
+      }),
+    );
+    const count = isSoftwareGl ? 520 : 1600;
+    const positions = new Float32Array(count * 3);
+    const velocities = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      const dir = new THREE.Vector3(
+        Math.random() * 2 - 1,
+        Math.random() * 2 - 1,
+        Math.random() * 2 - 1,
+      ).normalize();
+      const spread = body.radius * (0.12 + Math.random() * 0.22);
+      positions[i * 3] = dir.x * spread;
+      positions[i * 3 + 1] = dir.y * spread;
+      positions[i * 3 + 2] = dir.z * spread;
+      const speed = 90 + Math.random() * 340;
+      velocities[i * 3] = dir.x * speed;
+      velocities[i * 3 + 1] = dir.y * speed;
+      velocities[i * 3 + 2] = dir.z * speed;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const dust = new THREE.Points(
+      geo,
+      new THREE.PointsMaterial({
+        color: 0xdff4ff,
+        size: 9,
+        transparent: true,
+        opacity: 0.86,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        sizeAttenuation: true,
+      }),
+    );
+    group.add(core, coreGlow, shell, dust);
+    root.add(group);
+    supernovaRemnants.push({
+      group,
+      core,
+      coreGlow,
+      shell,
+      dust,
+      velocities,
+      coreGeomRadius: coreR,
+      life: 170,
+      maxLife: 170,
+    });
+    spawnShockRing(body.pos, body.radius * 6.5, 0xdff4ff, 2.8);
+  };
+
+  const ensureBaseOpacities = (body: CosmicBody) => {
+    if (body.baseOpacities) return body.baseOpacities;
+    const map = new Map<THREE.Material, number>();
+    body.group.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      const material = mesh.material as THREE.Material | THREE.Material[] | undefined;
+      if (!material) return;
+      const mats = Array.isArray(material) ? material : [material];
+      for (const m of mats) {
+        if (!map.has(m)) {
+          map.set(m, typeof (m as THREE.MeshBasicMaterial).opacity === 'number'
+            ? (m as THREE.MeshBasicMaterial).opacity
+            : 1);
+        }
+      }
+    });
+    body.baseOpacities = map;
+    return map;
+  };
+
+  const beginDissolve = (body: CosmicBody) => {
+    ensureBaseOpacities(body);
+    body.dissolve = 0;
+  };
+
   const shatterPlanet = (body: CosmicBody) => {
     if (!body.canDestroy || body.shattered) return;
     body.shattered = true;
     body.sliced = true;
     body.integrity = 0;
     shatteredIds.add(body.id);
-    body.group.visible = false;
-    spawnShockRing(body.pos, body.radius * 5.2, 0xff2b6a, 2.2);
-    spawnShockRing(body.pos, body.radius * 3.4, 0xfef08a, 1.5);
+    if (body.kind === 'star') {
+      releaseOrbitingChildren(body);
+      spawnSupernovaRemnant(body);
+    }
+    spawnCosmicExplosion(body);
+    const blastIsStar = body.kind === 'star';
+    const blastMaxRadius = blastIsStar ? 80000 : body.radius * 30;
+    const blastPower = blastIsStar ? 1.9 : 1.0;
+    // Immediate momentum transfer along the shock front. This is the physical
+    // impulse that visibly alters neighbouring orbits, independent of frame rate.
+    for (const other of bodies) {
+      if (other === body || other.shattered) continue;
+      const dx = other.pos.x - body.pos.x;
+      const dy = other.pos.y - body.pos.y;
+      const dz = other.pos.z - body.pos.z;
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist > blastMaxRadius || dist < 1e-3) continue;
+      const falloff = Math.max(0, 1 - dist / blastMaxRadius);
+      const massFactor = Math.max(0.3, Math.min(2.6, 26000 / Math.max(900, other.mass)));
+      const impulse = blastPower * 4200 * falloff * falloff * massFactor;
+      if (impulse < 1.2) continue;
+      other.vel.x += (dx / dist) * impulse;
+      other.vel.y += (dy / dist) * impulse * 0.7;
+      other.vel.z += (dz / dist) * impulse;
+      other.tkDetached = true;
+      if (other.orbitLine) other.orbitLine.visible = false;
+    }
+    blastWaves.push({
+      origin: body.pos.clone(),
+      radius: body.radius * 0.7,
+      previousRadius: 0,
+      maxRadius: blastMaxRadius,
+      speed: blastIsStar ? 15000 : Math.max(1800, body.radius * 5.2),
+      power: blastPower,
+      life: blastIsStar ? 5.2 : 3.6,
+      sourceId: body.id,
+    });
+    spawnShockRing(body.pos, body.radius * 6.4, 0xff2b6a, 2.5);
+    spawnShockRing(body.pos, body.radius * 4.1, 0xfef08a, 1.8);
+    spawnShockRing(body.pos, body.radius * 2.3, 0xffffff, 1.1);
+    beginDissolve(body);
     spawnPolygonChunks(
       body.pos,
       new THREE.Vector3(0, 1, 0),
-      isSoftwareGl ? 28 : 54,
+      isSoftwareGl ? 36 : 78,
       Math.max(3.2, body.radius * 0.13),
       body.baseColor,
-      78,
+      94,
     );
     onDestructionEvent?.({ kind: 'shatter', body, starDestroyed: body.kind === 'star' });
   };
@@ -2719,6 +3379,270 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
     root.add(group);
     spawnShockRing(pos, 75, 0xe879f9, 1.4);
     microHoles.push({ group, disk, pos: pos.clone(), mass: 9500, radius: 14, life: 28 });
+  };
+
+  const consumeWhiteHole = () => {
+    if (!whiteHole) return;
+    root.remove(whiteHole.group);
+    whiteHole.group.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (mesh.geometry) mesh.geometry.dispose();
+      const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
+      if (Array.isArray(mat)) {
+        for (const m of mat) m.dispose();
+      } else if (mat) {
+        mat.dispose();
+      }
+    });
+    whiteHole = null;
+  };
+
+  const spawnWhiteHole = (pos: THREE.Vector3) => {
+    consumeWhiteHole();
+    const group = new THREE.Group();
+    group.position.copy(pos);
+    group.name = 'violent_white_hole';
+
+    const core = new THREE.Mesh(
+      new THREE.SphereGeometry(112, 36, 24),
+      new THREE.MeshBasicMaterial({ color: 0xffffff }),
+    );
+    const halo = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: starFlareTex,
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.96,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    halo.scale.setScalar(2900);
+    group.add(core, halo);
+
+    const rings: THREE.Mesh[] = [];
+    const ringColors = [0xffffff, 0x7dd3fc, 0xfff1c2];
+    for (let i = 0; i < 3; i++) {
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(190 + i * 105, 11 - i * 2, 8, 72),
+        new THREE.MeshBasicMaterial({
+          color: ringColors[i],
+          transparent: true,
+          opacity: 0.9 - i * 0.16,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+      );
+      ring.rotation.set(Math.PI * 0.5 + i * 0.3, i * 0.7, i * 0.4);
+      group.add(ring);
+      rings.push(ring);
+    }
+
+    root.add(group);
+    whiteHole = {
+      group,
+      pos: pos.clone(),
+      radius: 260,
+      core,
+      halo,
+      rings,
+      spin: 0,
+    };
+    spawnShockRing(pos, 3200, 0xffffff, 3.4);
+    spawnShockRing(pos, 1800, 0x7dd3fc, 2.4);
+  };
+
+  const getWhiteHole = () =>
+    whiteHole ? { pos: whiteHole.pos.clone(), radius: whiteHole.radius } : null;
+
+  const spawnGalaxyAt = (pos: THREE.Vector3) => {
+    if (createdGalaxies.length >= 6) {
+      const old = createdGalaxies.shift();
+      if (old) {
+        root.remove(old.group);
+        old.group.traverse((obj) => {
+          const mesh = obj as THREE.Mesh;
+          if (mesh.geometry) mesh.geometry.dispose();
+          const mat = mesh.material as THREE.Material | undefined;
+          if (mat) mat.dispose();
+        });
+      }
+    }
+    const group = new THREE.Group();
+    group.position.copy(pos);
+    group.name = 'total_creation_galaxy';
+    const sprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: createdGalaxyTex,
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.94,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    sprite.scale.setScalar(7200);
+    const core = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: starFlareTex,
+        color: 0xfff4d6,
+        transparent: true,
+        opacity: 0.85,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    core.scale.setScalar(1400);
+    group.add(sprite, core);
+
+    // A sparse 3D halo of stars makes the galaxy feel volumetric, not a decal.
+    const count = isSoftwareGl ? 260 : 900;
+    const pts = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      const arm = i % 4;
+      const t = Math.pow(Math.random(), 0.55);
+      const a = (arm / 4) * Math.PI * 2 + t * 6.0;
+      const r = 120 + t * 3600;
+      pts[i * 3] = Math.cos(a) * r + (Math.random() - 0.5) * 260;
+      pts[i * 3 + 1] = (Math.random() - 0.5) * 420;
+      pts[i * 3 + 2] = Math.sin(a) * r * 0.55 + (Math.random() - 0.5) * 260;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pts, 3));
+    const dust = new THREE.Points(
+      geo,
+      new THREE.PointsMaterial({
+        color: 0xfff2d0,
+        size: 22,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        sizeAttenuation: true,
+      }),
+    );
+    group.add(dust);
+    root.add(group);
+    createdGalaxies.push({ group, spin: 0.045, life: Infinity, dust });
+    spawnShockRing(pos, 2600, 0xc084fc, 2.4);
+    spawnShockRing(pos, 1500, 0xffffff, 1.5);
+  };
+
+  const spawnPlanetAt = (pos: THREE.Vector3): CosmicBody | null => {
+    createdPlanetCounter += 1;
+    const body = addRockyOrPlanet({
+      id: `created_world_${createdPlanetCounter}`,
+      name: `CEL'S WORLD ${createdPlanetCounter}`,
+      subtitle: 'TOTAL CREATION · A BRAND-NEW WORLD',
+      kind: 'rocky',
+      isEarth: false,
+      canLand: false,
+      pos: [pos.x, pos.y, pos.z],
+      radius: 140,
+      mass: 5200,
+      spinRate: 0.06,
+      tex: cryoTex,
+      baseColorHex: 0x93c5fd,
+      canDestroy: true,
+      categoryTag: 'planet',
+    });
+    spawnShockRing(body.pos, 900, 0x7dd3fc, 1.8);
+    spawnShockRing(body.pos, 500, 0xffffff, 1.2);
+    return body;
+  };
+
+  const annihilateNearestBlackHole = (
+    origin: THREE.Vector3,
+    dir: THREE.Vector3,
+  ): string | null => {
+    let best: CosmicBody | null = null;
+    let bestScore = -Infinity;
+    for (const b of bodies) {
+      if (b.shattered || b.kind !== 'blackhole') continue;
+      const dx = b.pos.x - origin.x;
+      const dy = b.pos.y - origin.y;
+      const dz = b.pos.z - origin.z;
+      const dist = Math.hypot(dx, dy, dz) || 1;
+      const dot = (dx * dir.x + dy * dir.y + dz * dir.z) / dist;
+      if (dot < 0.05) continue;
+      const score = dot * 100000 - dist;
+      if (score > bestScore) {
+        bestScore = score;
+        best = b;
+      }
+    }
+    if (!best) return null;
+    best.shattered = true;
+    best.sliced = true;
+    best.integrity = 0;
+    beginDissolve(best);
+    if (best.orbitLine) best.orbitLine.visible = false;
+    shatteredIds.add(best.id);
+    spawnShockRing(best.pos, best.radius * 5.2, 0xffffff, 3.2);
+    spawnShockRing(best.pos, best.radius * 3.1, 0x7dd3fc, 2.2);
+    spawnShockRing(best.pos, best.radius * 1.8, 0xc084fc, 1.4);
+    spawnPolygonChunks(
+      best.pos,
+      new THREE.Vector3(0, 1, 0),
+      isSoftwareGl ? 12 : 26,
+      Math.max(6, best.radius * 0.08),
+      new THREE.Color(0x9b7bd4),
+      74,
+    );
+    return best.name;
+  };
+
+  const realityObliterate = (
+    origin: THREE.Vector3,
+    isDarkCel: boolean,
+  ): { destroyed: number; names: string[] } => {
+    let destroyed = 0;
+    const names: string[] = [];
+    for (const b of bodies) {
+      if (b.shattered) continue;
+      b.shattered = true;
+      b.sliced = true;
+      b.integrity = 0;
+      shatteredIds.add(b.id);
+      beginDissolve(b);
+      destroyed += 1;
+      names.push(b.name);
+      if (b.orbitLine) b.orbitLine.visible = false;
+      if (b.kind === 'star') spawnSupernovaRemnant(b);
+      if (b.kind === 'blackhole') {
+        spawnShockRing(b.pos, b.radius * 6.4, 0xffffff, 3.0);
+        spawnShockRing(b.pos, b.radius * 4.2, 0x7dd3fc, 2.1);
+        spawnShockRing(b.pos, b.radius * 2.3, 0xc084fc, 1.4);
+      } else if (destroyed <= 24) {
+        spawnCosmicExplosion(b);
+        spawnShockRing(b.pos, b.radius * 5.2, isDarkCel ? 0xff1e56 : 0xff2b6a, 2.2);
+        spawnShockRing(b.pos, b.radius * 3.1, 0xfef08a, 1.4);
+        spawnPolygonChunks(
+          b.pos,
+          new THREE.Vector3(0, 1, 0),
+          isSoftwareGl ? 8 : 18,
+          Math.max(3, b.radius * 0.11),
+          b.baseColor,
+          92,
+        );
+      }
+    }
+    for (const mh of microHoles) root.remove(mh.group);
+    microHoles.length = 0;
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      spawnShockRing(
+        new THREE.Vector3(
+          origin.x + Math.cos(a) * 900,
+          origin.y + (i % 3) * 180,
+          origin.z + Math.sin(a) * 900,
+        ),
+        4200,
+        i % 2 === 0 ? 0xffffff : 0xff2b6a,
+        2.8,
+      );
+    }
+    return { destroyed, names };
   };
 
   const triggerCosmicNova = (origin: THREE.Vector3, isDarkCel: boolean): string => {
@@ -2992,6 +3916,27 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
     rogueMoons.length = 0;
     for (const h of microHoles) root.remove(h.group);
     microHoles.length = 0;
+    for (const rem of supernovaRemnants) {
+      root.remove(rem.group);
+      rem.group.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (mesh.geometry) mesh.geometry.dispose();
+        const mat = mesh.material as THREE.Material | undefined;
+        if (mat) mat.dispose();
+      });
+    }
+    supernovaRemnants.length = 0;
+    consumeWhiteHole();
+    for (const g of createdGalaxies) {
+      root.remove(g.group);
+      g.group.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (mesh.geometry) mesh.geometry.dispose();
+        const mat = mesh.material as THREE.Material | undefined;
+        if (mat) mat.dispose();
+      });
+    }
+    createdGalaxies.length = 0;
     buildAllBodies();
   };
 
@@ -3099,7 +4044,12 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
       nearestBody,
       surfaceAltitude: bestAlt,
       surfaceNormal: _surfNorm.clone(),
-      onSurface: nearestBody !== null && !nearestBody.sliced && nearestBody.kind !== 'blackhole' && bestAlt <= 2.4,
+      onSurface:
+        nearestBody !== null &&
+        !nearestBody.sliced &&
+        nearestBody.kind !== 'blackhole' &&
+        nearestBody.kind !== 'gas' &&
+        bestAlt <= 2.4,
       enteredEarthAtmosphere,
       pulledIntoBlackHole,
       enteredSingularityHorizon,
@@ -3230,7 +4180,7 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
           bestPulsarProx = Math.max(bestPulsarProx, 1 - Math.max(0, dist) / reach);
         }
       } else {
-        const reach = b.radius * 2.4 + 420;
+        const reach = b.radius * 3.4 + 1100;
         if (dist < reach) {
           bestStarHeat = Math.max(bestStarHeat, 1 - Math.max(0, dist) / reach);
         }
@@ -3252,11 +4202,11 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
       return {
         fisheyeStrength: 0,
         hazeColorHex: '#fb923c',
-        hazeDensity: 0.14 * bestStarHeat,
-        heatShimmer: 0.34 * bestStarHeat,
-        chromaticAberration: 0.1 * bestStarHeat,
+        hazeDensity: 0.22 * bestStarHeat,
+        heatShimmer: 0.56 * bestStarHeat,
+        chromaticAberration: 0.16 * bestStarHeat,
         pulsarStrobeHz: 0,
-        sunExposureBoost: 0.28 * bestStarHeat,
+        sunExposureBoost: 0.36 * bestStarHeat,
       };
     }
     return null;
@@ -3314,9 +4264,16 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
       id: 'asteroid_belt',
       name: 'MAIN ASTEROID BELT',
       category: 'belt',
-      distance: Math.max(0, Math.round(Math.abs(Math.hypot(playerPos.x, playerPos.z) - 7100))),
-      x: 7100,
-      y: 260,
+      distance: Math.max(
+        0,
+        Math.round(
+          Math.abs(
+            Math.hypot(playerPos.x, playerPos.z) - 7100 * NASA_VISUAL_ORBIT_SCALE,
+          ),
+        ),
+      ),
+      x: 7100 * NASA_VISUAL_ORBIT_SCALE,
+      y: 260 * NASA_VISUAL_ORBIT_SCALE,
       z: 0,
     });
     const nearestStars = interactiveStars
@@ -3338,7 +4295,11 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
 
   const getWaypointPosition = (id: string): THREE.Vector3 | null => {
     if (id === 'asteroid_belt') {
-      return new THREE.Vector3(7100, 180, 0);
+      return new THREE.Vector3(
+        7100 * NASA_VISUAL_ORBIT_SCALE,
+        180 * NASA_VISUAL_ORBIT_SCALE,
+        0,
+      );
     }
     const b = getBodyById(id);
     if (b) {
@@ -3420,6 +4381,9 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
 
   const telekinesisHoldBody = (body: CosmicBody, targetWorld: THREE.Vector3, dt: number) => {
     if (body.shattered) return;
+    if (body.kind === 'star' && !body.tkDetached) {
+      releaseOrbitingChildren(body);
+    }
     body.tkDetached = true;
     if (body.orbitLine) body.orbitLine.visible = false;
     const pullRate = 1 - Math.exp(-5.5 * Math.max(0.001, dt));
@@ -3452,7 +4416,44 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
     // 1. Advance Keplerian orbits + Sodium frustum/distance visibility + spin + terminator direction
     const maxVisDistSq = maxViewDistance * maxViewDistance;
     for (const b of bodies) {
+      // Ghostly dissolution: destroyed bodies fade out over 0.75s instead of
+      // blinking away under the explosion.
+      if (b.dissolve >= 0) {
+        b.dissolve += dt;
+        const fadeK = Math.max(0, 1 - b.dissolve / 0.75);
+        if (b.baseOpacities) {
+          for (const [mat, base] of b.baseOpacities) {
+            const fadeMat = mat as THREE.MeshBasicMaterial;
+            fadeMat.transparent = true;
+            fadeMat.opacity = base * fadeK;
+          }
+        }
+        if (b.mesh && b.mesh.material instanceof THREE.ShaderMaterial) {
+          const uo = b.mesh.material.uniforms.uOpacity;
+          if (uo) uo.value = fadeK;
+        }
+        if (fadeK <= 0) {
+          b.group.visible = false;
+          b.dissolve = -1;
+        }
+        continue;
+      }
       if (b.shattered) continue;
+
+      // Ghostly materialization: every body fades in instead of popping into
+      // existence when a sector, exoplanet or Total Creation world is spawned.
+      b.reveal = Math.min(1, b.reveal + dt * 1.55);
+      if (b.reveal < 1 && b.baseOpacities) {
+        for (const [mat, base] of b.baseOpacities) {
+          const fadeMat = mat as THREE.MeshBasicMaterial;
+          fadeMat.transparent = true;
+          fadeMat.opacity = base * b.reveal;
+        }
+      }
+      if (b.mesh && b.mesh.material instanceof THREE.ShaderMaterial) {
+        const uo = b.mesh.material.uniforms.uOpacity;
+        if (uo) uo.value = b.reveal;
+      }
 
       if (b.orbitA > 0 && !b.tkDetached) {
         b.orbitAngle += b.orbitSpeed * dt;
@@ -3490,12 +4491,61 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
         );
         const pulse = 1 + Math.sin(elapsed * 2.1 + b.pos.x * 0.001) * 0.035;
         b.flareSprite.scale.setScalar(flare.spriteScale * pulse);
-        (b.flareSprite.material as THREE.SpriteMaterial).opacity = flare.opacity;
+        (b.flareSprite.material as THREE.SpriteMaterial).opacity = flare.opacity * b.reveal;
+        if (b.farGlowSprite) {
+          const farRatio = Math.min(1, starDist / Math.max(1, b.radius * 9));
+          b.farGlowSprite.scale.setScalar(flare.spriteScale * (1.5 + farRatio * 1.15) * pulse);
+          (b.farGlowSprite.material as THREE.SpriteMaterial).opacity =
+            Math.min(0.96, 0.24 + farRatio * 0.68) * b.reveal;
+          if (playerPos) {
+            b.farGlowSprite.position
+              .copy(playerPos)
+              .sub(b.pos)
+              .normalize()
+              .multiplyScalar(b.radius * 1.06);
+          }
+        }
       }
 
       if (isVisible || distSq < 8000 * 8000) {
         if (b.gasTimeUniform) {
           b.gasTimeUniform.value = elapsed;
+        }
+        if (b.kind === 'blackhole' && b.blackHoleHalo) {
+          const haloMat = b.blackHoleHalo.material as THREE.SpriteMaterial;
+          haloMat.rotation = elapsed * 0.08;
+          haloMat.opacity = (0.54 + Math.sin(elapsed * 1.6 + b.pos.x * 0.001) * 0.06) * b.reveal;
+          const pulse = 1 + Math.sin(elapsed * 0.75 + b.pos.z * 0.001) * 0.025;
+          b.blackHoleHalo.scale.setScalar(b.radius * 3.4 * pulse);
+        }
+        if (b.kind === 'gas' && b.gasShellMaterial) {
+          const playerDist = playerPos ? playerPos.distanceTo(b.pos) : b.radius * 4;
+          const insideShell = playerDist < b.radius * 1.04;
+          const targetOpacity = (insideShell ? 0.12 : 1.0) * b.reveal;
+          const shell = b.gasShellMaterial.uniforms.uShellOpacity;
+          shell.value += (targetOpacity - shell.value) * Math.min(1, dt * 2.8);
+          if (b.cloudShell) {
+            const inCloudDeck = playerDist < b.radius * 1.34;
+            b.cloudShell.visible = inCloudDeck;
+            if (inCloudDeck) {
+              b.cloudShell.rotation.y += dt * 0.055;
+              b.cloudShell.rotation.z = Math.sin(elapsed * 0.13) * 0.035;
+              const cloudDepth = THREE.MathUtils.clamp(
+                (b.radius * 1.34 - playerDist) / Math.max(1, b.radius * 0.48),
+                0,
+                1,
+              );
+              (b.cloudShell.material as THREE.MeshBasicMaterial).opacity =
+                0.26 + cloudDepth * 0.46;
+            }
+          }
+          if (b.coreMesh) {
+            b.coreMesh.rotation.y += dt * 0.18;
+            const pulse = 1 + Math.sin(elapsed * 3.4 + b.pos.x * 0.001) * 0.045;
+            b.coreMesh.scale.setScalar(pulse);
+            (b.coreMesh.material as THREE.MeshBasicMaterial).opacity =
+              (insideShell ? 0.52 : 0.16) * b.reveal;
+          }
         }
         if (b.starDirUniform) {
           getHostStarPos(b, _hostStarTmp);
@@ -3660,6 +4710,63 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
       }
     }
 
+    // 4.5 Total Creation galaxies and the violent white hole forged by
+    // colliding a hypermassive black hole with another singularity.
+    if (whiteHole) {
+      whiteHole.spin += dt;
+      const pulse = 1 + Math.sin(elapsed * 3.4) * 0.06;
+      whiteHole.core.scale.setScalar(pulse);
+      whiteHole.halo.scale.setScalar(2700 + Math.sin(elapsed * 2.1) * 240);
+      (whiteHole.halo.material as THREE.SpriteMaterial).opacity =
+        0.84 + Math.sin(elapsed * 4.4) * 0.1;
+      for (let i = 0; i < whiteHole.rings.length; i++) {
+        const ring = whiteHole.rings[i];
+        ring.rotation.x += dt * (0.7 + i * 0.22);
+        ring.rotation.y += dt * (0.4 + i * 0.17);
+        ring.rotation.z += dt * (0.26 + i * 0.11);
+        ring.scale.setScalar(1 + Math.sin(elapsed * 1.8 + i) * 0.09);
+      }
+    }
+    for (const g of createdGalaxies) {
+      g.group.rotation.z += g.spin * dt;
+      g.dust.rotation.y += dt * 0.09;
+      g.dust.rotation.x += dt * 0.03;
+    }
+
+    // 4.6 Persistent supernova remnants: expanding glowing ejecta + dense core,
+    // so a destroyed star leaves matter behind instead of blinking out of reality.
+    for (let i = supernovaRemnants.length - 1; i >= 0; i--) {
+      const rem = supernovaRemnants[i];
+      rem.life -= dt;
+      const age = 1 - Math.max(0, rem.life) / Math.max(1, rem.maxLife);
+      const posAttr = rem.dust.geometry.attributes.position as THREE.BufferAttribute;
+      const arr = posAttr.array as Float32Array;
+      for (let p = 0; p < arr.length; p += 3) {
+        arr[p] += rem.velocities[p] * dt;
+        arr[p + 1] += rem.velocities[p + 1] * dt;
+        arr[p + 2] += rem.velocities[p + 2] * dt;
+      }
+      posAttr.needsUpdate = true;
+      rem.shell.scale.setScalar(1 + age * 4.4);
+      (rem.shell.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.26 * (1 - age * 0.8));
+      (rem.dust.material as THREE.PointsMaterial).opacity = Math.max(0, 0.82 * (1 - age * 0.72));
+      rem.core.rotation.y += dt * 1.5;
+      const pulse = 1 + Math.sin(elapsed * 4.1) * 0.08;
+      rem.core.scale.setScalar(pulse);
+      rem.coreGlow.scale.setScalar(rem.coreGeomRadius * 46 * pulse);
+      (rem.coreGlow.material as THREE.SpriteMaterial).opacity = Math.max(0.2, 0.9 - age * 0.5);
+      if (rem.life <= 0) {
+        root.remove(rem.group);
+        rem.group.traverse((obj) => {
+          const mesh = obj as THREE.Mesh;
+          if (mesh.geometry) mesh.geometry.dispose();
+          const mat = mesh.material as THREE.Material | undefined;
+          if (mat) mat.dispose();
+        });
+        supernovaRemnants.splice(i, 1);
+      }
+    }
+
     // 5. Micro-Singularities, Rogue Planetoids, Debris & Shockwaves
     for (let i = microHoles.length - 1; i >= 0; i--) {
       const mh = microHoles[i];
@@ -3763,6 +4870,64 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
         shockRings.splice(i, 1);
       }
     }
+
+    // Multistage planet shatter: blinding photosphere flash, molten fracture shell,
+    // pre-rendered fireball puffs, then shockwave/debris.
+    for (let i = explosionFlashes.length - 1; i >= 0; i--) {
+      const fx = explosionFlashes[i];
+      fx.life -= dt;
+      const u = 1 - Math.max(0, fx.life / fx.maxLife);
+      const flashFade = Math.pow(Math.max(0, 1 - u * 1.75), 2.2);
+      (fx.flash.material as THREE.SpriteMaterial).opacity = flashFade;
+      fx.flash.scale.multiplyScalar(1 + dt * (1.1 + u * 1.6));
+      const shellMat = fx.shell.material as THREE.ShaderMaterial;
+      shellMat.uniforms.uTime.value += dt;
+      shellMat.uniforms.uProgress.value = u;
+      fx.shell.scale.setScalar(0.9 + u * 1.32);
+      fx.shell.rotation.x += dt * 0.32;
+      fx.shell.rotation.y += dt * 0.46;
+      fx.fireSprites.forEach((fire, si) => {
+        const mat = fire.material as THREE.SpriteMaterial;
+        mat.opacity = Math.max(0, Math.pow(1 - u, 1.25)) * (0.92 - si * 0.1);
+        fire.scale.multiplyScalar(1 + dt * (1.8 - si * 0.18));
+        fire.material.rotation += dt * (0.18 + si * 0.11);
+      });
+      if (fx.life <= 0) {
+        root.remove(fx.group);
+        fx.shell.geometry.dispose();
+        (fx.shell.material as THREE.Material).dispose();
+        (fx.flash.material as THREE.Material).dispose();
+        fx.fireSprites.forEach((fire) => (fire.material as THREE.Material).dispose());
+        explosionFlashes.splice(i, 1);
+      }
+    }
+
+    // Expanding physical shockwaves: hit each body once as the radius crosses it,
+    // then impart a mass-scaled radial impulse so orbits visibly change.
+    for (let wi = blastWaves.length - 1; wi >= 0; wi--) {
+      const wave = blastWaves[wi];
+      wave.life -= dt;
+      wave.previousRadius = wave.radius;
+      wave.radius = Math.min(wave.maxRadius, wave.radius + wave.speed * dt);
+      for (const b of bodies) {
+        if (b.shattered || b.tkDetached || b.id === wave.sourceId) continue;
+        const dist = b.pos.distanceTo(wave.origin);
+        if (dist < wave.previousRadius || dist > wave.radius) continue;
+        const falloff = Math.max(0, 1 - dist / Math.max(1, wave.maxRadius));
+        const massFactor = Math.max(0.35, Math.min(2.4, 26000 / Math.max(1200, b.mass)));
+        const impulse = wave.power * 3400 * falloff * falloff * massFactor;
+        if (impulse < 1.5) continue;
+        const dir = _csV1.copy(b.pos).sub(wave.origin);
+        if (dir.lengthSq() < 1e-4) dir.set(1, 0, 0);
+        dir.normalize();
+        b.vel.addScaledVector(dir, impulse);
+        b.tkDetached = true;
+        if (b.orbitLine) b.orbitLine.visible = false;
+      }
+      if (wave.life <= 0 || wave.radius >= wave.maxRadius) {
+        blastWaves.splice(wi, 1);
+      }
+    }
   };
 
   return {
@@ -3801,6 +4966,13 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
     slicePlanetInHalf,
     shatterPlanet,
     spawnMicroBlackHole,
+    spawnWhiteHole,
+    getWhiteHole,
+    consumeWhiteHole,
+    spawnGalaxyAt,
+    spawnPlanetAt,
+    annihilateNearestBlackHole,
+    realityObliterate,
     triggerCosmicNova,
     launchRogueMoon,
     telekinesisHoldBody,
@@ -3816,11 +4988,21 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
           for (const m of b.ownedMaterials) m.dispose();
         }
       }
+      for (const rem of supernovaRemnants) {
+        rem.group.traverse((obj) => {
+          const mesh = obj as THREE.Mesh;
+          if (mesh.geometry) mesh.geometry.dispose();
+          const mat = mesh.material as THREE.Material | undefined;
+          if (mat) mat.dispose();
+        });
+      }
+      supernovaRemnants.length = 0;
       for (const is of interactiveStars) {
         (is.mesh.material as THREE.Material).dispose();
         if (is.flareSprite) (is.flareSprite.material as THREE.Material).dispose();
       }
       starFlareTex.dispose();
+      createdGalaxyTex.dispose();
       moltenCoreTex.dispose();
       saturnRingTex.dispose();
       uranusRingTex.dispose();

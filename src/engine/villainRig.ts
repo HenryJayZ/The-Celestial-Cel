@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { HeroAnimState } from '../game/types';
+import { CelestialForm, HeroAnimState } from '../game/types';
 import { clampCapeLocalVertex } from '../game/worldMath';
 import { CityTextures } from './textures';
 import { Scratch } from './scratch';
@@ -20,7 +20,9 @@ export interface VillainRig {
   webLine: THREE.Line;
   laserActive: boolean;
   darkCelActive: boolean;
+  celestialForm: CelestialForm;
   setDarkCelMode: (enabled: boolean) => void;
+  setCelestialForm: (form: CelestialForm) => void;
   setSingularityTransform: (amount: number, time?: number) => void;
   setAbsorptionFx: (progress: number, sourcePos?: THREE.Vector3) => void;
   setLaserBeams: (active: boolean, targetPoint: THREE.Vector3, intensity: number) => void;
@@ -1099,39 +1101,342 @@ export function createVillainRig(
   absorbOrb.visible = false;
   scene.add(absorbOrb);
 
-  const setDarkCelMode = (enabled: boolean) => {
-    darkCelState = enabled;
-    darkAuraGroup.visible = enabled;
-    if (enabled) {
-      suitMat.color.setHex(0x160926);
-      suitMat.emissive.setHex(0x4c0519);
-      suitMat.emissiveIntensity = 0.55;
-      suitMat.metalness = 0.55;
-      suitMat.roughness = 0.24;
-      deepPlumMat.color.setHex(0x07030e);
-      deepPlumMat.emissive.setHex(0x2e0522);
-      deepPlumMat.emissiveIntensity = 0.45;
-      pearlWhiteMat.color.setHex(0xfce7f3);
-      pearlWhiteMat.emissive.setHex(0x9d174d);
-      pearlWhiteMat.emissiveIntensity = 0.35;
-      amethystGlowMat.color.setHex(0xff80b5);
-      amethystGlowMat.emissive.setHex(0xff1e56);
-      amethystGlowMat.emissiveIntensity = 3.6;
-      capeMat.color.setHex(0x140318);
-      capeMat.emissive.setHex(0xbe123c);
-      capeMat.emissiveIntensity = 0.75;
-      (leftLeg.flame.material as THREE.MeshBasicMaterial).color.setHex(0xff1e56);
-      (rightLeg.flame.material as THREE.MeshBasicMaterial).color.setHex(0xff1e56);
-      beamOuterMat.color.setHex(0xff0a4b);
-      (superOuterSphere.material as THREE.MeshBasicMaterial).color.setHex(0xff1e56);
-      (superBeamMid.material as THREE.MeshBasicMaterial).color.setHex(0xff1e56);
-      (superBeamOuter.material as THREE.MeshBasicMaterial).color.setHex(0x9333ea);
-      (superImpactDome.material as THREE.MeshBasicMaterial).color.setHex(0xff2b6a);
-      if (!laserActiveState && !superLaserActiveState) {
-        eyeMat.color.setHex(0xffc2d4);
-        eyeMat.emissive.setHex(0xff1e4d);
-        eyeMat.emissiveIntensity = 4.5;
-      }
+  // =========================================================================
+  // 8B. SHADOW CEL MIRROR HALO + DARK CEL OBSIDIAN KNIGHT COSTUME
+  //     Shadow Cel: black-violet mirror suit, crimson/violet seams, silver
+  //     accents and a corrupted halo. Dark Cel: a completely separate sharp
+  //     obsidian plate silhouette with horns, pauldrons, gauntlets, greaves
+  //     and tattered black ribbons — never a palette swap of the hero suit.
+  // =========================================================================
+  const shadowAuraGroup = new THREE.Group();
+  const shadowHaloMat = new THREE.MeshBasicMaterial({
+    color: 0xe879f9,
+    transparent: true,
+    opacity: 0.82,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const shadowArc1 = new THREE.Mesh(new THREE.TorusGeometry(0.33, 0.021, 8, 20, Math.PI * 1.15), shadowHaloMat);
+  shadowArc1.position.set(0, 1.95, -0.05);
+  shadowArc1.rotation.set(Math.PI * 0.42, 0.3, 0.5);
+  const shadowArc2 = new THREE.Mesh(new THREE.TorusGeometry(0.4, 0.014, 8, 20, Math.PI * 1.35), shadowHaloMat);
+  shadowArc2.position.set(0, 1.99, -0.05);
+  shadowArc2.rotation.set(Math.PI * 0.48, -0.4, -0.9);
+  const shadowRing = new THREE.Mesh(
+    new THREE.TorusGeometry(1.02, 0.02, 8, 40),
+    new THREE.MeshBasicMaterial({
+      color: 0x8b5cf6,
+      transparent: true,
+      opacity: 0.5,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  shadowRing.position.set(0, 1.12, 0);
+  shadowRing.rotation.x = 0.5;
+  const shadowShardMat = new THREE.MeshStandardMaterial({
+    color: 0xe5e7ef,
+    emissive: 0x6d28d9,
+    emissiveIntensity: 1.1,
+    metalness: 1,
+    roughness: 0.08,
+  });
+  const shadowShards: THREE.Mesh[] = [];
+  for (let i = 0; i < 5; i++) {
+    const shard = new THREE.Mesh(new THREE.OctahedronGeometry(0.045, 0), shadowShardMat);
+    shadowShards.push(shard);
+    shadowAuraGroup.add(shard);
+  }
+  shadowAuraGroup.add(shadowArc1, shadowArc2, shadowRing);
+  shadowAuraGroup.visible = false;
+  root.add(shadowAuraGroup);
+
+  const obsidianMat = new THREE.MeshStandardMaterial({
+    color: 0x050506,
+    roughness: 0.34,
+    metalness: 0.92,
+  });
+  const obsidianEdgeMat = new THREE.MeshStandardMaterial({
+    color: 0x0b0509,
+    emissive: 0x2a0308,
+    emissiveIntensity: 0.55,
+    roughness: 0.3,
+    metalness: 0.96,
+  });
+  const bloodVisorMat = new THREE.MeshStandardMaterial({
+    color: 0x2a0208,
+    emissive: 0x7f1d1d,
+    emissiveIntensity: 1.7,
+    roughness: 0.2,
+    metalness: 0.5,
+  });
+  const tatterMat = new THREE.MeshStandardMaterial({
+    color: 0x030303,
+    emissive: 0x1a0000,
+    emissiveIntensity: 0.28,
+    roughness: 0.82,
+    metalness: 0.08,
+    side: THREE.DoubleSide,
+  });
+
+  const knightParts: THREE.Object3D[] = [];
+
+  const knightTorso = new THREE.Group();
+  pelvis.add(knightTorso);
+  knightParts.push(knightTorso);
+
+  // Angular breastplate with a razor sternum ridge
+  const plateShape = new THREE.Shape();
+  plateShape.moveTo(0, 0.27);
+  plateShape.lineTo(0.205, 0.185);
+  plateShape.lineTo(0.235, 0.02);
+  plateShape.lineTo(0.16, -0.225);
+  plateShape.lineTo(0, -0.17);
+  plateShape.lineTo(-0.16, -0.225);
+  plateShape.lineTo(-0.235, 0.02);
+  plateShape.lineTo(-0.205, 0.185);
+  plateShape.closePath();
+  const plateGeo = new THREE.ExtrudeGeometry(plateShape, {
+    depth: 0.055,
+    bevelEnabled: true,
+    bevelThickness: 0.018,
+    bevelSize: 0.012,
+    bevelSegments: 1,
+  });
+  plateGeo.translate(0, 0.39, 0.095);
+  knightTorso.add(new THREE.Mesh(plateGeo, obsidianMat));
+
+  const sternum = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.22, 4), obsidianEdgeMat);
+  sternum.position.set(0, 0.36, 0.19);
+  sternum.rotation.x = Math.PI;
+  knightTorso.add(sternum);
+
+  // Segmented abdominal ridges
+  for (let i = 0; i < 3; i++) {
+    const ridge = new THREE.Mesh(new THREE.BoxGeometry(0.26 - i * 0.035, 0.045, 0.045), obsidianEdgeMat);
+    ridge.position.set(0, 0.19 - i * 0.055, 0.15);
+    ridge.rotation.x = -0.12;
+    knightTorso.add(ridge);
+  }
+
+  // High-backed spiked collar
+  for (const side of [-1, 1] as const) {
+    const collarSpike = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.42, 4), obsidianMat);
+    collarSpike.position.set(side * 0.15, 0.64, -0.05);
+    collarSpike.rotation.set(-0.28, 0, side * 0.42);
+    knightTorso.add(collarSpike);
+  }
+
+  // Massive angular pauldrons with outward spikes (distinct silhouette)
+  for (const side of [-1, 1] as const) {
+    const pauldron = new THREE.Group();
+    pauldron.position.set(side * 0.255, 0.535, 0);
+    const shell = new THREE.Mesh(new THREE.ConeGeometry(0.185, 0.24, 4), obsidianMat);
+    shell.rotation.set(Math.PI, 0, side * 0.32);
+    shell.position.y = 0.055;
+    shell.scale.set(1.25, 1, 1.55);
+    const rim = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.09, 0.24), obsidianEdgeMat);
+    rim.position.set(side * 0.055, -0.035, 0);
+    rim.rotation.z = side * 0.24;
+    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.052, 0.34, 4), obsidianEdgeMat);
+    spike.position.set(side * 0.18, 0.14, -0.02);
+    spike.rotation.z = side * -1.02;
+    pauldron.add(shell, rim, spike);
+    knightTorso.add(pauldron);
+  }
+
+  // Three jagged back-mantle blades
+  for (let i = -1; i <= 1; i++) {
+    const blade = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.46, 4), obsidianEdgeMat);
+    blade.position.set(i * 0.14, 0.58, -0.12);
+    blade.rotation.set(-0.55, 0, i * 0.22);
+    knightTorso.add(blade);
+  }
+
+  // Tattered black ribbon-cape (5 jagged panels)
+  for (let i = -2; i <= 2; i++) {
+    const w = 0.22 - Math.abs(i) * 0.025;
+    const len = 1.12 - Math.abs(i) * 0.1;
+    const shape = new THREE.Shape();
+    shape.moveTo(-w / 2, 0);
+    shape.lineTo(w / 2, 0);
+    shape.lineTo(w * 0.42, -len * 0.52);
+    shape.lineTo(w * 0.2, -len);
+    shape.lineTo(0, -len * 0.72);
+    shape.lineTo(-w * 0.28, -len * 0.94);
+    shape.lineTo(-w / 2, -len * 0.5);
+    shape.closePath();
+    const panel = new THREE.Mesh(new THREE.ShapeGeometry(shape), tatterMat);
+    panel.position.set(i * 0.075, 0.58, -0.19 - Math.abs(i) * 0.02);
+    panel.rotation.set(-0.12, i * 0.08, 0);
+    knightTorso.add(panel);
+  }
+
+  // Obsidian gauntlets + wrist blades on each forearm
+  for (const side of [-1, 1] as const) {
+    const arm = side === -1 ? leftArm : rightArm;
+    const gauntlet = new THREE.Group();
+    const sleeve = new THREE.Mesh(new THREE.ConeGeometry(0.095, 0.31, 4), obsidianMat);
+    sleeve.position.y = -0.115;
+    sleeve.rotation.x = Math.PI;
+    sleeve.scale.set(1.2, 1, 1.1);
+    const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.062, 0.014, 6, 12), obsidianEdgeMat);
+    cuff.rotation.x = Math.PI / 2;
+    cuff.position.y = -0.23;
+    const wristBlade = new THREE.Mesh(new THREE.ConeGeometry(0.028, 0.2, 4), obsidianEdgeMat);
+    wristBlade.position.set(side * 0.055, -0.245, 0.03);
+    wristBlade.rotation.z = side * -0.9;
+    gauntlet.add(sleeve, cuff, wristBlade);
+    arm.elbow.add(gauntlet);
+    knightParts.push(gauntlet);
+  }
+
+  // Obsidian greaves + knee spikes
+  for (const side of [-1, 1] as const) {
+    const leg = side === -1 ? leftLeg : rightLeg;
+    const greave = new THREE.Group();
+    const shin = new THREE.Mesh(new THREE.ConeGeometry(0.105, 0.36, 4), obsidianMat);
+    shin.position.y = -0.155;
+    shin.rotation.x = Math.PI;
+    shin.scale.set(1.05, 1, 1.15);
+    const kneeSpike = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.18, 4), obsidianEdgeMat);
+    kneeSpike.position.set(0, -0.02, 0.13);
+    kneeSpike.rotation.x = Math.PI * 0.5;
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.078, 0.013, 6, 12), obsidianEdgeMat);
+    rim.rotation.x = Math.PI / 2;
+    rim.position.y = -0.28;
+    greave.add(shin, kneeSpike, rim);
+    leg.knee.add(greave);
+    knightParts.push(greave);
+  }
+
+  // Helmet: angular obsidian faceplate, dim blood-red visor slit, twin horns
+  const knightHelmet = new THREE.Group();
+  headGroup.add(knightHelmet);
+  knightParts.push(knightHelmet);
+  const helmShell = new THREE.Mesh(new THREE.SphereGeometry(0.168, 16, 12), obsidianMat);
+  helmShell.position.set(0, 0.168, -0.005);
+  helmShell.scale.set(0.98, 1.16, 1.04);
+  const helmFace = new THREE.Mesh(new THREE.BoxGeometry(0.205, 0.19, 0.09), obsidianMat);
+  helmFace.position.set(0, 0.148, 0.085);
+  const helmJaw = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.16, 4), obsidianMat);
+  helmJaw.position.set(0, 0.045, 0.06);
+  helmJaw.rotation.x = Math.PI;
+  const visorSlit = new THREE.Mesh(new THREE.BoxGeometry(0.175, 0.021, 0.035), bloodVisorMat);
+  visorSlit.position.set(0, 0.162, 0.135);
+  const visorBridge = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.055, 0.03), obsidianEdgeMat);
+  visorBridge.position.set(0, 0.15, 0.14);
+  knightHelmet.add(helmShell, helmFace, helmJaw, visorSlit, visorBridge);
+  for (const side of [-1, 1] as const) {
+    const horn = new THREE.Mesh(new THREE.ConeGeometry(0.036, 0.32, 5), obsidianEdgeMat);
+    horn.position.set(side * 0.095, 0.33, -0.01);
+    horn.rotation.set(-0.22, 0, side * -0.38);
+    knightHelmet.add(horn);
+  }
+  for (let i = -1; i <= 1; i++) {
+    const crown = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.12 + Math.abs(i) * -0.02, 4), obsidianEdgeMat);
+    crown.position.set(i * 0.055, 0.36, -0.05);
+    crown.rotation.z = i * 0.18;
+    knightHelmet.add(crown);
+  }
+
+  let celestialFormState: CelestialForm = 'base';
+  let shadowCelState = false;
+
+  const applyIdleEyePalette = () => {
+    if (laserActiveState || superLaserActiveState) return;
+    if (celestialFormState === 'dark') {
+      // Dim blood-red visor glow — no bright hero white/pink.
+      eyeMat.color.setHex(0xff5c72);
+      eyeMat.emissive.setHex(0x7f1d1d);
+      eyeMat.emissiveIntensity = 1.9;
+    } else if (celestialFormState === 'shadow') {
+      eyeMat.color.setHex(0xffd6e0);
+      eyeMat.emissive.setHex(0xd946ef);
+      eyeMat.emissiveIntensity = 4.2;
+    } else {
+      eyeMat.color.setHex(0xe9d5ff);
+      eyeMat.emissive.setHex(0xc084fc);
+      eyeMat.emissiveIntensity = 2.2;
+    }
+  };
+
+  const setCelestialForm = (form: CelestialForm) => {
+    celestialFormState = form;
+    darkCelState = form === 'dark';
+    shadowCelState = form === 'shadow';
+    darkAuraGroup.visible = darkCelState;
+    shadowAuraGroup.visible = shadowCelState;
+    for (const part of knightParts) part.visible = darkCelState;
+
+    // Dark Cel wears a helmet: hide the hero hair/mask so no white/pink hero
+    // identity remains. Shadow Cel keeps Cel's silhouette but corrupts it.
+    const helmeted = darkCelState;
+    hairCap.visible = !helmeted;
+    hairTail.visible = !helmeted;
+    maskVisor.visible = !helmeted;
+    maskTrim.visible = !helmeted;
+
+    if (form === 'dark') {
+      suitMat.color.setHex(0x040405);
+      suitMat.emissive.setHex(0x000000);
+      suitMat.emissiveIntensity = 0;
+      suitMat.metalness = 0.88;
+      suitMat.roughness = 0.32;
+      deepPlumMat.color.setHex(0x000000);
+      deepPlumMat.emissive.setHex(0x000000);
+      deepPlumMat.emissiveIntensity = 0;
+      // Repaint every pearl/white hero accent to blackened obsidian.
+      pearlWhiteMat.color.setHex(0x0a0a0d);
+      pearlWhiteMat.emissive.setHex(0x150205);
+      pearlWhiteMat.emissiveIntensity = 0.22;
+      pearlWhiteMat.metalness = 0.94;
+      pearlWhiteMat.roughness = 0.24;
+      amethystGlowMat.color.setHex(0x450a12);
+      amethystGlowMat.emissive.setHex(0x7f1d1d);
+      amethystGlowMat.emissiveIntensity = 1.15;
+      capeMat.color.setHex(0x030303);
+      capeMat.emissive.setHex(0x2a0000);
+      capeMat.emissiveIntensity = 0.32;
+      skinMat.color.setHex(0x1a1418);
+      hairMat.color.setHex(0x050505);
+      (leftLeg.flame.material as THREE.MeshBasicMaterial).color.setHex(0x5c0a14);
+      (rightLeg.flame.material as THREE.MeshBasicMaterial).color.setHex(0x5c0a14);
+      beamOuterMat.color.setHex(0x7f1d1d);
+      (superOuterSphere.material as THREE.MeshBasicMaterial).color.setHex(0x7f1d1d);
+      (superBeamMid.material as THREE.MeshBasicMaterial).color.setHex(0xb91c1c);
+      (superBeamOuter.material as THREE.MeshBasicMaterial).color.setHex(0x450a12);
+      (superImpactDome.material as THREE.MeshBasicMaterial).color.setHex(0x7f1d1d);
+    } else if (form === 'shadow') {
+      // Black-violet mirror suit, crimson/violet seams, mirror-silver armor.
+      suitMat.color.setHex(0x140a24);
+      suitMat.emissive.setHex(0x4c1d95);
+      suitMat.emissiveIntensity = 0.42;
+      suitMat.metalness = 0.62;
+      suitMat.roughness = 0.2;
+      deepPlumMat.color.setHex(0x08030f);
+      deepPlumMat.emissive.setHex(0x4c0519);
+      deepPlumMat.emissiveIntensity = 0.5;
+      pearlWhiteMat.color.setHex(0xd5d9e2);
+      pearlWhiteMat.emissive.setHex(0x312e81);
+      pearlWhiteMat.emissiveIntensity = 0.28;
+      pearlWhiteMat.metalness = 0.95;
+      pearlWhiteMat.roughness = 0.08;
+      amethystGlowMat.color.setHex(0xf0abfc);
+      amethystGlowMat.emissive.setHex(0xd946ef);
+      amethystGlowMat.emissiveIntensity = 3.1;
+      capeMat.color.setHex(0x12071c);
+      capeMat.emissive.setHex(0x7e22ce);
+      capeMat.emissiveIntensity = 0.6;
+      skinMat.color.setHex(0xcdbcd8);
+      hairMat.color.setHex(0x0e0716);
+      (leftLeg.flame.material as THREE.MeshBasicMaterial).color.setHex(0xd946ef);
+      (rightLeg.flame.material as THREE.MeshBasicMaterial).color.setHex(0xd946ef);
+      beamOuterMat.color.setHex(0xd946ef);
+      (superOuterSphere.material as THREE.MeshBasicMaterial).color.setHex(0xd946ef);
+      (superBeamMid.material as THREE.MeshBasicMaterial).color.setHex(0xa855f7);
+      (superBeamOuter.material as THREE.MeshBasicMaterial).color.setHex(0x6d28d9);
+      (superImpactDome.material as THREE.MeshBasicMaterial).color.setHex(0xe879f9);
     } else {
       suitMat.color.setHex(0xffffff);
       suitMat.emissive.setHex(0x000000);
@@ -1144,12 +1449,16 @@ export function createVillainRig(
       pearlWhiteMat.color.setHex(0xf4f2f8);
       pearlWhiteMat.emissive.setHex(0x000000);
       pearlWhiteMat.emissiveIntensity = 0;
+      pearlWhiteMat.metalness = 0.22;
+      pearlWhiteMat.roughness = 0.26;
       amethystGlowMat.color.setHex(0xd8b4fe);
       amethystGlowMat.emissive.setHex(0xa855f7);
       amethystGlowMat.emissiveIntensity = 1.85;
       capeMat.color.setHex(0x581c87);
       capeMat.emissive.setHex(0x2e1065);
       capeMat.emissiveIntensity = 0.42;
+      skinMat.color.setHex(0xe9c8b8);
+      hairMat.color.setHex(0x221433);
       (leftLeg.flame.material as THREE.MeshBasicMaterial).color.setHex(0xc084fc);
       (rightLeg.flame.material as THREE.MeshBasicMaterial).color.setHex(0xc084fc);
       beamOuterMat.color.setHex(0xff1e56);
@@ -1157,12 +1466,12 @@ export function createVillainRig(
       (superBeamMid.material as THREE.MeshBasicMaterial).color.setHex(0x38bdf8);
       (superBeamOuter.material as THREE.MeshBasicMaterial).color.setHex(0xa855f7);
       (superImpactDome.material as THREE.MeshBasicMaterial).color.setHex(0x7dd3fc);
-      if (!laserActiveState && !superLaserActiveState) {
-        eyeMat.color.setHex(0xe9d5ff);
-        eyeMat.emissive.setHex(0xc084fc);
-        eyeMat.emissiveIntensity = 2.2;
-      }
     }
+    applyIdleEyePalette();
+  };
+
+  const setDarkCelMode = (enabled: boolean) => {
+    setCelestialForm(enabled ? 'dark' : 'base');
   };
 
   const setSingularityTransform = (amount: number, time = 0) => {
@@ -1233,9 +1542,13 @@ export function createVillainRig(
     rightBeam.visible = active;
     laserImpactGroup.visible = active;
     if (!superLaserActiveState) {
-      eyeMat.color.setHex(active ? 0xff9bb3 : darkCelState ? 0xffc2d4 : 0xe9d5ff);
-      eyeMat.emissive.setHex(active ? 0xff1e4d : darkCelState ? 0xff1e4d : 0xc084fc);
-      eyeMat.emissiveIntensity = active ? (darkCelState ? 9.5 : 7.5) : darkCelState ? 4.5 : 2.2;
+      if (active) {
+        eyeMat.color.setHex(darkCelState ? 0xff6b7f : shadowCelState ? 0xffd6e0 : 0xff9bb3);
+        eyeMat.emissive.setHex(0xff1e4d);
+        eyeMat.emissiveIntensity = darkCelState ? 9.5 : shadowCelState ? 8.5 : 7.5;
+      } else {
+        applyIdleEyePalette();
+      }
     }
     impactLight.intensity = active ? 5.0 * intensity : superLaserActiveState ? 6.5 : 0;
 
@@ -1252,7 +1565,7 @@ export function createVillainRig(
       beam.lookAt(targetPoint);
       const pulse = 0.88 + Math.sin(performance.now() * 0.045) * 0.18;
       // Scale beam width slightly for ultra-long-range & cosmic planet-slicing legibility
-      const darkMul = darkCelState ? 1.85 : 1.0;
+      const darkMul = darkCelState ? 1.85 : shadowCelState ? 1.35 : 1.0;
       const longRangeScale = Math.min(4.8, (1 + dist * 0.0022) * darkMul);
       beam.scale.set(pulse * intensity * longRangeScale, pulse * intensity * longRangeScale, dist);
     };
@@ -1262,7 +1575,7 @@ export function createVillainRig(
     laserImpactGroup.position.copy(targetPoint);
     impactLight.position.copy(targetPoint);
     const hitDist = leftEyeWorld.distanceTo(targetPoint);
-    const farImpactScale = Math.min(6.0, (1 + hitDist * 0.004) * (darkCelState ? 1.6 : 1));
+    const farImpactScale = Math.min(6.0, (1 + hitDist * 0.004) * (darkCelState ? 1.6 : shadowCelState ? 1.25 : 1));
     const s = (0.75 + Math.sin(performance.now() * 0.06) * 0.25) * farImpactScale;
     impactCore.scale.setScalar(s * intensity);
     impactHalo.scale.setScalar(s * 1.25 * intensity);
@@ -1275,9 +1588,7 @@ export function createVillainRig(
       superBeamGroup.visible = false;
       superImpactGroup.visible = false;
       if (!laserActiveState) {
-        eyeMat.color.setHex(darkCelState ? 0xffc2d4 : 0xe9d5ff);
-        eyeMat.emissive.setHex(darkCelState ? 0xff1e4d : 0xc084fc);
-        eyeMat.emissiveIntensity = darkCelState ? 4.5 : 2.2;
+        applyIdleEyePalette();
         impactLight.intensity = 0;
       }
       return;
@@ -1510,6 +1821,21 @@ export function createVillainRig(
       darkOrbit2.rotation.set(-0.72, -elapsed * 1.9, 0.8 + Math.cos(elapsed * 1.3) * 0.2);
       const pulse = 1 + Math.sin(elapsed * 5.2) * 0.12;
       darkCoreGlow.scale.setScalar(pulse);
+    }
+    if (shadowCelState) {
+      shadowAuraGroup.visible = !p.isFirstPerson && !p.isDriving;
+      shadowArc1.rotation.z = elapsed * 1.35;
+      shadowArc2.rotation.z = -elapsed * 1.1;
+      shadowRing.rotation.z = elapsed * 0.85;
+      for (let i = 0; i < shadowShards.length; i++) {
+        const a = elapsed * 1.7 + (i / shadowShards.length) * Math.PI * 2;
+        shadowShards[i].position.set(
+          Math.cos(a) * 0.5,
+          1.74 + Math.sin(elapsed * 2.1 + i * 1.4) * 0.16,
+          Math.sin(a) * 0.5,
+        );
+        shadowShards[i].rotation.set(elapsed * 1.2 + i, elapsed * 1.9, 0);
+      }
     }
 
     if (grounded && speed > 0.4) {
@@ -2062,7 +2388,7 @@ export function createVillainRig(
       let lrx = 0.12 - strideSwing * 0.6, lry = 0.18, lrz = 0;
       let rx = 0.3 + strideBobX, ry = -0.27 + strideBobY, rz = -0.44 - strideSwing * 0.25;
       let rrx = 0.12 + strideSwing * 0.6, rry = -0.18, rrz = 0;
-      let orbColor = darkCelState ? 0xf43f5e : 0xc084fc;
+      let orbColor = darkCelState ? 0xf43f5e : shadowCelState ? 0xd946ef : 0xc084fc;
       let orbOpacity = 0;
 
       const punchArc = Math.sin(Math.min(1, p.meleeTimer * 4.5) * Math.PI);
@@ -2434,7 +2760,11 @@ export function createVillainRig(
     get darkCelActive() {
       return darkCelState;
     },
+    get celestialForm() {
+      return celestialFormState;
+    },
     setDarkCelMode,
+    setCelestialForm,
     setSingularityTransform,
     setAbsorptionFx,
     setLaserBeams,

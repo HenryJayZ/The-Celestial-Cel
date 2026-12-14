@@ -18,10 +18,13 @@ import {
   WeatherType,
 } from './game/types';
 import { TitleOverlay } from './components/TitleOverlay';
+import { BootLoader } from './components/BootLoader';
 import { GameHUD } from './components/GameHUD';
+import { LanMultiplayer } from './components/LanMultiplayer';
 import { CheatMenu } from './components/CheatMenu';
 import { OfflineIndicator } from './components/PWAInstallBanner';
 import { DEFAULT_HUD_ALWAYS_SHOW, syncDailyBountiesForDate } from './game/worldMath';
+import { CreationKind } from './game/endgame';
 import {
   ControlsModal,
   EarthEntryModal,
@@ -35,14 +38,23 @@ export default function App() {
   const engineRef = useRef<GameEngineAPI | null>(null);
 
   const [hud, setHud] = useState<HudSnapshot | null>(null);
+  const [bootDismissed, setBootDismissed] = useState(false);
   const [missionsOpen, setMissionsOpen] = useState(false);
   const [controlsOpen, setControlsOpen] = useState(false);
   const [waypointsOpen, setWaypointsOpen] = useState(false);
   const [hudLayoutEditorOpen, setHudLayoutEditorOpen] = useState(false);
   const [uiVersion, setUiVersion] = useState(0);
+  const [lanOpen, setLanOpen] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).has('lan');
+  });
 
-  // Mount WebGLRenderer & 3D GameEngine ONCE inside isolated sibling mountRef
+  // Boot the open-world engine only when it is actually needed. A phone that
+  // scans a LAN QR must not download/boot the city, Rapier and its shaders
+  // before showing the lobby; a desktop that opens LAN later keeps the engine
+  // alive but suspended (see setSuspended below).
   useEffect(() => {
+    if (lanOpen || engineRef.current) return;
     const container = mountRef.current;
     if (!container) return;
 
@@ -61,9 +73,11 @@ export default function App() {
       else if (d === 'harbor' || d === 'ironport') engine.teleportToDistrict('IRONPORT DOCKS');
       if (params.get('mobile') === '1') engine.setMobileControlsMode('on');
     }
+  }, [lanOpen]);
 
+  useEffect(() => {
     return () => {
-      engine.dispose();
+      engineRef.current?.dispose();
       engineRef.current = null;
     };
   }, []);
@@ -72,8 +86,35 @@ export default function App() {
     engineRef.current?.setMinimapCanvas(canvas);
   }, []);
 
+  const handleBootDismiss = useCallback(() => {
+    setBootDismissed(true);
+  }, []);
+
   const handleStart = useCallback(() => {
     engineRef.current?.startGame();
+  }, []);
+
+  const handleQuit = useCallback(() => {
+    const nativeBridge = (window as unknown as {
+      CelNative?: { quitApp?: () => void };
+    }).CelNative;
+    if (nativeBridge?.quitApp) {
+      nativeBridge.quitApp();
+      return;
+    }
+    const capacitor = (window as unknown as {
+      Capacitor?: { Plugins?: { App?: { exitApp?: () => void } } };
+    }).Capacitor;
+    if (capacitor?.Plugins?.App?.exitApp) {
+      capacitor.Plugins.App.exitApp();
+      return;
+    }
+    window.close();
+    window.setTimeout(() => {
+      if (!window.closed) {
+        window.location.replace('about:blank');
+      }
+    }, 160);
   }, []);
 
   const handleSetAtmosphere = useCallback((preset: AtmospherePreset) => {
@@ -186,7 +227,7 @@ export default function App() {
   }, []);
 
   const handleTeleportDistrict = useCallback(
-    (district: Exclude<DistrictId, 'OCEAN' | 'STRATOSPHERE' | 'DEEP SPACE'>) => {
+    (district: Exclude<DistrictId, 'OCEAN' | 'STRATOSPHERE' | 'DEEP SPACE' | 'THE EDGE OF THE UNIVERSE'>) => {
       engineRef.current?.teleportToDistrict(district);
     },
     [],
@@ -259,6 +300,18 @@ export default function App() {
     engineRef.current?.toggleSpacePowerMode();
   }, []);
 
+  const handleTriggerReality = useCallback(() => {
+    engineRef.current?.triggerReality();
+  }, []);
+
+  const handleToggleCreationMenu = useCallback(() => {
+    engineRef.current?.toggleCreationMenu();
+  }, []);
+
+  const handleCastCreation = useCallback((kind: CreationKind) => {
+    engineRef.current?.castTotalCreation(kind);
+  }, []);
+
   const handleSkipDeathSequence = useCallback(() => {
     engineRef.current?.skipDeathSequence();
   }, []);
@@ -275,6 +328,22 @@ export default function App() {
 
   const handleUpdateMobileHudLayout = useCallback((layout: MobileHudLayout) => {
     engineRef.current?.setMobileHudLayout(layout);
+    setUiVersion((v) => v + 1);
+  }, []);
+
+  const handleSetMobileHudScale = useCallback((scale: number) => {
+    engineRef.current?.setMobileHudScale(scale);
+    setUiVersion((v) => v + 1);
+  }, []);
+
+  const handleUnlockCheatCode = useCallback((code: string) => {
+    const unlocked = engineRef.current?.unlockCheatConsole(code) ?? false;
+    setUiVersion((v) => v + 1);
+    return unlocked;
+  }, []);
+
+  const handleSetChaosPoints = useCallback((amount: number) => {
+    engineRef.current?.setChaosPoints(amount);
     setUiVersion((v) => v + 1);
   }, []);
 
@@ -309,6 +378,7 @@ export default function App() {
       controlsOpen ||
       waypointsOpen ||
       hudLayoutEditorOpen ||
+      lanOpen ||
       hud?.earthEntryChoiceOpen ||
       hud?.proceduralEdgePromptOpen,
   );
@@ -322,6 +392,10 @@ export default function App() {
   useEffect(() => {
     engineRef.current?.setUiBlocked(uiBlocked);
   }, [uiBlocked]);
+
+  useEffect(() => {
+    engineRef.current?.setSuspended(lanOpen);
+  }, [lanOpen]);
 
   useEffect(() => {
     if (!missionsOpen && !controlsOpen && !waypointsOpen && !hudLayoutEditorOpen) return;
@@ -354,6 +428,10 @@ export default function App() {
 
       <OfflineIndicator />
 
+      {!lanOpen && !bootDismissed && (
+        <BootLoader ready={hud !== null} onDismiss={handleBootDismiss} />
+      )}
+
       {hud && hud.phase === 'title' && (
         <TitleOverlay
           atmosphere={hud.atmosphere}
@@ -366,6 +444,8 @@ export default function App() {
           onSetQuality={handleSetQuality}
           onSetDifficulty={handleSetDifficulty}
           onOpenControls={() => setControlsOpen(true)}
+          onOpenLan={() => setLanOpen(true)}
+          onQuit={handleQuit}
         />
       )}
 
@@ -373,8 +453,10 @@ export default function App() {
         <GameHUD
           hud={hud}
           onAttachMinimap={handleAttachMinimap}
+          onCycleMinimapZoom={() => engineRef.current?.cycleMinimapZoom()}
           onTriggerPower={handleTriggerPower}
           onTogglePhoto={() => engineRef.current?.togglePhotoMode()}
+          onToggleCamera={() => engineRef.current?.toggleFirstPerson()}
           onOpenMissions={() => setMissionsOpen(true)}
           onOpenSettings={() => setControlsOpen(true)}
           onCancelMiniTask={() => engineRef.current?.cancelMiniTask()}
@@ -385,6 +467,9 @@ export default function App() {
           onSkipCutscene={handleSkipCutscene}
           onSkipDeathSequence={handleSkipDeathSequence}
           onToggleSpacePowerMode={handleToggleSpacePowerMode}
+          onTriggerReality={handleTriggerReality}
+          onToggleCreationMenu={handleToggleCreationMenu}
+          onCastCreation={handleCastCreation}
           onReturnToCity={handleReturnToCity}
           onRestorePlanets={handleRestorePlanets}
           waypointsOpen={waypointsOpen}
@@ -413,6 +498,7 @@ export default function App() {
           upgrades={saveData.upgrades}
           onToggleCheat={handleToggleCheat}
           onSetDarkCelActive={handleSetDarkCelActive}
+          onSetChaosPoints={handleSetChaosPoints}
           onReplayAbsorptionCutscene={handleReplayAbsorptionCutscene}
           onWarpToShadowCel={handleWarpToShadowCel}
           onJumpToMissionChapter={handleJumpToMissionChapter}
@@ -446,6 +532,7 @@ export default function App() {
           onRespawnCheckpoint={() => engineRef.current?.respawnCheckpoint()}
           onOpenSettings={() => setControlsOpen(true)}
           onOpenMissions={() => setMissionsOpen(true)}
+          onOpenLan={() => setLanOpen(true)}
           onTitle={() => engineRef.current?.returnToTitle()}
         />
       )}
@@ -487,6 +574,8 @@ export default function App() {
         />
       )}
 
+      <LanMultiplayer open={lanOpen} onClose={() => setLanOpen(false)} />
+
       {saveData && (
         <ControlsModal
           open={controlsOpen}
@@ -499,6 +588,7 @@ export default function App() {
           isFirstPerson={hud?.isFirstPerson ?? false}
           muted={hud?.muted ?? false}
           mobileControlsMode={hud?.mobileControlsMode ?? saveData.mobileControlsMode}
+          mobileHudScale={hud?.mobileHudLayout.globalScale ?? saveData.mobileHudLayout?.globalScale ?? 1}
           screenOrientation={hud?.screenOrientation ?? saveData.screenOrientation ?? 'auto'}
           difficulty={hud?.difficulty ?? saveData.difficulty}
           allowInfiniteTerrain={Boolean(hud?.allowInfiniteTerrain ?? saveData.allowInfiniteTerrain)}
@@ -519,6 +609,8 @@ export default function App() {
             setUiVersion((v) => v + 1);
           }}
           onSetMobileControlsMode={handleSetMobileControlsMode}
+          onSetMobileHudScale={handleSetMobileHudScale}
+          onUnlockCheatCode={handleUnlockCheatCode}
           onSetScreenOrientation={(mode) => {
             engineRef.current?.setScreenOrientation(mode);
             setUiVersion((v) => v + 1);

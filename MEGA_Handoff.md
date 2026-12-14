@@ -1,6 +1,6 @@
 # 🎀 MEGA Handoff — The Celestial Cel
 
-**Updated:** 2026-12-13 · **Release:** `v2612.13.1` · **Resume in a new chat with this file open.**
+**Updated:** 2026-12-14 · **Release:** `v2612.14.0` · **Resume in a new chat with this file open.**
 This document is written so a fresh AI can debug the game **without re-deriving anything**. Read §0 first, then jump to the section your symptom points at.
 
 ---
@@ -108,7 +108,8 @@ Rendering pipeline / perf invariants are in §6 — **read those before touching
 ```bash
 /home/henry/Documents/Projects/Python/venv/bin/python scripts/probes/celestial_mobile_probe.py \
   "http://127.0.0.1:3100/?autostart=1&mobile=1" before
-# exit 0 = all 11 buttons tappable; exit 1 = something is stealing the taps
+# exit 0 = all 9 visible buttons tappable; exit 1 = something is stealing the taps
+# (the dedicated Swing control was intentionally removed on 2026-12-14; airborne JUMP becomes SWING)
 ```
 Screenshots land in `/tmp/opencode/cel-probe/`.
 
@@ -163,15 +164,16 @@ Stretch ideas: `CHUNK_SIZE = 768`, low-sample GTAO path for weak GPUs.
 - **Layout model:** `MobileHudLayout { movementMode, globalScale, slots: Record<MobileButtonId, {xPct, yPct, scale}> }`. Defaults in `computeDefaultMobileHudLayout()` (`worldMath.ts`), clamping in `sanitizeMobileHudLayout()` (x 4–96, y 12–95, slot scale 0.65–1.5, global 0.65–1.45). Default movement mode: `joystick_unlocked`.
 - **Rendering:** `slotStyle(id)` in `GameHUD.tsx` → `left/top %` + `translate(-50%,-50%) scale(...)`. Buttons are `position: fixed` inside a `pointer-events-none` full-screen container.
 - **GUI scaling:** the `LAYOUT` editor (`hudLayoutEditorOpen`) has `ALL SCALE` 65–145 % + per-slot scale. The mobile vitals card also honours it via a clamped `zoom` (0.9–1.2).
-- **Vitals placement:** desktop bottom-left; mobile **inside the top-left flex stack** (under heat/mission, above any info toast) so the movement stick can't cover it. If the stick is dragged into the top-left quadrant (`xPct < 52 && yPct < 48`) the card hops to the top-right and collapses to compact. All of it is `renderCelVitals(variant)` in `GameHUD.tsx`.
+- **Vitals placement:** desktop bottom-left; mobile **first in the top-left flex stack**, followed by status/notifications, so health/speed is always highest unless a notification takes over. If the stick is dragged into the top-left quadrant (`xPct < 52 && yPct < 48`) the card hops to the top-right and collapses to compact. Mobile health value is forced onto its own line. All of it is `renderCelVitals(variant)` in `GameHUD.tsx`.
 - **Icons:** `public/assets/mobile/controls.svg`, 15 `<symbol id="icon-*">`; use `<use href="/assets/mobile/controls.svg#icon-laser" />`; add a symbol then reference it via `CelMobileActionButton`.
-- **Save:** key `amazing_cel_villain_save_v1`; migration marker `mobilePerfMigration` (currently `2`). **Bump it whenever you change layout defaults**, otherwise existing installs keep the old arrangement.
+- **Save:** key `amazing_cel_villain_save_v1`; migration marker `mobilePerfMigration` (currently `3`). **Bump it whenever you change layout defaults**, otherwise existing installs keep the old arrangement.
+- **Current defaults (v3):** unlocked stick spawns at the initial left-side touch and stays anchored; `freeJoystick` follow defaults off. LOCK is bottom-left, LASER is above ACT, ACT is top-right beside LAYOUT. The dedicated Swing control is gone; only airborne JUMP shows SWING. DOWN is context-only (flight/vehicle/space).
 
 ---
 
 ## 8. 📦 Build & release
 
-Current: **`v2612.13.1`** · `versionCode 2612131` · `versionName "2612.13.1"` · `applicationId "HenryJayZ.Celgames.The_Celestial_Cel"`.
+Current: **`v2612.14.0`** · `versionCode 2612131` · `versionName "2612.13.1"` · `applicationId "HenryJayZ.Celgames.The_Celestial_Cel"`.
 ⚠️ Hyphens are illegal in `applicationId` (aapt fails) — keep the underscores.
 
 **Bump for the next build — all six spots:**
@@ -205,3 +207,55 @@ If a symptom looks like one of these, it's a **regression in the fix**, not the 
 - Low-sample GTAO path for very weak GPUs (keep AO).
 - Fix the tag-build CI quirk in §8.
 - On-device pass of the new mobile HUD (buttons, stick feel, vitals while moving) — emulation proves hit-testing, thumbs prove ergonomics.
+
+---
+
+## 11. ✅ 2026-12-14 feature batch (verified)
+
+Full item-by-item tracker: `IMPLEMENTATION_TODO_2026-12-14.md`.
+
+**Verified commands:** `npx tsc --noEmit`; `npx tsx src/game/physics.test.ts` (**25/25**); `npm run build`; mobile probe (**9/9 tappable**, zero page/console errors); vitals probe (**all 4 scenarios pass**); headless smoke; browser cosmic/settings/interaction integration checks.
+
+**Highlights:** Super-Alt now costs 7 CC/250 ms; crosshair-first lock; simultaneous joystick+actions; tap-parry/hold-heal; star-orbit release physics; 9-control mobile default; context DOWN; three-mode Smash; unlocked-spawn/free-off stick; separated settings tabs + safe scrollbar + GUI Size + secret console + unlimited/edit CC; camera HUD shortcut; FOV 22–144 / density 0%; responsive top-left notices; map zoom/icons; gas-giant bright cores + no landing; inner-view rings; shared auroras + Earth wind; cloud-veil entry/exit; staged planet explosions; brighter distant stars.
+
+**Known limitations:** entry/exit is a camera/cloud veil around the atomic world swap (not continuous volumetric cloud flight); explosion layers are real-time stylised, not offline volumetric renders; gas giants intentionally have no solid landing.
+
+---
+
+## 12. ✅ 2026-12-14 second polish pass
+
+- Display settings now own orbit lines + celestial names.
+- Crater gray-cap bug fixed by clipping the island base and intersection slabs, and correcting the crater profile to steep walls/flat floor.
+- Super-Alt = **77 CC / 177 ms**.
+- Compressed NASA-inspired scale (Sun 2432 / Jupiter 1288 / Earth 378 / Moon 89.6; orbit scale ×2.1). Rings/belts scaled.
+- Gas giants are enterable cloud worlds (no ground): cloud shell, bright core, and a tilted interior ring-sky for ringed giants such as Saturn.
+- Distant stars get a camera-offset white-hot glow; near-star heat shimmer/haze increased.
+- Sun god rays/lens circles with terrain/building occlusion across space, planets, Procedural Earth, and Horizon City.
+- Black holes: thin white/gold photon ring, purple-orange accretion glow, jets; depth-tested against terrain.
+- Deep space darkened to near-black; Milky Way/dust/environment lighting reduced.
+- Multistage planet explosions: molten Voronoi fracture shell, pre-rendered fireball layers, flash, rings, debris.
+- Blast waves transfer real radial impulses to neighbouring bodies. Solar blast test: Earth ≈6524 u/s, Jupiter ≈1359 u/s, both detached.
+- Title Quit button + `CelNative.quitApp` bridge.
+- CTRL in flight charges a wall-clock warp boost that decays to normal speed.
+- HUD freeze fixed via immediate key-transition emission + independent 20 Hz pulse.
+- New default keys: `Backquote` flight, `Q` parry, `Z` TK, `F` interact, `Ctrl` dodge, `MMB` lock, `E` laser, `2` smash, `3` thorns, `X` warp.
+
+**Verification:** TSC clean; 25/25 tests; production build; mobile probe 9/9; settings/Display checks; HUD pulse + warp resume; crater/black-hole/Saturn-ring HD screenshots; no page errors.
+
+---
+
+## 13. ✅ 2026-12-14 endgame pass — Reality / Edge / Total Creation
+
+- **REALITY** (`R`) — `(10^10^100)!`: space-wide celestial obliteration, city-wide hostile/tower erasure, 40 HP vs the Being. Long cooldown, white reality-flash overlay.
+- Defeating Singularity sets `cosmicAscended`, grants the worthy banner + **THE EDGE OF THE UNIVERSE** waypoint, and unlocks 18× superluminal cosmic flight (`> c^(!^!^!googolplex)`).
+- **The Edge of the Universe** arena: colossal Being on a throne, visible light strands, captive worlds, 9×-Cel hands. HP 100 (Normal) / 1,000 (Insane) = 10× / 100× Cel's primary hit.
+- Being attacks: homing black-hole throws (game over), thrown worlds, gravity waves. Verified in simulation.
+- Telekinesis can seize black holes. Phoenix A*/TON 618 + another black hole → violent **white hole**; warping into it launches Cel to the Edge.
+- Defeat cutscene absorbs the Being and pulls the camera outside creation to a mega **THE CELESTIAL CEL** holding the universe in her hand.
+- **TOTAL CREATION** (`C`) wheel: Spawn Galaxy, Create Planet, Create Black Hole, Destroy Black Holes. Persisted.
+- Alt / Super Beam now tears the universe: jagged paper-tear overlay with pure white behind and burnt edges.
+- Gas giants are truly enterable cloud worlds: 0.62R interior transition, no ground, cloud bands, ring-sky and `INSIDE <name> CLOUDS · NO GROUND` badge.
+- Supernovae now leave persistent matter: glowing core + expanding ejecta + dust remain ~170 s.
+- Every celestial body fades in like a ghost; destroyed bodies dissolve over 0.75 s.
+
+**Verification:** TSC clean; **26/26** tests; production build; edge arena/HUD/reality damage/Being defeat/creation wheel/white-hole warp/gas interior/mega-Cel/Alt-tear probes all pass with zero page errors. Screenshots: `edge-arena2.png`, `mega-cel4.png`, `creation-wheel.png`, `universe-tear.png`, `gas-interior3.png`, `supernova-remnant2.png`.

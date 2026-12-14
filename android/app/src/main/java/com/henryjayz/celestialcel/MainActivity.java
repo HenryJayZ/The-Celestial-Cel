@@ -40,6 +40,11 @@ public class MainActivity extends BridgeActivity {
                     public void setOrientation(final String mode) {
                         runOnUiThread(() -> applyScreenOrientation(mode));
                     }
+
+                    @JavascriptInterface
+                    public void quitApp() {
+                        runOnUiThread(() -> finishAffinity());
+                    }
                 }, "CelNative");
                 celNativeRegistered = true;
             }

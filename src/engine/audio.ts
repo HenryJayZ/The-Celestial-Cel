@@ -516,6 +516,19 @@ export class SoundEngine {
     this.playMetallicPartial(f * (isBlue ? 1.5 : 1.18), 0.18, 0.06, 0.03);
   }
 
+  /** Short, warm glassy UI tick: quiet enough for repeated taps, never a harsh beep. */
+  public playUiClick(): void {
+    if (!this.canPlay('ui_click', 0.06)) return;
+    const base = 760 + Math.random() * 55;
+    this.playMetallicPartial(base, 0.05, 0.032);
+    this.playMetallicPartial(base * 1.5, 0.038, 0.018, 0.006);
+    this.playFilteredNoise(0.022, 3600, 1800, 'highpass', 0.035, {
+      q: 1.1,
+      pink: false,
+      attack: 0.002,
+    });
+  }
+
   public playThunder(): void {
     if (!this.canPlay('thunder', 1.2)) return;
     this.playFilteredNoise(0.24, 1500, 320, 'bandpass', 0.26, { q: 0.9, pink: false });

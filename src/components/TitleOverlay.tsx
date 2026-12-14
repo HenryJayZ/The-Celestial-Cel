@@ -1,4 +1,5 @@
 import React from 'react';
+import { Wifi } from 'lucide-react';
 import {
   AtmospherePreset,
   DifficultyMode,
@@ -19,6 +20,8 @@ interface TitleOverlayProps {
   onSetQuality: (quality: QualityPreset) => void;
   onSetDifficulty: (difficulty: DifficultyMode) => void;
   onOpenControls: () => void;
+  onOpenLan: () => void;
+  onQuit: () => void;
 }
 
 export const TitleOverlay: React.FC<TitleOverlayProps> = ({
@@ -32,6 +35,8 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   onSetQuality,
   onSetDifficulty,
   onOpenControls,
+  onOpenLan,
+  onQuit,
 }) => {
   const presets: Array<{ id: AtmospherePreset; label: string }> = [
     { id: 'dusk', label: 'Dusk' },
@@ -159,6 +164,54 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             className="cel-btn cut-corner-sm villain-panel hover:border-[#c084fc]/60 text-[#ece6f6] font-display font-bold text-lg [@media(max-height:500px)]:text-sm tracking-[0.14em] px-5 py-3 [@media(max-height:500px)]:px-3.5 [@media(max-height:500px)]:py-1.5 cursor-pointer"
           >
             SETTINGS & CONTROLS
+          </button>
+
+          <button
+            type="button"
+            data-lan-entry="true"
+            data-ui-interactive="true"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onOpenLan();
+            }}
+            className="cel-btn cut-corner-sm group relative flex items-center gap-2.5 border border-[#38bdf8]/55 bg-[#071422]/92 hover:bg-[#0b2236] px-4 py-3 [@media(max-height:500px)]:px-3 [@media(max-height:500px)]:py-1.5 text-[#c7f0ff] hover:text-white cursor-pointer shadow-[0_0_24px_rgba(56,189,248,0.18)]"
+          >
+            <Wifi className="w-5 h-5 text-[#38bdf8]" aria-hidden="true" />
+            <span className="text-left leading-tight">
+              <span className="block font-display font-extrabold italic text-lg [@media(max-height:500px)]:text-sm tracking-[0.14em]">
+                LAN MULTIPLAYER
+              </span>
+              <span className="block font-mono-hud text-[8px] tracking-[0.16em] text-[#9fd8ff] uppercase">
+                PVP · PHONE CROSSPLAY
+              </span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            data-quit-game="true"
+            data-ui-interactive="true"
+            aria-label="Quit The Celestial Cel"
+            title="Quit the game"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onQuit();
+            }}
+            className="cel-btn cut-corner-sm group relative flex items-center gap-3 border border-[#ff5c7c]/60 bg-[#160a16]/92 hover:bg-[#2a0b18] px-4 py-2.5 [@media(max-height:500px)]:px-3 [@media(max-height:500px)]:py-1.5 text-[#ffb3c1] hover:text-white cursor-pointer shadow-[0_0_24px_rgba(255,36,76,0.16)]"
+          >
+            <svg viewBox="0 0 64 64" className="w-10 h-10 [@media(max-height:500px)]:w-7 [@media(max-height:500px)]:h-7" fill="none" aria-hidden="true">
+              <circle cx="32" cy="32" r="24" stroke="currentColor" strokeWidth="2.4" strokeOpacity="0.38" />
+              <path d="M32 12 V31" stroke="#ff5c7c" strokeWidth="5.4" strokeLinecap="round" />
+              <path d="M21 19.5 A17 17 0 1 0 43 19.5" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" />
+            </svg>
+            <span className="text-left leading-tight">
+              <span className="block font-display font-extrabold italic text-xl [@media(max-height:500px)]:text-base tracking-[0.16em]">
+                QUIT
+              </span>
+              <span className="block font-mono-hud text-[8.5px] tracking-[0.16em] text-[#c9a6b3] uppercase">
+                CLOSE THE GAME
+              </span>
+            </span>
           </button>
         </div>
 

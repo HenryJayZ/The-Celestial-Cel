@@ -1,5 +1,6 @@
 import {
   BossMechanicPhase,
+  CelestialForm,
   CityDistrictId,
   DailyBountyCategory,
   DailyBountyState,
@@ -566,7 +567,7 @@ const EXTRA_CONQUEST_SPECS: ExtraConquestSpec[] = [
   { id: 'c52_solaris_atrium_wraith', title: 'PHANTOM OF THE GRAND MALL', district: 'SOLARIS STRIP', bossKind: 'boss_phantom', bossName: 'ATRIUM WRAITH OMEGA', spawnX: 465, spawnZ: -68, actLabel: 'Act V', storyBeat: 'Storm the explorable Solaris Grand Atrium and banish the quantum phantom haunting its upper balconies!' },
   { id: 'c53_ironport_eclipse_ex', title: 'MELTDOWN AT OUTER PIER', district: 'IRONPORT DOCKS', bossKind: 'boss_eclipse', bossName: 'ABYSSAL CORE-X', spawnX: 175, spawnZ: 565, actLabel: 'Act V', storyBeat: 'An experimental tri-pylon reactor goes supercritical on the far outer cargo docks of Ironport.' },
   { id: 'c54_lantern_overlord_ex', title: 'CROWN OF THE NORTH ARCHON', district: 'LANTERN WARD', bossKind: 'boss_overlord', bossName: 'ARCHON CELESTIA', spawnX: -165, spawnZ: -600, actLabel: 'Act V', storyBeat: 'The penultimate celestial warden stands at the far outskirts of Lantern Ward—shatter its four halos to summon your mirror!' },
-  { id: 'c55_midtown_celestial_god', title: 'MIRROR OF THE CELESTIAL', district: 'APEX CORE', bossKind: 'boss_shadow_cel', bossName: 'SHADOW CEL — MIRROR APEX', spawnX: 0, spawnZ: -140, actLabel: 'Act V — Grand Finale', storyBeat: 'Chapter 55 Grand Finale: A dark mirror clone with double your power awaits at Horizon Plaza. Defeat and absorb her to ascend into DARK CEL!' },
+  { id: 'c55_midtown_celestial_god', title: 'MIRROR OF THE CELESTIAL', district: 'APEX CORE', bossKind: 'boss_shadow_cel', bossName: 'SHADOW CEL — MIRROR APEX', spawnX: 0, spawnZ: -140, actLabel: 'Act V — Grand Finale', storyBeat: 'Chapter 55 Grand Finale: A dark mirror clone with double your power awaits at Horizon Plaza. Defeat and absorb her to ascend into SHADOW CEL!' },
 ];
 
 const BOSS_WEAKNESS_INTEL: Record<ExtraConquestSpec['bossKind'], { hint: string; briefing: string }> = {
@@ -919,6 +920,7 @@ export function getGraphicsPresetDefaults(preset: Exclude<QualityPreset, 'custom
       destructionPhysics: 'physics',
       crowdDensity: 0.45,
       showOrbitLines: true,
+      showBodyLabels: true,
       adaptivePerformance: true,
     };
   }
@@ -935,6 +937,7 @@ export function getGraphicsPresetDefaults(preset: Exclude<QualityPreset, 'custom
       destructionPhysics: 'physics',
       crowdDensity: 0.7,
       showOrbitLines: true,
+      showBodyLabels: true,
       adaptivePerformance: true,
     };
   }
@@ -951,6 +954,7 @@ export function getGraphicsPresetDefaults(preset: Exclude<QualityPreset, 'custom
       destructionPhysics: 'physics',
       crowdDensity: 1.0,
       showOrbitLines: true,
+      showBodyLabels: true,
       adaptivePerformance: true,
     };
   }
@@ -967,6 +971,7 @@ export function getGraphicsPresetDefaults(preset: Exclude<QualityPreset, 'custom
       destructionPhysics: 'physics',
       crowdDensity: 1.0,
       showOrbitLines: true,
+      showBodyLabels: true,
       adaptivePerformance: true,
     };
   }
@@ -982,6 +987,7 @@ export function getGraphicsPresetDefaults(preset: Exclude<QualityPreset, 'custom
     destructionPhysics: 'physics',
     crowdDensity: 0.85,
     showOrbitLines: true,
+      showBodyLabels: true,
     adaptivePerformance: true,
   };
 }
@@ -1017,7 +1023,7 @@ export function sanitizeGraphicsSettings(
       : fallback.destructionPhysics;
   return {
     resolutionScale: Math.round(clamp(partial?.resolutionScale, 0.5, 1.25, fallback.resolutionScale) * 100) / 100,
-    fov: Math.round(clamp(partial?.fov, 55, 105, fallback.fov)),
+    fov: Math.round(clamp(partial?.fov, 22, 144, fallback.fov)),
     renderDistance: Math.round(clamp(partial?.renderDistance, 320, 100000, fallback.renderDistance)),
     textureRenderDistance: Math.round(clamp(partial?.textureRenderDistance, 200, 10000, fallback.textureRenderDistance)),
     bloomIntensity: Math.round(clamp(partial?.bloomIntensity, 0, 0.85, fallback.bloomIntensity) * 100) / 100,
@@ -1025,8 +1031,10 @@ export function sanitizeGraphicsSettings(
     shadowQuality: sq,
     waterQuality: wq,
     destructionPhysics: dp,
-    crowdDensity: Math.round(clamp(partial?.crowdDensity, 0.35, 1.0, fallback.crowdDensity) * 100) / 100,
+    crowdDensity: Math.round(clamp(partial?.crowdDensity, 0, 1.0, fallback.crowdDensity) * 100) / 100,
     showOrbitLines: typeof partial?.showOrbitLines === 'boolean' ? partial.showOrbitLines : fallback.showOrbitLines,
+    showBodyLabels:
+      typeof partial?.showBodyLabels === 'boolean' ? partial.showBodyLabels : fallback.showBodyLabels,
     adaptivePerformance:
       typeof partial?.adaptivePerformance === 'boolean' ? partial.adaptivePerformance : fallback.adaptivePerformance,
   };
@@ -1127,13 +1135,15 @@ export function advanceCheatCodeBuffer(
 
 /**
  * Progressive flight speed curve: the longer Cel flies continuously, the faster she accelerates.
- * Dark Cel breaks atmospheric sound barriers rapidly and reaches cosmic warp velocities in space.
+ * Shadow Cel out-flies base Cel; Dark Cel breaks atmospheric sound barriers rapidly and reaches
+ * cosmic warp velocities in space.
  */
 export function computeProgressiveFlightSpeed(params: {
   holdSec: number;
   sprintHoldSec?: number;
   sprinting: boolean;
   isDarkCel: boolean;
+  isShadowCel?: boolean;
   inSpace: boolean;
   thrustLevel: number;
   superSpeedCheat?: boolean;
@@ -1145,26 +1155,38 @@ export function computeProgressiveFlightSpeed(params: {
     : 0;
   const thrustMult = 1 + Math.max(0, params.thrustLevel) * 0.2;
   const cheatMult = params.superSpeedCheat ? 1.85 : 1.0;
+  const isDark = params.isDarkCel;
+  const isShadow = !isDark && Boolean(params.isShadowCel);
 
   if (params.inSpace) {
     // Space cosmic flight: sustained sprint continuously ramps speed for interstellar & galactic traversal
-    const base = params.isDarkCel ? (params.sprinting ? 560 : 210) : params.sprinting ? 310 : 120;
+    const base = isDark
+      ? (params.sprinting ? 560 : 210)
+      : isShadow
+        ? (params.sprinting ? 430 : 176)
+        : params.sprinting ? 310 : 120;
     const ramp =
       1 +
-      Math.pow(hold / 3.2, 1.65) * (params.isDarkCel ? 14 : 6.2) +
-      (params.sprinting ? Math.pow(sprintHold / 2.2, 1.95) * (params.isDarkCel ? 26 : 14) : 0);
-    const maxCap = params.isDarkCel
+      Math.pow(hold / 3.2, 1.65) * (isDark ? 14 : isShadow ? 9.8 : 6.2) +
+      (params.sprinting ? Math.pow(sprintHold / 2.2, 1.95) * (isDark ? 26 : isShadow ? 19 : 14) : 0);
+    const maxCap = isDark
       ? (params.sprinting ? 48000 : 8200)
-      : (params.sprinting ? 18500 : 2600);
+      : isShadow
+        ? (params.sprinting ? 28000 : 4600)
+        : (params.sprinting ? 18500 : 2600);
     const speed = Math.min(maxCap, base * ramp * thrustMult * cheatMult);
     const tier = Math.max(hold, sprintHold) > 5.0 ? 3 : Math.max(hold, sprintHold) > 2.0 ? 2 : hold > 0.6 ? 1 : 0;
     return { speed, tier };
   }
 
   // Earth atmospheric flight: grounded pacing compared to cosmic hyper-cruise
-  const base = params.isDarkCel ? (params.sprinting ? 64 : 36) : params.sprinting ? 44 : 26;
-  const ramp = 1 + Math.pow(hold / 4.8, 1.28) * (params.isDarkCel ? 3.5 : 1.9);
-  const maxCap = params.isDarkCel ? 410 : 165;
+  const base = isDark
+    ? (params.sprinting ? 64 : 36)
+    : isShadow
+      ? (params.sprinting ? 54 : 31)
+      : params.sprinting ? 44 : 26;
+  const ramp = 1 + Math.pow(hold / 4.8, 1.28) * (isDark ? 3.5 : isShadow ? 2.65 : 1.9);
+  const maxCap = isDark ? 410 : isShadow ? 290 : 165;
   const speed = Math.min(maxCap, base * ramp * thrustMult * cheatMult);
   const tier = hold > 5.0 ? 3 : hold > 2.2 ? 2 : hold > 0.8 ? 1 : 0;
   return { speed, tier };
@@ -1178,36 +1200,115 @@ export function computeFlightBuildingSmash(
   speed: number,
   isBoosting: boolean,
   isDarkCel: boolean,
+  isShadowCel = false,
 ): { canSmash: boolean; damage: number; speedRetain: number; shockwaveRadius: number } {
   const safeSpd = Number.isFinite(speed) ? Math.max(0, speed) : 0;
-  const threshold = isDarkCel ? 26 : 36;
+  const threshold = isDarkCel ? 26 : isShadowCel ? 31 : 36;
   if (!isBoosting || safeSpd < threshold) {
     return { canSmash: false, damage: 0, speedRetain: 0, shockwaveRadius: 0 };
   }
   const excess = safeSpd - threshold;
-  const damage = Math.round((isDarkCel ? 340 : 190) + excess * (isDarkCel ? 14 : 9));
-  const speedRetain = Math.max(0.42, Math.min(0.94, (isDarkCel ? 0.78 : 0.56) + excess * 0.0045));
-  const shockwaveRadius = Math.min(28, 8.5 + excess * 0.18 + (isDarkCel ? 4.5 : 0));
+  const damage = Math.round(
+    (isDarkCel ? 340 : isShadowCel ? 252 : 190) + excess * (isDarkCel ? 14 : isShadowCel ? 11.5 : 9),
+  );
+  const speedRetain = Math.max(
+    0.42,
+    Math.min(0.94, (isDarkCel ? 0.78 : isShadowCel ? 0.68 : 0.56) + excess * 0.0045),
+  );
+  const shockwaveRadius = Math.min(
+    28,
+    8.5 + excess * 0.18 + (isDarkCel ? 4.5 : isShadowCel ? 2.4 : 0),
+  );
   return { canSmash: true, damage, speedRetain, shockwaveRadius };
+}
+
+export interface CelestialFormStats {
+  label: string;
+  /** Global outgoing damage multiplier applied to every power. */
+  damageMult: number;
+  /** Flat bonus to Cel's maximum HP. */
+  hpBonus: number;
+  /** Atmospheric flight multiplier (for HUD/UI reference). */
+  flightMult: number;
+  /** Hyper-beam damage/power multiplier. */
+  beamMult: number;
+  /** Super-laser charge rate multiplier. */
+  beamChargeMult: number;
+  /** Laser heat generation multiplier (lower = better). */
+  laserHeatMult: number;
+  /** Flight-smash structural damage multiplier. */
+  smashMult: number;
+  /** Cosmic vacuum / star / black-hole hazard immunity. */
+  hazardImmune: boolean;
+  /** Flight, telekinesis and post-ascension powers are unlocked. */
+  powersUnlocked: boolean;
+}
+
+/**
+ * Single source of truth for Cel's three form identities.
+ * Ordering is deliberately strict: Dark > Shadow > base across every stat.
+ */
+export const CELESTIAL_FORM_STATS: Record<CelestialForm, CelestialFormStats> = {
+  base: {
+    label: 'CEL',
+    damageMult: 1,
+    hpBonus: 0,
+    flightMult: 1,
+    beamMult: 1,
+    beamChargeMult: 1,
+    laserHeatMult: 1,
+    smashMult: 1,
+    hazardImmune: false,
+    powersUnlocked: false,
+  },
+  shadow: {
+    label: 'SHADOW CEL',
+    damageMult: 1.85,
+    hpBonus: 150,
+    flightMult: 1.55,
+    beamMult: 1.65,
+    beamChargeMult: 1.35,
+    laserHeatMult: 0.68,
+    smashMult: 1.55,
+    hazardImmune: true,
+    powersUnlocked: true,
+  },
+  dark: {
+    label: 'DARK CEL',
+    damageMult: 3.2,
+    hpBonus: 520,
+    flightMult: 2.35,
+    beamMult: 2.4,
+    beamChargeMult: 1.75,
+    laserHeatMult: 0.2,
+    smashMult: 2.3,
+    hazardImmune: true,
+    powersUnlocked: true,
+  },
+};
+
+export function getCelestialFormStats(form: CelestialForm): CelestialFormStats {
+  return CELESTIAL_FORM_STATS[form] ?? CELESTIAL_FORM_STATS.base;
 }
 
 export function computeDefaultMobileHudLayout(): MobileHudLayout {
   return {
     movementMode: 'joystick_unlocked',
     globalScale: 1.0,
+    freeJoystick: false,
     slots: {
       movement: { xPct: 17, yPct: 68, scale: 1.0 },
-      laser: { xPct: 86, yPct: 44, scale: 1.0 },
-      superLaser: { xPct: 76, yPct: 33, scale: 0.92 },
-      flight: { xPct: 68, yPct: 47, scale: 0.9 },
-      swing: { xPct: 88, yPct: 68, scale: 0.84 },
-      melee: { xPct: 68, yPct: 68, scale: 0.92 },
-      heal: { xPct: 69, yPct: 25, scale: 0.78 },
-      tk: { xPct: 88, yPct: 25, scale: 0.78 },
-      smash: { xPct: 78, yPct: 79, scale: 0.86 },
-      act: { xPct: 58, yPct: 60, scale: 0.72 },
-      jump: { xPct: 79, yPct: 61, scale: 1.0 },
-      sneak: { xPct: 60, yPct: 80, scale: 0.72 },
+      laser: { xPct: 82, yPct: 18, scale: 0.94 },
+      superLaser: { xPct: 81, yPct: 33, scale: 0.92 },
+      flight: { xPct: 73, yPct: 47, scale: 0.9 },
+      swing: { xPct: 93, yPct: 68, scale: 0.84 },
+      melee: { xPct: 73, yPct: 68, scale: 0.92 },
+      heal: { xPct: 74, yPct: 25, scale: 0.78 },
+      tk: { xPct: 27, yPct: 88, scale: 0.8 },
+      smash: { xPct: 83, yPct: 79, scale: 0.86 },
+      act: { xPct: 95, yPct: 13, scale: 0.68 },
+      jump: { xPct: 84, yPct: 61, scale: 1.0 },
+      sneak: { xPct: 65, yPct: 80, scale: 0.72 },
     },
   };
 }
@@ -1230,12 +1331,17 @@ export function sanitizeMobileHudLayout(partial?: Partial<MobileHudLayout> | nul
     if (raw && typeof raw === 'object') {
       slots[k] = {
         xPct: typeof raw.xPct === 'number' && Number.isFinite(raw.xPct) ? Math.max(4, Math.min(96, raw.xPct)) : def.slots[k].xPct,
-        yPct: typeof raw.yPct === 'number' && Number.isFinite(raw.yPct) ? Math.max(12, Math.min(95, raw.yPct)) : def.slots[k].yPct,
+        yPct: typeof raw.yPct === 'number' && Number.isFinite(raw.yPct) ? Math.max(4, Math.min(95, raw.yPct)) : def.slots[k].yPct,
         scale: typeof raw.scale === 'number' && Number.isFinite(raw.scale) ? Math.max(0.65, Math.min(1.5, raw.scale)) : def.slots[k].scale,
       };
     }
   }
-  return { movementMode, globalScale, slots };
+  return {
+    movementMode,
+    globalScale,
+    freeJoystick: typeof partial.freeJoystick === 'boolean' ? partial.freeJoystick : def.freeJoystick,
+    slots,
+  };
 }
 
 /**
@@ -1607,6 +1713,12 @@ export function createDefaultSave(dateKey: string = getDailyBountyDateKey()): Sa
     cheatUnlocked: false,
     darkCelUnlocked: false,
     darkCelActive: false,
+    celestialForm: 'base',
+    shadowCelUnlocked: false,
+    shadowCelActive: false,
+    cosmicAscended: false,
+    beingEndUnlocked: false,
+    totalCreationUnlocked: false,
     allowInfiniteTerrain: false,
     autoHideHud: true,
     hudAlwaysShow: { ...DEFAULT_HUD_ALWAYS_SHOW },
@@ -1657,6 +1769,36 @@ export function sanitizeLoadedSave(parsed?: Partial<SaveData> | null): SaveData 
     typeof parsed.villainArcProgress === 'number' && Number.isFinite(parsed.villainArcProgress)
       ? Math.max(0, Math.floor(parsed.villainArcProgress))
       : 0;
+  // --- Celestial form migration -------------------------------------------------
+  // Order of authority: explicit `celestialForm`, then legacy dark/shadow booleans,
+  // then base. A form can never be active without its unlock flag.
+  const legacyDarkUnlocked = Boolean(parsed.darkCelUnlocked);
+  const legacyShadowUnlocked = Boolean(parsed.shadowCelUnlocked);
+  const darkUnlocked = Boolean(legacyDarkUnlocked || parsed.celestialForm === 'dark');
+  const shadowUnlocked = Boolean(
+    legacyShadowUnlocked ||
+      darkUnlocked ||
+      parsed.celestialForm === 'shadow',
+  );
+  let celestialForm: CelestialForm = 'base';
+  if (
+    parsed.celestialForm === 'base' ||
+    parsed.celestialForm === 'shadow' ||
+    parsed.celestialForm === 'dark'
+  ) {
+    celestialForm = parsed.celestialForm;
+  } else if (legacyDarkUnlocked && parsed.darkCelActive) {
+    celestialForm = 'dark';
+  } else if (legacyShadowUnlocked && parsed.shadowCelActive) {
+    celestialForm = 'shadow';
+  }
+  if (celestialForm === 'dark' && !darkUnlocked) {
+    celestialForm = shadowUnlocked ? 'shadow' : 'base';
+  } else if (celestialForm === 'shadow' && !shadowUnlocked) {
+    celestialForm = darkUnlocked ? 'dark' : 'base';
+  }
+  const darkCelActive = celestialForm === 'dark';
+  const shadowCelActive = celestialForm === 'shadow';
   return {
     bestScore: typeof parsed.bestScore === 'number' && Number.isFinite(parsed.bestScore) ? parsed.bestScore : base.bestScore,
     chaosPoints: typeof parsed.chaosPoints === 'number' && Number.isFinite(parsed.chaosPoints) ? parsed.chaosPoints : base.chaosPoints,
@@ -1667,6 +1809,8 @@ export function sanitizeLoadedSave(parsed?: Partial<SaveData> | null): SaveData 
       ...DEFAULT_KEYBINDS,
       ...(parsed.keybinds ?? {}),
       warp: typeof parsed.keybinds?.warp === 'string' && parsed.keybinds.warp.length > 0 ? parsed.keybinds.warp : DEFAULT_KEYBINDS.warp,
+      reality: typeof parsed.keybinds?.reality === 'string' && parsed.keybinds.reality.length > 0 ? parsed.keybinds.reality : DEFAULT_KEYBINDS.reality,
+      creation: typeof parsed.keybinds?.creation === 'string' && parsed.keybinds.creation.length > 0 ? parsed.keybinds.creation : DEFAULT_KEYBINDS.creation,
       lookBehind: typeof parsed.keybinds?.lookBehind === 'string' && parsed.keybinds.lookBehind.length > 0 ? parsed.keybinds.lookBehind : DEFAULT_KEYBINDS.lookBehind,
       vehLookLeft: typeof parsed.keybinds?.vehLookLeft === 'string' && parsed.keybinds.vehLookLeft.length > 0 ? parsed.keybinds.vehLookLeft : DEFAULT_KEYBINDS.vehLookLeft,
       vehLookRight: typeof parsed.keybinds?.vehLookRight === 'string' && parsed.keybinds.vehLookRight.length > 0 ? parsed.keybinds.vehLookRight : DEFAULT_KEYBINDS.vehLookRight,
@@ -1684,8 +1828,14 @@ export function sanitizeLoadedSave(parsed?: Partial<SaveData> | null): SaveData 
         : 0,
     difficulty: validDifficulty,
     cheatUnlocked: Boolean(parsed.cheatUnlocked),
-    darkCelUnlocked: Boolean(parsed.darkCelUnlocked),
-    darkCelActive: Boolean(parsed.darkCelUnlocked && parsed.darkCelActive),
+    darkCelUnlocked: darkUnlocked,
+    darkCelActive,
+    celestialForm,
+    shadowCelUnlocked: shadowUnlocked,
+    shadowCelActive,
+    cosmicAscended: Boolean(parsed.cosmicAscended),
+    beingEndUnlocked: Boolean(parsed.beingEndUnlocked),
+    totalCreationUnlocked: Boolean(parsed.totalCreationUnlocked),
     allowInfiniteTerrain: Boolean(parsed.allowInfiniteTerrain),
     autoHideHud: typeof parsed.autoHideHud === 'boolean' ? parsed.autoHideHud : true,
     hudAlwaysShow: sanitizeHudAlwaysShow(parsed.hudAlwaysShow),
@@ -1722,7 +1872,11 @@ export function computeSaveProgressScore(s: SaveData): number {
     bountyClaimed * 250 +
     Math.max(0, (s.villainArcChapter ?? 1) - 1) * 500 +
     (s.villainArcProgress ?? 0) * 50 +
+    (s.shadowCelUnlocked ? 3000 : 0) +
     (s.darkCelUnlocked ? 5000 : 0) +
+    (s.cosmicAscended ? 12000 : 0) +
+    (s.beingEndUnlocked ? 25000 : 0) +
+    (s.totalCreationUnlocked ? 50000 : 0) +
     (s.cheatUnlocked ? 2500 : 0) +
     upgSum * 200 +
     Math.max(0, (s.upgradeCap ?? BASE_UPGRADE_CAP) - BASE_UPGRADE_CAP) * 100 +
@@ -2878,21 +3032,25 @@ export function generateInfiniteCosmicSector(sx: number, sy: number, sz: number)
 export interface CosmicHazardDrainInput {
   isInsideSun: boolean;
   isInsideBlackHole: boolean;
+  /** True only for the Dark Cel form. */
   isDarkCel: boolean;
+  /** True for the Shadow Cel form (same cosmic survival, lower power). */
+  isShadowCel?: boolean;
   godMode: boolean;
 }
 
 /**
  * Computes cosmic HP drain per second:
- * - Normal Cel inside a Star or Black Hole takes 3 HP/s (shadow/dark forms take 1 HP per 10s = 0.1 HP/s).
- * - Outside stars/black holes in deep space vacuum: Normal Cel takes 1 HP/s, Dark Cel takes 0 HP/s.
+ * - Normal Cel inside a Star or Black Hole takes 3 HP/s (Shadow/Dark forms take 1 HP per 10s = 0.1 HP/s).
+ * - Outside stars/black holes in deep space vacuum: Normal Cel takes 1 HP/s, ascended forms take 0 HP/s.
  */
 export function computeCosmicHazardDrainPerSec(input: CosmicHazardDrainInput): number {
   if (input.godMode) return 0;
+  const ascended = input.isDarkCel || Boolean(input.isShadowCel);
   if (input.isInsideSun || input.isInsideBlackHole) {
-    return input.isDarkCel ? 0.1 : 3.0;
+    return ascended ? 0.1 : 3.0;
   }
-  return input.isDarkCel ? 0 : 1.0;
+  return ascended ? 0 : 1.0;
 }
 
 export interface Vec3Like {
@@ -2936,6 +3094,7 @@ export interface HudWakeTrackState {
   notoriety: number;
   planetsDestroyed: number;
   darkCelActive: boolean;
+  shadowCelActive: boolean;
   combo: number;
   activeMissionId: string | null;
   missionsCompleted: number;
@@ -3005,6 +3164,7 @@ export function evaluateHudWakeTriggers(
     curr.notoriety !== prev.notoriety ||
     curr.planetsDestroyed !== prev.planetsDestroyed ||
     curr.darkCelActive !== prev.darkCelActive ||
+    curr.shadowCelActive !== prev.shadowCelActive ||
     (curr.combo > 1 && curr.combo !== prev.combo)
   ) {
     wakeSet.add('heat');
@@ -3096,8 +3256,8 @@ export function computeDistantStarBillboardScale(
 
   const farRatio = Math.max(0, Math.min(1, (safeDist - safeR * 1.8) / (safeR * 5.2)));
   const smoothFar = farRatio * farRatio * (3 - 2 * farRatio);
-  const minOp = isPrimarySun ? 0.56 : 0.42;
-  const maxOp = isPrimarySun ? 0.96 : 0.86;
+  const minOp = isPrimarySun ? 0.68 : 0.54;
+  const maxOp = isPrimarySun ? 1.0 : 0.98;
   const opacity = minOp + (maxOp - minOp) * smoothFar;
 
   return { spriteScale, opacity };
@@ -3135,7 +3295,7 @@ export function parseGraphicsDistanceInput(
 }
 
 /**
- * Super Alt hyper-beam drains 7 CC coins per millisecond (7,000 CC/s).
+ * Super Alt hyper-beam drains 77 Cel Chaos coins every 177ms (~435.03 CC/s).
  * Carries fractional ticks across fast frames so 60Hz/120Hz drain totals match identically.
  */
 export function computeSuperLaserCcCost(
@@ -3149,7 +3309,7 @@ export function computeSuperLaserCcCost(
   }
   const safeDt = Number.isFinite(dt) ? Math.max(0, dt) : 0;
   const safeCarry = Number.isFinite(fracCarry) ? Math.max(0, fracCarry) : 0;
-  const rawCost = safeDt * 7000 + safeCarry;
+  const rawCost = safeDt * 1000 * (77 / 177) + safeCarry;
   const wholeCost = Math.floor(rawCost);
   const deducted = Math.min(safeCc, wholeCost);
   const nextCc = Math.max(0, safeCc - deducted);

@@ -24,7 +24,7 @@ try {
   const s = JSON.parse(localStorage.getItem(k) || '{}');
   s.mobileWizardCompleted = true;
   s.mobileControlsMode = 'on';
-  s.mobilePerfMigration = 2;
+  s.mobilePerfMigration = 3;
   if (!s.quality) s.quality = 'low';
   localStorage.setItem(k, JSON.stringify(s));
 } catch (e) {}
@@ -135,7 +135,7 @@ with sync_playwright() as pw:
         print(json.dumps(report, indent=2))
         sys.exit(1)
 
-    page.wait_for_timeout(2500)  # let CloudCutscene / banners / wizard settle
+    page.wait_for_timeout(3200)  # let CloudCutscene / banners / auto-hide fades settle
 
     probe = page.evaluate(PROBE)
     report.update(probe)
@@ -145,7 +145,7 @@ with sync_playwright() as pw:
     for row in probe["rows"]:
         slot = row["id"]
         try:
-            page.locator(f'[data-mobile-slot="{slot}"]').click(trial=True, timeout=1500)
+            page.locator(f'[data-mobile-slot="{slot}"]').click(trial=True, timeout=6000)
             actionability[slot] = "TAPPABLE"
         except Exception:
             actionability[slot] = "BLOCKED"
@@ -184,6 +184,6 @@ with sync_playwright() as pw:
 
     browser.close()
 
-report["ok"] = report.get("buttonCount", 0) == 11 and report.get("tappableCount", 0) == 11
+report["ok"] = report.get("buttonCount", 0) == 9 and report.get("tappableCount", 0) == 9
 print(json.dumps(report, indent=2))
 sys.exit(0 if report["ok"] else 1)

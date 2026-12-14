@@ -305,6 +305,56 @@
   box-shadow: 0 3px 14px rgba(0, 0, 0, 0.45);
 }
 
+/* Settings/danger scroll panes: explicit touch panning and a visible cyber scrollbar. */
+.cel-scroll-pane {
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(56, 189, 248, 0.85) rgba(17, 13, 30, 0.9);
+}
+
+.cel-scroll-pane::-webkit-scrollbar {
+  width: 10px;
+}
+
+.cel-scroll-pane::-webkit-scrollbar-track {
+  background: rgba(17, 13, 30, 0.9);
+  border-left: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.cel-scroll-pane::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, #38bdf8, #a855f7);
+  border-radius: 9999px;
+  border: 2px solid rgba(17, 13, 30, 0.9);
+}
+
+.cel-scroll-pane::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, #7dd3fc, #c084fc);
+}
+
+.cel-sun-flare {
+  border-radius: 9999px;
+  background:
+    radial-gradient(circle at 50% 50%, rgba(255, 255, 248, 0.98) 0%, rgba(255, 243, 186, 0.86) 5%, rgba(255, 205, 108, 0.34) 15%, rgba(255, 154, 52, 0.12) 33%, transparent 62%),
+    conic-gradient(from 12deg, transparent 0deg, rgba(255, 247, 205, 0.3) 18deg, transparent 42deg, rgba(255, 226, 151, 0.2) 78deg, transparent 110deg, rgba(255, 255, 235, 0.24) 148deg, transparent 190deg, rgba(255, 211, 124, 0.2) 242deg, transparent 280deg, rgba(255, 246, 209, 0.28) 332deg, transparent 360deg);
+  filter: blur(2.5px);
+  animation: celSunPulse 4.8s ease-in-out infinite;
+}
+
+@keyframes celSunPulse {
+  0%, 100% { transform: translate(-50%, -50%) scale(1); opacity: 0.86; }
+  50% { transform: translate(-50%, -50%) scale(1.035); opacity: 1; }
+}
+
+.cel-transition-veil {
+  background:
+    radial-gradient(ellipse at 22% 32%, rgba(255, 255, 255, 0.38), transparent 34%),
+    radial-gradient(ellipse at 78% 24%, rgba(186, 230, 253, 0.34), transparent 31%),
+    radial-gradient(ellipse at 62% 66%, rgba(255, 228, 230, 0.3), transparent 38%),
+    radial-gradient(ellipse at 38% 78%, rgba(224, 242, 254, 0.28), transparent 36%);
+  filter: blur(2.5px);
+}
+
 @keyframes celToastIn {
   from {
     opacity: 0;
@@ -320,3 +370,778 @@
   animation: celToastIn 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+/* ==========================================================================
+   CINEMATIC BOOT LOADER — replaces the old black first-paint frame
+   ========================================================================== */
+.cel-boot {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  isolation: isolate;
+  background:
+    radial-gradient(120% 120% at 50% -10%, #1b0e34 0%, #0a0714 46%, #050409 100%);
+  color: #f5efff;
+  transition:
+    opacity 760ms cubic-bezier(0.4, 0, 0.2, 1),
+    visibility 0s linear 760ms;
+}
+
+.cel-boot.is-ready {
+  cursor: progress;
+}
+
+.cel-boot.is-leaving {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.cel-boot__aurora {
+  position: absolute;
+  inset: -30%;
+  background:
+    radial-gradient(38% 38% at 24% 30%, rgba(192, 132, 252, 0.26), transparent 70%),
+    radial-gradient(34% 34% at 78% 24%, rgba(56, 189, 248, 0.17), transparent 72%),
+    radial-gradient(42% 42% at 62% 82%, rgba(255, 43, 87, 0.16), transparent 74%);
+  animation: celBootAurora 18s ease-in-out infinite alternate;
+}
+
+.cel-boot__grid {
+  position: absolute;
+  inset: -8%;
+  opacity: 0.22;
+  background-image:
+    linear-gradient(rgba(192, 132, 252, 0.16) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(192, 132, 252, 0.16) 1px, transparent 1px);
+  background-size: 64px 64px;
+  -webkit-mask-image: radial-gradient(72% 64% at 50% 48%, #000 0%, transparent 78%);
+  mask-image: radial-gradient(72% 64% at 50% 48%, #000 0%, transparent 78%);
+  animation: celBootGridDrift 16s linear infinite;
+}
+
+.cel-boot__vignette {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(90% 80% at 50% 50%, transparent 42%, rgba(3, 2, 8, 0.72) 100%),
+    linear-gradient(180deg, rgba(3, 2, 8, 0.65) 0%, transparent 18%, transparent 82%, rgba(3, 2, 8, 0.8) 100%);
+  pointer-events: none;
+}
+
+.cel-boot__stars {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.cel-boot__stars span {
+  position: absolute;
+  border-radius: 9999px;
+  background: #ffffff;
+  box-shadow: 0 0 8px rgba(220, 204, 255, 0.9);
+  animation-name: celBootStarFloat;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+}
+
+.cel-boot__scan {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -40vh;
+  height: 34vh;
+  pointer-events: none;
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.045) 44%,
+    rgba(192, 132, 252, 0.2) 50%,
+    rgba(255, 255, 255, 0.045) 56%,
+    transparent 100%
+  );
+  animation: celBootScan 6.8s linear infinite;
+}
+
+.cel-boot__inner {
+  position: relative;
+  z-index: 2;
+  width: min(1180px, 92vw);
+  display: grid;
+  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
+  align-items: center;
+  gap: clamp(20px, 4vw, 64px);
+}
+
+.cel-boot__visual {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 300px;
+  animation: celBootRise 900ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.cel-boot__halo {
+  position: absolute;
+  width: min(80%, 470px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    rgba(255, 136, 74, 0.34) 0%,
+    rgba(192, 132, 252, 0.22) 42%,
+    transparent 70%
+  );
+  animation: celBootHalo 5.6s ease-in-out infinite;
+}
+
+.cel-boot__gif {
+  position: relative;
+  width: min(100%, 460px);
+  height: auto;
+  border-radius: 18px;
+  mix-blend-mode: screen;
+  filter: sepia(0.5) saturate(2.35) hue-rotate(216deg) contrast(1.06) brightness(1.04);
+  -webkit-mask-image: radial-gradient(ellipse at center, #000 64%, transparent 94%);
+  mask-image: radial-gradient(ellipse at center, #000 64%, transparent 94%);
+  -webkit-user-select: none;
+  user-select: none;
+  pointer-events: none;
+}
+
+.cel-boot__corner {
+  position: absolute;
+  width: 26px;
+  height: 26px;
+  border: 1.5px solid rgba(192, 132, 252, 0.7);
+  filter: drop-shadow(0 0 8px rgba(192, 132, 252, 0.5));
+  pointer-events: none;
+}
+
+.cel-boot__corner--tl { top: 4%; left: 4%; border-right: 0; border-bottom: 0; }
+.cel-boot__corner--tr { top: 4%; right: 4%; border-left: 0; border-bottom: 0; }
+.cel-boot__corner--bl { bottom: 8%; left: 4%; border-right: 0; border-top: 0; }
+.cel-boot__corner--br { bottom: 8%; right: 4%; border-left: 0; border-top: 0; }
+
+.cel-boot__visual-tag {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.32em;
+  white-space: nowrap;
+  color: rgba(200, 182, 230, 0.72);
+}
+
+.cel-boot__panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  animation: celBootRise 900ms cubic-bezier(0.22, 1, 0.36, 1) 120ms both;
+}
+
+.cel-boot__eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+  color: #c8b0ea;
+}
+
+.cel-boot__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background: #34d399;
+  box-shadow: 0 0 10px rgba(52, 211, 153, 0.9);
+  animation: celBootDot 1.2s ease-in-out infinite;
+}
+
+.cel-boot__title {
+  position: relative;
+  margin: 0;
+  font-family: 'Barlow Condensed', 'Arial Narrow', system-ui, sans-serif;
+  font-size: clamp(44px, 6.4vw, 92px);
+  font-weight: 800;
+  font-style: italic;
+  line-height: 0.86;
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+  background-image:
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.5) 0 1px, transparent 1px 5px),
+    linear-gradient(
+      100deg,
+      #ffffff 0%,
+      #e9d5ff 18%,
+      #ff8fa3 36%,
+      #ff2b57 50%,
+      #c084fc 64%,
+      #7dd3fc 82%,
+      #ffffff 100%
+    );
+  background-size: 100% 100%, 240% 100%;
+  background-position: 0 0, 0 0;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+  filter: drop-shadow(0 0 18px rgba(255, 43, 87, 0.26));
+  animation: celBootTitleShift 7s linear infinite;
+}
+
+.cel-boot__sub {
+  margin: 0;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+  color: #a79bb8;
+}
+
+.cel-boot__meter {
+  position: relative;
+  height: 13px;
+  margin-top: 4px;
+  background: rgba(8, 6, 16, 0.9);
+  border: 1px solid rgba(192, 132, 252, 0.34);
+  box-shadow:
+    inset 0 0 14px rgba(0, 0, 0, 0.8),
+    0 0 18px rgba(192, 132, 252, 0.12);
+  clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 7px, 100% 100%, 7px 100%, 0 calc(100% - 7px));
+  overflow: hidden;
+}
+
+.cel-boot__meter-track {
+  position: absolute;
+  inset: 0;
+  background-image: repeating-linear-gradient(
+    90deg,
+    rgba(0, 0, 0, 0.55) 0 1px,
+    transparent 1px 9px
+  );
+  opacity: 0.75;
+  animation: celBootMeterTicks 1.1s linear infinite;
+}
+
+.cel-boot__meter-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  background: linear-gradient(90deg, #6d28d9 0%, #c084fc 46%, #ff2b57 100%);
+  box-shadow: 0 0 16px rgba(255, 43, 87, 0.55);
+  transition: width 180ms linear;
+}
+
+.cel-boot__meter-head {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 3px;
+  margin-left: -1.5px;
+  background: #ffffff;
+  box-shadow: 0 0 12px rgba(255, 255, 255, 0.95), 0 0 22px rgba(255, 43, 87, 0.8);
+  transition: left 180ms linear;
+  animation: celBootMeterHead 0.9s ease-in-out infinite;
+}
+
+.cel-boot__readout {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.cel-boot__message {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: #ecdcff;
+  text-shadow: 0 0 18px rgba(192, 132, 252, 0.45);
+}
+
+.cel-boot__percent {
+  font-family: 'Barlow Condensed', system-ui, sans-serif;
+  font-size: 24px;
+  font-weight: 800;
+  font-style: italic;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  color: #ff8fa3;
+  text-shadow: 0 0 20px rgba(255, 43, 87, 0.55);
+}
+
+.cel-boot__glyphs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 13px;
+  line-height: 1;
+  color: #c084fc;
+}
+
+.cel-boot__glyphs span {
+  animation: celBootGlyph 1.6s ease-in-out infinite;
+  text-shadow: 0 0 12px rgba(192, 132, 252, 0.65);
+}
+
+.cel-boot__ticker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 22px;
+  margin-top: 2px;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
+  color: rgba(167, 155, 184, 0.88);
+}
+
+.cel-boot__hint {
+  position: absolute;
+  bottom: 22px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+  margin: 0;
+  padding: 0 16px;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 9px;
+  font-weight: 500;
+  letter-spacing: 0.3em;
+  text-align: center;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: rgba(167, 155, 184, 0.7);
+}
+
+@keyframes celBootAurora {
+  0% { transform: rotate(0deg) scale(1); }
+  100% { transform: rotate(9deg) scale(1.14); }
+}
+
+@keyframes celBootGridDrift {
+  from { background-position: 0 0, 0 0; }
+  to { background-position: 64px 64px, 64px 64px; }
+}
+
+@keyframes celBootStarFloat {
+  0%, 100% { transform: translate3d(0, 0, 0); opacity: 0.25; }
+  50% { transform: translate3d(6px, -28px, 0); opacity: 0.95; }
+}
+
+@keyframes celBootScan {
+  0% { top: -40vh; opacity: 0; }
+  10% { opacity: 1; }
+  88% { opacity: 1; }
+  100% { top: 112vh; opacity: 0; }
+}
+
+@keyframes celBootRise {
+  from { opacity: 0; transform: translateY(18px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes celBootHalo {
+  0%, 100% { transform: scale(0.94); opacity: 0.7; }
+  50% { transform: scale(1.07); opacity: 1; }
+}
+
+@keyframes celBootDot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.72); }
+}
+
+@keyframes celBootTitleShift {
+  from { background-position: 0 0, 0 0; }
+  to { background-position: 0 -12px, 240% 0; }
+}
+
+@keyframes celBootMeterTicks {
+  from { background-position: 0 0; }
+  to { background-position: 9px 0; }
+}
+
+@keyframes celBootMeterHead {
+  0%, 100% { opacity: 0.75; }
+  50% { opacity: 1; }
+}
+
+@keyframes celBootGlyph {
+  0%, 100% { opacity: 0.28; transform: translateY(0) scale(0.92); }
+  50% { opacity: 1; transform: translateY(-3px) scale(1.08); }
+}
+
+@media (max-width: 900px) {
+  .cel-boot__inner {
+    grid-template-columns: minmax(0, 1fr);
+    width: min(560px, 92vw);
+    gap: 6px;
+    text-align: center;
+  }
+
+  .cel-boot__visual {
+    order: 1;
+    min-height: 0;
+    padding-bottom: 10px;
+  }
+
+  .cel-boot__panel {
+    order: 2;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .cel-boot__gif {
+    width: min(62vw, 300px);
+  }
+
+  .cel-boot__title {
+    font-size: clamp(38px, 11vw, 64px);
+  }
+
+  .cel-boot__readout,
+  .cel-boot__ticker,
+  .cel-boot__meter {
+    width: 100%;
+  }
+
+  .cel-boot__ticker,
+  .cel-boot__glyphs {
+    justify-content: center;
+  }
+
+  .cel-boot__corner {
+    width: 18px;
+    height: 18px;
+  }
+
+  .cel-boot__hint {
+    position: static;
+    margin-top: 18px;
+    white-space: normal;
+  }
+}
+
+@media (max-height: 560px) and (min-width: 901px) {
+  .cel-boot__visual { min-height: 200px; }
+  .cel-boot__gif { width: min(100%, 280px); }
+  .cel-boot__title { font-size: clamp(36px, 5vw, 64px); }
+  .cel-boot__glyphs { display: none; }
+  .cel-boot__ticker { display: none; }
+  .cel-boot__hint { bottom: 10px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cel-boot *,
+  .cel-boot *::before,
+  .cel-boot *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  .cel-boot {
+    transition: opacity 1ms linear, visibility 0s linear 1ms;
+  }
+
+  .cel-boot__title {
+    background-position: 50% 0, 28% 0;
+  }
+
+  .cel-boot__gif {
+    filter: sepia(0.5) saturate(2.35) hue-rotate(216deg) contrast(1.06) brightness(1.04);
+  }
+}
+
+   LAN MULTIPLAYER — cosmic glass lobby, HUD and mobile PVP controls
+   ========================================================================== */
+
+.lan-panel {
+  background:
+    linear-gradient(160deg, rgba(21, 13, 38, 0.97), rgba(7, 5, 14, 0.985)),
+    radial-gradient(circle at 18% 0%, rgba(168, 85, 247, 0.18), transparent 48%);
+  border: 1px solid rgba(192, 132, 252, 0.26);
+  box-shadow:
+    0 30px 100px rgba(0, 0, 0, 0.72),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 0 0 1px rgba(0, 0, 0, 0.4);
+}
+
+.lan-panel::-webkit-scrollbar,
+.lan-panel *::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.lan-panel::-webkit-scrollbar-thumb,
+.lan-panel *::-webkit-scrollbar-thumb {
+  background: rgba(168, 85, 247, 0.38);
+  border-radius: 8px;
+}
+.lan-panel::-webkit-scrollbar-track,
+.lan-panel *::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.lan-card {
+  background:
+    linear-gradient(165deg, rgba(26, 16, 48, 0.92), rgba(9, 6, 18, 0.96)),
+    radial-gradient(circle at 90% 8%, rgba(56, 189, 248, 0.12), transparent 42%);
+  border: 1px solid rgba(192, 132, 252, 0.28);
+  box-shadow:
+    0 18px 46px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.lan-starfield {
+  background-image:
+    radial-gradient(1.4px 1.4px at 12% 18%, rgba(233, 213, 255, 0.85), transparent 60%),
+    radial-gradient(1px 1px at 28% 64%, rgba(125, 211, 252, 0.8), transparent 60%),
+    radial-gradient(1.6px 1.6px at 44% 28%, rgba(255, 255, 255, 0.75), transparent 60%),
+    radial-gradient(1px 1px at 62% 78%, rgba(216, 180, 254, 0.8), transparent 60%),
+    radial-gradient(1.3px 1.3px at 76% 36%, rgba(255, 143, 163, 0.75), transparent 60%),
+    radial-gradient(1px 1px at 88% 72%, rgba(255, 255, 255, 0.7), transparent 60%),
+    radial-gradient(1.2px 1.2px at 54% 92%, rgba(125, 211, 252, 0.7), transparent 60%),
+    radial-gradient(1px 1px at 8% 88%, rgba(255, 255, 255, 0.6), transparent 60%);
+  background-size: 520px 520px;
+  animation: lanStarDrift 60s linear infinite;
+}
+
+@keyframes lanStarDrift {
+  from { background-position: 0 0; }
+  to { background-position: 520px 1040px; }
+}
+
+.lan-scanlines {
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.028) 0,
+    rgba(255, 255, 255, 0.028) 1px,
+    transparent 1px,
+    transparent 4px
+  );
+  mix-blend-mode: screen;
+}
+
+.lan-hud-card {
+  background: linear-gradient(160deg, rgba(14, 9, 26, 0.82), rgba(7, 5, 14, 0.9));
+  border: 1px solid rgba(192, 132, 252, 0.25);
+  box-shadow:
+    0 8px 22px rgba(0, 0, 0, 0.46),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+.lan-hud-frame {
+  background:
+    linear-gradient(#c084fc, #c084fc) left 10px top 10px / 26px 2px no-repeat,
+    linear-gradient(#c084fc, #c084fc) left 10px top 10px / 2px 26px no-repeat,
+    linear-gradient(#38bdf8, #38bdf8) right 10px top 10px / 26px 2px no-repeat,
+    linear-gradient(#38bdf8, #38bdf8) right 10px top 10px / 2px 26px no-repeat,
+    linear-gradient(#ff3d61, #ff3d61) left 10px bottom 10px / 26px 2px no-repeat,
+    linear-gradient(#ff3d61, #ff3d61) left 10px bottom 10px / 2px 26px no-repeat,
+    linear-gradient(#c084fc, #c084fc) right 10px bottom 10px / 26px 2px no-repeat,
+    linear-gradient(#c084fc, #c084fc) right 10px bottom 10px / 2px 26px no-repeat;
+  opacity: 0.55;
+}
+
+.lan-killfeed {
+  background: linear-gradient(90deg, rgba(10, 6, 20, 0.9), rgba(20, 10, 28, 0.74));
+  border: 1px solid rgba(255, 61, 97, 0.28);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  animation: lanKillIn 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes lanKillIn {
+  from { opacity: 0; transform: translateX(18px) scale(0.96); }
+  to { opacity: 1; transform: translateX(0) scale(1); }
+}
+
+/* ---------------- Mobile touch kit ---------------- */
+
+.lan-joystick {
+  position: absolute;
+  width: clamp(108px, 15vw, 148px);
+  height: clamp(108px, 15vw, 148px);
+  border-radius: 9999px;
+  display: grid;
+  place-items: center;
+  pointer-events: auto;
+  touch-action: none;
+  background:
+    radial-gradient(circle at 50% 50%, rgba(168, 85, 247, 0.12), rgba(7, 5, 14, 0.32) 62%, rgba(7, 5, 14, 0.08)),
+    repeating-conic-gradient(from 0deg, rgba(192, 132, 252, 0.16) 0deg 2deg, transparent 2deg 30deg);
+  border: 1.5px solid rgba(192, 132, 252, 0.38);
+  box-shadow:
+    0 12px 30px rgba(0, 0, 0, 0.5),
+    inset 0 0 26px rgba(168, 85, 247, 0.14),
+    0 0 22px rgba(168, 85, 247, 0.12);
+  opacity: 0.72;
+  transition: opacity 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.lan-joystick.is-active {
+  opacity: 1;
+  border-color: rgba(216, 180, 254, 0.8);
+  box-shadow:
+    0 12px 34px rgba(0, 0, 0, 0.55),
+    inset 0 0 30px rgba(168, 85, 247, 0.22),
+    0 0 30px rgba(168, 85, 247, 0.32);
+}
+
+.lan-joystick-ring {
+  position: absolute;
+  inset: 14%;
+  border-radius: 9999px;
+  border: 1px solid rgba(216, 180, 254, 0.24);
+  pointer-events: none;
+}
+
+.lan-joystick-ring-inner {
+  inset: 30%;
+  border-color: rgba(56, 189, 248, 0.18);
+}
+
+.lan-joystick-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 38%;
+  height: 38%;
+  border-radius: 9999px;
+  background:
+    radial-gradient(circle at 34% 26%, rgba(255, 255, 255, 0.38), rgba(255, 255, 255, 0) 44%),
+    linear-gradient(160deg, rgba(168, 85, 247, 0.92), rgba(88, 28, 135, 0.95));
+  border: 1.5px solid rgba(233, 213, 255, 0.7);
+  box-shadow:
+    0 8px 18px rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    0 0 18px rgba(168, 85, 247, 0.5);
+  pointer-events: none;
+  transition: transform 60ms linear;
+}
+
+.lan-joystick-label {
+  position: absolute;
+  bottom: 8%;
+  left: 50%;
+  transform: translateX(-50%);
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 8px;
+  letter-spacing: 0.24em;
+  color: rgba(233, 213, 255, 0.7);
+  pointer-events: none;
+}
+
+.lan-touch-btn {
+  --tone: 168, 85, 247;
+  position: relative;
+  width: clamp(50px, 7.4vw, 62px);
+  height: clamp(50px, 7.4vw, 62px);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  border: 1.5px solid rgba(var(--tone), 0.62);
+  background:
+    radial-gradient(circle at 32% 22%, rgba(255, 255, 255, 0.23), rgba(255, 255, 255, 0) 46%),
+    linear-gradient(165deg, rgba(25, 17, 44, 0.9), rgba(7, 5, 14, 0.94));
+  color: #f8f5ff;
+  box-shadow:
+    0 10px 22px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 0 16px rgba(var(--tone), 0.26);
+  clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px));
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-touch-callout: none;
+  user-select: none;
+  transition: transform 100ms cubic-bezier(0.22, 1, 0.36, 1), filter 120ms ease, box-shadow 120ms ease, background-color 120ms ease;
+}
+
+.lan-touch-btn-big {
+  width: clamp(62px, 9vw, 74px);
+  height: clamp(62px, 9vw, 74px);
+  border-width: 2px;
+}
+
+.lan-touch-btn.is-active {
+  transform: scale(0.94);
+  filter: brightness(1.35);
+  background:
+    radial-gradient(circle at 32% 22%, rgba(255, 255, 255, 0.32), rgba(255, 255, 255, 0) 50%),
+    linear-gradient(165deg, rgba(var(--tone), 0.62), rgba(var(--tone), 0.24));
+  box-shadow:
+    0 0 26px rgba(var(--tone), 0.75),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+.lan-touch-btn-label {
+  font-family: 'Barlow Condensed', system-ui, sans-serif;
+  font-weight: 800;
+  font-style: italic;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  line-height: 1;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.8);
+  pointer-events: none;
+}
+
+.lan-touch-btn-big .lan-touch-btn-label {
+  font-size: 14px;
+}
+
+.lan-touch-btn-hint {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 6.5px;
+  letter-spacing: 0.1em;
+  color: rgba(233, 213, 255, 0.64);
+  line-height: 1;
+  pointer-events: none;
+}
+
+@media (max-height: 560px) {
+  .lan-touch-btn {
+    width: 46px;
+    height: 46px;
+  }
+  .lan-touch-btn-big {
+    width: 56px;
+    height: 56px;
+  }
+  .lan-touch-btn-label { font-size: 10px; }
+  .lan-touch-btn-big .lan-touch-btn-label { font-size: 12px; }
+  .lan-touch-btn-hint { display: none; }
+  .lan-joystick { width: 104px; height: 104px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lan-starfield,
+  .lan-killfeed,
+  .lan-touch-btn,
+  .lan-joystick,
+  .lan-joystick-knob {
+    animation: none !important;
+    transition: none !important;
+  }
+}

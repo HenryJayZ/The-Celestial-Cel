@@ -29,8 +29,9 @@ const MAX_CRATERS = 48;
 export const MAX_CLIP_CRATERS = 32;
 const MAX_CRATER_DEPTH = 14.0;
 const MAX_CRATER_RADIUS = 19.0;
-const RADIAL_SEGS = 28;
-const RING_STEPS = 10;
+const RADIAL_SEGS = 40;
+const RING_STEPS = 14;
+const CRATER_PROFILE_POWER = 2.35;
 
 // Shared GPU uniform block so flat roads, sidewalks, plazas, and chunk terrains
 // discard fragments directly above sunken 3D crater openings cleanly from any angle.
@@ -63,7 +64,14 @@ varying vec3 vCraterWorldPos;`,
       .replace(
         '#include <worldpos_vertex>',
         `#include <worldpos_vertex>
-vCraterWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
+vec4 celClipLocal = vec4(transformed, 1.0);
+#ifdef USE_BATCHING
+  celClipLocal = batchingMatrix * celClipLocal;
+#endif
+#ifdef USE_INSTANCING
+  celClipLocal = instanceMatrix * celClipLocal;
+#endif
+vCraterWorldPos = (modelMatrix * celClipLocal).xyz;`,
       );
 
     shader.fragmentShader = shader.fragmentShader
@@ -80,9 +88,11 @@ varying vec3 vCraterWorldPos;`,
 for (int ci = 0; ci < ${MAX_CLIP_CRATERS}; ci++) {
   if (ci >= uClipCraterCount) break;
   vec4 cr = uClipCraters[ci];
-  if (cr.w > 0.1 && abs(vCraterWorldPos.y - cr.y) < 3.6) {
+  // Discard the whole deformed ground sheet inside the bowl, not just the
+  // shallow rim. Higher bridges/floors above the rim stay intact.
+  if (cr.w > 0.1 && vCraterWorldPos.y <= cr.y + 1.35 && vCraterWorldPos.y >= cr.y - 24.0) {
     float cd = length(vCraterWorldPos.xz - cr.xz);
-    if (cd < cr.w * 0.96) discard;
+    if (cd < cr.w * 1.02) discard;
   }
 }`,
       );
@@ -224,9 +234,9 @@ function buildOrUpdateCraterPitGeometry(
   pos[1] = -depth;
   pos[2] = 0;
   const deepGlow = Math.min(1, Math.max(0, (depth - 1.5) / 6.5));
-  col[0] = 0.1 + deepGlow * 0.48;
-  col[1] = 0.08 + deepGlow * 0.16;
-  col[2] = 0.09 + deepGlow * 0.05;
+  col[0] = 0.045 + deepGlow * 0.18;
+  col[1] = 0.028 + deepGlow * 0.055;
+  col[2] = 0.02 + deepGlow * 0.018;
 
   const outerRadius = radius * 1.18;
   const lipHeight = Math.min(0.45, 0.1 + depth * 0.065);
@@ -248,31 +258,35 @@ function buildOrUpdateCraterPitGeometry(
       let cb = 0.23;
 
       if (radialNorm <= 1.0) {
-        const u = 1 - radialNorm;
-        const strataStep = Math.sin(radialNorm * Math.PI * 5 + seed) * 0.035 * depth;
-        y = -depth * Math.pow(u, 1.38) + strataStep * (1 - radialNorm * 0.5);
+        // Steep walls + flat floor: a real impact bowl. The old curve rose
+        // almost horizontally at the rim, which read as a convex gray lid.
+        const bowl = 1 - Math.pow(radialNorm, CRATER_PROFILE_POWER);
+        const strataStep =
+          Math.sin(radialNorm * Math.PI * 7 + seed) * 0.05 * depth +
+          Math.cos(angle * 6 + seed) * 0.02 * depth;
+        y = -depth * bowl + strataStep * bowl;
 
         if (radialNorm < 0.32) {
-          cr = 0.14 + deepGlow * 0.32;
-          cg = 0.1 + deepGlow * 0.12;
-          cb = 0.1;
+          cr = 0.055 + deepGlow * 0.16;
+          cg = 0.033 + deepGlow * 0.055;
+          cb = 0.024;
         } else if (radialNorm < 0.72) {
-          const band = 0.9 + 0.18 * Math.sin(radialNorm * 18);
-          cr = 0.29 * band;
-          cg = 0.23 * band;
-          cb = 0.19 * band;
+          const band = 0.82 + 0.28 * Math.sin(radialNorm * 22);
+          cr = 0.095 * band;
+          cg = 0.062 * band;
+          cb = 0.044 * band;
         } else {
-          cr = 0.34;
-          cg = 0.33;
-          cb = 0.36;
+          cr = 0.055;
+          cg = 0.041;
+          cb = 0.033;
         }
       } else {
         const lipT = (radialNorm - 1.0) / 0.18;
-        y = lipHeight * Math.sin((1 - lipT) * Math.PI * 0.85) * (1 - lipT);
+        y = lipHeight * Math.sin((1 - lipT) * Math.PI * 0.85) * (1 - lipT) * 0.28;
         if (r === RING_STEPS) y = -0.02;
-        cr = 0.3;
-        cg = 0.3;
-        cb = 0.33;
+        cr = 0.085;
+        cg = 0.062;
+        cb = 0.048;
       }
 
       pos[vi * 3] = Math.cos(angle) * effR;
@@ -428,9 +442,8 @@ export function createCraterSystem(scene: THREE.Scene): CraterSystem {
       const r2 = c.radius * c.radius;
       const d2 = dx * dx + dz * dz;
       if (d2 < r2) {
-        const radialNorm = Math.sqrt(d2) / c.radius;
-        const u = Math.max(0, 1 - radialNorm);
-        const dent = c.depth * Math.pow(u, 1.38);
+        const radialNorm = Math.min(1, Math.sqrt(d2) / c.radius);
+        const dent = c.depth * (1 - Math.pow(radialNorm, CRATER_PROFILE_POWER));
         if (dent > maxDent) maxDent = dent;
       }
     }

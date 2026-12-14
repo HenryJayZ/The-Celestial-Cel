@@ -74,6 +74,17 @@ export interface EnemyUnit {
   patrolAngle: number;
   radius: number;
   height: number;
+  // --- Singularity event-horizon mechanics (only used by boss_singularity) ---
+  mechKind: number;       // 0 idle, 1 gravity, 2 collapse, 3 orbs, 4 beam sweep, 5 phase rifts
+  mechSeq: number;        // deterministic cycle counter
+  mechTimer: number;      // total remaining duration of current mechanic
+  mechWindup: number;     // remaining telegraph time before the mechanic fires
+  mechCd: number;         // cooldown until the next mechanic
+  mechTick: number;       // per-mechanic payload/hit tick accumulator
+  shieldRegenTimer: number;
+  regenTimer: number;
+  beamAngle: number;
+  desperation: boolean;
 }
 
 interface EnemyProjectile {
@@ -86,6 +97,10 @@ interface EnemyProjectile {
   vz: number;
   life: number;
   damage: number;
+  kind: 'bolt' | 'orb';
+  radius: number;
+  homing: number;
+  poolIndex?: number;
 }
 
 export interface CombatSystem {
@@ -105,7 +120,9 @@ export interface CombatSystem {
   setDifficulty: (mode: DifficultyMode) => void;
   setPlayerPowerScale: (playerMaxHp: number, upgradeTotal: number) => void;
   cycleLockOn: (playerX: number, playerY: number, playerZ: number, camDir: THREE.Vector3) => EnemyUnit | null;
+  lockOnTarget: (enemy: EnemyUnit | null) => void;
   clearLockOn: () => void;
+  neutralizeStreetAggro: () => void;
   applyAttackToEnemy: (
     enemy: EnemyUnit,
     baseDamage: number,
@@ -141,6 +158,8 @@ export interface CombatSystem {
     frustum?: THREE.Frustum | null;
     renderDistance?: number;
     onPlayerHit: (damage: number, parried: boolean, attacker: EnemyUnit | null) => void;
+    /** Drags Cel toward the Singularity during a telegraphed gravity-well pull. */
+    onGravityPull?: (pullX: number, pullZ: number, strength: number, dt: number) => void;
     onMissionComplete: (mission: MissionDef) => void;
   }) => void;
   dispose: () => void;
@@ -1205,6 +1224,172 @@ export function createCombatSystem(
   singularityArenaGroup.add(arenaDisk, arenaInnerRing, arenaOuterRing, arenaDome);
   root.add(singularityArenaGroup);
 
+  // =========================================================================
+  // SINGULARITY EVENT-HORIZON MECHANIC VFX (all pooled/hidden by default)
+  // =========================================================================
+  const singularityMechGroup = new THREE.Group();
+  singularityMechGroup.visible = false;
+  root.add(singularityMechGroup);
+
+  const gravityWellGroup = new THREE.Group();
+  const gravityRings: THREE.Mesh[] = [];
+  for (let i = 0; i < 3; i++) {
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(4.4 + i * 3.6, 0.12, 8, 48),
+      new THREE.MeshBasicMaterial({
+        color: i === 1 ? 0xe879f9 : 0xff2b57,
+        transparent: true,
+        opacity: 0.72,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    ring.rotation.x = Math.PI / 2;
+    gravityWellGroup.add(ring);
+    gravityRings.push(ring);
+  }
+  gravityWellGroup.visible = false;
+  singularityMechGroup.add(gravityWellGroup);
+
+  const collapseRingMat = new THREE.MeshBasicMaterial({
+    color: 0xff2b57,
+    transparent: true,
+    opacity: 0.85,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const collapseRing = new THREE.Mesh(new THREE.RingGeometry(0.94, 1, 72), collapseRingMat);
+  collapseRing.rotation.x = -Math.PI / 2;
+  collapseRing.visible = false;
+  singularityMechGroup.add(collapseRing);
+
+  // Accretion beam sweep: a 60-unit blade of crimson plasma on the arena plane
+  const sweepGroup = new THREE.Group();
+  const sweepGeo = new THREE.CylinderGeometry(1.15, 1.15, 1, 12, 1, true);
+  sweepGeo.rotateX(Math.PI / 2);
+  sweepGeo.translate(0, 0, 0.5);
+  const sweepMat = new THREE.MeshBasicMaterial({
+    color: 0xff2b57,
+    transparent: true,
+    opacity: 0.72,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const sweepCoreGeo = new THREE.CylinderGeometry(0.22, 0.22, 62, 8, 1, true);
+  sweepCoreGeo.rotateX(Math.PI / 2);
+  const sweepCoreMat = new THREE.MeshBasicMaterial({
+    color: 0xffd1dd,
+    transparent: true,
+    opacity: 0.92,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const sweepBeam = new THREE.Mesh(sweepGeo, sweepMat);
+  sweepBeam.scale.z = 60;
+  const sweepCore = new THREE.Mesh(sweepCoreGeo, sweepCoreMat);
+  sweepCore.position.z = 31;
+  const sweepBase = new THREE.Mesh(
+    new THREE.TorusGeometry(1.5, 0.16, 8, 24),
+    new THREE.MeshBasicMaterial({ color: 0xff2b57, transparent: true, opacity: 0.9 }),
+  );
+  sweepBase.rotation.x = Math.PI / 2;
+  sweepGroup.add(sweepBeam, sweepCore, sweepBase);
+  sweepGroup.visible = false;
+  singularityMechGroup.add(sweepGroup);
+
+  const riftGroup = new THREE.Group();
+  const riftRings: THREE.Mesh[] = [];
+  for (let i = 0; i < 3; i++) {
+    const rift = new THREE.Mesh(
+      new THREE.TorusGeometry(1.15, 0.085, 8, 28),
+      new THREE.MeshBasicMaterial({
+        color: 0xd946ef,
+        transparent: true,
+        opacity: 0.85,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    rift.rotation.x = -Math.PI / 2;
+    riftGroup.add(rift);
+    riftRings.push(rift);
+  }
+  riftGroup.visible = false;
+  singularityMechGroup.add(riftGroup);
+
+  // Pooled homing orbs: 12 maximum, reused every volley (no unbounded growth).
+  const ORB_POOL_SIZE = 12;
+  const orbPool: THREE.Mesh[] = [];
+  const orbInUse: boolean[] = [];
+  for (let i = 0; i < ORB_POOL_SIZE; i++) {
+    const orb = new THREE.Mesh(
+      new THREE.SphereGeometry(0.52, 14, 10),
+      new THREE.MeshBasicMaterial({
+        color: 0xff2b57,
+        transparent: true,
+        opacity: 0.92,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    const halo = new THREE.Mesh(
+      new THREE.TorusGeometry(0.82, 0.055, 6, 20),
+      new THREE.MeshBasicMaterial({
+        color: 0xe879f9,
+        transparent: true,
+        opacity: 0.75,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    halo.rotation.x = Math.PI / 2;
+    orb.add(halo);
+    orb.visible = false;
+    root.add(orb);
+    orbPool.push(orb);
+    orbInUse.push(false);
+  }
+
+  const acquireOrbMesh = (): { mesh: THREE.Mesh; poolIndex: number } | null => {
+    for (let i = 0; i < ORB_POOL_SIZE; i++) {
+      if (!orbInUse[i]) {
+        orbInUse[i] = true;
+        orbPool[i].visible = true;
+        return { mesh: orbPool[i], poolIndex: i };
+      }
+    }
+    return null;
+  };
+
+  const releaseOrbMesh = (poolIndex: number) => {
+    if (poolIndex < 0 || poolIndex >= ORB_POOL_SIZE) return;
+    orbInUse[poolIndex] = false;
+    orbPool[poolIndex].visible = false;
+  };
+
+  const releaseProjectileMesh = (p: EnemyProjectile) => {
+    if (p.kind === 'orb' && p.poolIndex !== undefined) {
+      releaseOrbMesh(p.poolIndex);
+    } else {
+      root.remove(p.mesh);
+    }
+  };
+
+  const resetSingularityMechanics = () => {
+    singularityMechGroup.visible = false;
+    gravityWellGroup.visible = false;
+    collapseRing.visible = false;
+    sweepGroup.visible = false;
+    riftGroup.visible = false;
+    for (let i = 0; i < ORB_POOL_SIZE; i++) {
+      orbInUse[i] = false;
+      orbPool[i].visible = false;
+    }
+  };
+
   // Free-Roam Mission Start Beacon (glowing sky-pillar & rotating diamond marker at active mission site)
   const beaconGroup = new THREE.Group();
   const beaconBeam = new THREE.Mesh(
@@ -1338,7 +1523,7 @@ export function createCombatSystem(
     // Shadow Cel has DOUBLE everything relative to Cel's upgraded vitality & firepower; Singularity is cosmic-tier!
     const shadowDoubleScale = 2.0 * (playerMaxHpRef / 100) * (1 + playerUpgradeTotalRef * 0.14);
     const baseHp =
-      kind === 'boss_singularity' ? Math.round(4200 * shadowDoubleScale) :
+      kind === 'boss_singularity' ? Math.round(5200 * shadowDoubleScale) :
       kind === 'boss_shadow_cel' ? Math.round(2400 * shadowDoubleScale) :
       kind === 'boss_overlord' ? 2800 :
       kind === 'boss_phantom' ? 2100 :
@@ -1356,7 +1541,7 @@ export function createCombatSystem(
     );
 
     const baseShieldHp =
-      kind === 'boss_singularity' ? Math.round(1100 * shadowDoubleScale) :
+      kind === 'boss_singularity' ? Math.round(1400 * shadowDoubleScale) :
       kind === 'boss_shadow_cel' ? Math.round(800 * shadowDoubleScale) :
       kind === 'boss_overlord' ? 600 :
       kind === 'boss_oni' ? 450 :
@@ -1440,6 +1625,16 @@ export function createCombatSystem(
       patrolAngle: Math.random() * Math.PI * 2,
       radius: built.radius,
       height: built.height,
+      mechKind: 0,
+      mechSeq: 0,
+      mechTimer: 0,
+      mechWindup: 0,
+      mechCd: 2.2,
+      mechTick: 0,
+      shieldRegenTimer: 0,
+      regenTimer: 0,
+      beamAngle: 0,
+      desperation: false,
     };
 
     enemies.push(unit);
@@ -1552,6 +1747,9 @@ export function createCombatSystem(
   const clearSingularityArena = () => {
     singularityArenaActive = false;
     singularityArenaGroup.visible = false;
+    resetSingularityMechanics();
+    for (let i = projectiles.length - 1; i >= 0; i--) releaseProjectileMesh(projectiles[i]);
+    projectiles.length = 0;
     clearMissionBosses();
   };
 
@@ -1561,7 +1759,7 @@ export function createCombatSystem(
     lockedTarget = null;
     // Clear active enemy projectiles so player respawns cleanly
     for (let i = projectiles.length - 1; i >= 0; i--) {
-      root.remove(projectiles[i].mesh);
+      releaseProjectileMesh(projectiles[i]);
     }
     projectiles.length = 0;
     if (reEngage && activeMission && !activeMission.completed) {
@@ -1595,6 +1793,22 @@ export function createCombatSystem(
 
   const clearLockOn = () => {
     lockedTarget = null;
+  };
+
+  const lockOnTarget = (enemy: EnemyUnit | null) => {
+    lockedTarget =
+      enemy && !enemy.dead && enemy.koTimer <= 0 && enemy.corpseTimer <= 0 ? enemy : null;
+  };
+
+  const neutralizeStreetAggro = () => {
+    for (const e of enemies) {
+      if (e.dead || e.isBoss || e.missionId) continue;
+      e.aggroed = false;
+      e.telegraph = 'none';
+      e.telegraphTimer = 0;
+      e.attackCooldown = Math.max(e.attackCooldown, 1.5);
+      e.telegraphRing.visible = false;
+    }
   };
 
   const cycleLockOn = (
@@ -1867,9 +2081,29 @@ export function createCombatSystem(
     const alivePylons = boss.pylons.filter((p) => p.alive).length;
     const phaseHint =
       boss.kind === 'boss_singularity'
-        ? boss.bossPhase === 'staggered'
-          ? 'SINGULARITY FRACTURED — STRIKE WITH COSMIC FORCE!'
-          : 'EVENT HORIZON BOSS — PARRY BLUE [F] · DODGE VOID SURGES [CTRL]!'
+        ? boss.desperation
+          ? 'DESPERATION <35% — GRAVITY + ORBS + BEAM SWEEP! PARRY [F] · DODGE [CTRL] · BEAM [ALT]'
+          : boss.regenTimer > 0
+            ? 'SINGULARITY RECONSTITUTING ITS EVENT SHIELD — PUSH THROUGH NOW!'
+            : boss.mechKind === 1
+              ? boss.mechWindup > 0
+                ? 'GRAVITY WELL CHARGING — FLY / BOOST OUTWARD!'
+                : 'GRAVITY WELL PULLING — BREAK FREE WITH FLIGHT [BACKQUOTE]!'
+              : boss.mechKind === 2
+                ? boss.mechWindup > 0
+                  ? 'EVENT-HORIZON COLLAPSE TELEGRAPH — JUMP THE RING!'
+                  : 'COLLAPSE SHOCKWAVE — JUMP / FLY OVER THE RING!'
+                : boss.mechKind === 3
+                  ? 'SINGULARITY ORBS HOMING — STRAFE, DODGE [CTRL] OR PARRY [F]!'
+                  : boss.mechKind === 4
+                    ? boss.mechWindup > 0
+                      ? 'ACCRETION BEAM CHARGING — MOVE OFF THE RED LINE!'
+                      : 'ACCRETION BEAM SWEEP — FLY OVER IT OR DODGE [CTRL]!'
+                    : boss.mechKind === 5
+                      ? 'PHASE RIFTS OPEN — DESTROY HOMING ORBS, TRACK THE REAL BOSS!'
+                      : boss.bossPhase === 'staggered'
+                        ? 'SINGULARITY FRACTURED — STRIKE WITH COSMIC FORCE!'
+                        : 'EVENT-HORIZON BOSS — PARRY BLUE [F] · DODGE VOID SURGES [CTRL]!'
         : boss.kind === 'boss_shadow_cel'
         ? boss.bossPhase === 'shielded'
           ? 'MIRROR GUARD ACTIVE — PARRY [F], FLANK, OR SUPER LASER [ALT]!'
@@ -1902,6 +2136,45 @@ export function createCombatSystem(
       phaseHint,
       telegraph: boss.telegraph,
     };
+  };
+
+  const spawnHomingOrb = (
+    e: EnemyUnit,
+    sx: number,
+    sy: number,
+    sz: number,
+    tx: number,
+    ty: number,
+    tz: number,
+    baseDamage = 26,
+  ) => {
+    const acquired = acquireOrbMesh();
+    if (!acquired) return;
+    const mesh = acquired.mesh;
+    mesh.position.set(sx, sy, sz);
+    mesh.scale.setScalar(1);
+    const dx = tx - sx;
+    const dy = ty - sy;
+    const dz = tz - sz;
+    const d = Math.hypot(dx, dy, dz) || 1;
+    const speed = 17;
+    const diffMult = getDifficultyMultipliers(difficulty);
+    projectiles.push({
+      mesh,
+      x: sx,
+      y: sy,
+      z: sz,
+      vx: (dx / d) * speed,
+      vy: (dy / d) * speed + 1.2,
+      vz: (dz / d) * speed,
+      life: 4.8,
+      damage: Math.round(baseDamage * diffMult.enemyDamageMult),
+      kind: 'orb',
+      radius: 1.95,
+      homing: 2.3,
+      poolIndex: acquired.poolIndex,
+    });
+    living.spawnBurst(sx, sy, sz, 6, 0xe879f9, 1.1, 0.8);
   };
 
   const fireBallisticShot = (e: EnemyUnit, dx: number, dy: number, dz: number, spread = 0) => {
@@ -1938,6 +2211,9 @@ export function createCombatSystem(
       vz: vz * (difficulty === 'insane' ? 1.22 : 1.0),
       life: 2.6,
       damage: Math.round((e.kind === 'boss_shadow_cel' ? 22 : e.isBoss ? 16 : 9) * diffMult.enemyDamageMult),
+      kind: 'bolt',
+      radius: 1.35,
+      homing: 0,
     });
   };
 
@@ -1956,6 +2232,7 @@ export function createCombatSystem(
     frustum,
     renderDistance,
     onPlayerHit,
+    onGravityPull,
     onMissionComplete,
   }) => {
     // Animate Free-Roam Mission Start Beacon even when no enemies are nearby
@@ -2245,6 +2522,222 @@ export function createCombatSystem(
       e.group.position.set(e.x, e.y, e.z);
       e.group.rotation.y = e.yaw;
 
+      // =====================================================================
+      // SINGULARITY EVENT-HORIZON MECHANICS: telegraphed, cooldown-gated,
+      // always counterable (fly / jump / dodge / parry). Pooled VFX only.
+      // =====================================================================
+      if (e.kind === 'boss_singularity' && e.staggerTimer <= 0 && !e.dead && singularityArenaActive) {
+        singularityMechGroup.visible = true;
+        const rage = e.hp / e.maxHp < 0.35;
+        e.desperation = rage;
+
+        // Shield reconstitution window (counterplay: burst it down before it closes)
+        if (e.maxShieldHp > 0 && e.shieldHp <= 0 && e.regenTimer <= 0) {
+          e.shieldRegenTimer += dt;
+          if (e.shieldRegenTimer >= (rage ? 6.2 : 9.0)) {
+            e.shieldRegenTimer = 0;
+            e.shieldHp = Math.round(e.maxShieldHp * 0.35);
+            e.regenTimer = rage ? 1.6 : 2.4;
+            e.bossPhase = 'regen';
+            if (e.shieldMesh) {
+              e.shieldMesh.visible = true;
+              (e.shieldMesh.material as THREE.MeshBasicMaterial).color.setHex(0xe879f9);
+            }
+            living.spawnShockwave(e.x, e.y + 1.0, e.z, 16, 0xe879f9);
+            sound.playTelegraph(true);
+          }
+        } else {
+          e.shieldRegenTimer = 0;
+        }
+        if (e.regenTimer > 0) {
+          e.regenTimer = Math.max(0, e.regenTimer - dt);
+          if (e.regenTimer <= 0) {
+            e.bossPhase = rage ? 'desperation' : 'normal';
+            if (e.shieldMesh) e.shieldMesh.visible = false;
+          }
+        }
+
+        const active = e.mechKind > 0 && e.mechWindup <= 0;
+        if (e.mechKind > 0) {
+          e.mechTimer = Math.max(0, e.mechTimer - dt);
+          e.mechWindup = Math.max(0, e.mechWindup - dt);
+
+          if (e.mechKind === 1) {
+            gravityWellGroup.visible = true;
+            gravityWellGroup.position.set(e.x, e.y + 1.1, e.z);
+            gravityRings.forEach((ring, idx) => {
+              ring.rotation.z = elapsed * (0.9 + idx * 0.4) * (idx % 2 === 0 ? 1 : -1);
+              ring.scale.setScalar(0.85 + Math.sin(elapsed * 4 + idx) * 0.12);
+            });
+            if (active && distXZ < 48) {
+              const pullStrength = (rage ? 8.6 : 6.4) * (1 - Math.min(1, distXZ / 52) * 0.45);
+              onGravityPull?.(-dx / distXZ, -dz / distXZ, pullStrength, dt);
+              e.mechTick = Math.max(0, e.mechTick - dt);
+              if (distXZ < 5.5 && e.mechTick <= 0 && !playerInvuln) {
+                onPlayerHit(Math.round(16 * getDifficultyMultipliers(difficulty).enemyDamageMult), false, e);
+                e.mechTick = 1.0;
+              }
+            }
+          } else if (e.mechKind === 2) {
+            collapseRing.visible = true;
+            const floor = singularityArenaOrigin.y + 0.14;
+            collapseRing.position.set(e.x, floor, e.z);
+            const u = active ? 1 - Math.max(0, e.mechTimer) / 2.0 : 0;
+            const ringR = 3 + u * 57;
+            collapseRing.scale.setScalar(ringR);
+            (collapseRing.material as THREE.MeshBasicMaterial).opacity = active ? 0.9 * (1 - u * 0.35) : 0.35;
+            if (active && e.mechTick <= 0) {
+              const pDist = Math.hypot(playerX - e.x, playerZ - e.z);
+              const nearFloor = Math.abs(playerY - singularityArenaOrigin.y) < 5.5;
+              if (nearFloor && Math.abs(pDist - ringR) < 2.8) {
+                e.mechTick = 1.2;
+                if (!playerInvuln) {
+                  onPlayerHit(
+                    Math.round(26 * getDifficultyMultipliers(difficulty).enemyDamageMult),
+                    false,
+                    e,
+                  );
+                }
+                living.spawnBurst(playerX, playerY + 0.4, playerZ, 10, 0xff2b57, 1.2, 1.0);
+              }
+            } else {
+              e.mechTick = Math.max(0, e.mechTick - dt);
+            }
+          } else if (e.mechKind === 3) {
+            if (active && e.mechTick <= 0) {
+              e.mechTick = 1;
+              const volley = rage ? 6 : 4;
+              for (let s = 0; s < volley; s++) {
+                const a = (s / volley) * Math.PI * 2 + elapsed * 0.6;
+                spawnHomingOrb(
+                  e,
+                  e.x + Math.cos(a) * 1.6,
+                  e.y + 1.5,
+                  e.z + Math.sin(a) * 1.6,
+                  playerX,
+                  playerY + 1.0,
+                  playerZ,
+                  24,
+                );
+              }
+              living.spawnShockwave(e.x, e.y + 1, e.z, 12, 0xe879f9);
+            }
+          } else if (e.mechKind === 4) {
+            sweepGroup.visible = true;
+            sweepGroup.position.set(e.x, e.y + 1.25, e.z);
+            if (active) {
+              e.beamAngle += dt * (rage ? 2.6 : 1.7);
+              e.mechTick = Math.max(0, e.mechTick - dt);
+            }
+            sweepGroup.rotation.y = e.beamAngle;
+            (sweepBeam.material as THREE.MeshBasicMaterial).opacity = active ? 0.78 : 0.28;
+            sweepCoreMat.opacity = active ? 0.95 : 0.4;
+            if (active) {
+              const ang = Math.atan2(playerX - e.x, playerZ - e.z);
+              let beamDiff = ang - e.beamAngle;
+              while (beamDiff > Math.PI) beamDiff -= Math.PI * 2;
+              while (beamDiff < -Math.PI) beamDiff += Math.PI * 2;
+              const beamHit =
+                Math.abs(beamDiff) < 0.1 &&
+                distXZ < 62 &&
+                Math.abs(playerY - (e.y + 1.25)) < 7.5;
+              if (beamHit && e.mechTick <= 0) {
+                e.mechTick = 0.5;
+                if (playerParryActive) {
+                  onPlayerHit(0, true, e);
+                } else if (!playerInvuln) {
+                  onPlayerHit(
+                    Math.round(22 * getDifficultyMultipliers(difficulty).enemyDamageMult),
+                    false,
+                    e,
+                  );
+                }
+                living.spawnBurst(playerX, playerY + 1, playerZ, 8, 0xff2b57, 1.1, 0.9);
+              }
+            }
+          } else if (e.mechKind === 5) {
+            riftGroup.visible = true;
+            riftRings.forEach((rift, idx) => {
+              const a = elapsed * 0.9 + (idx / 3) * Math.PI * 2;
+              rift.position.set(e.x + Math.cos(a) * 8.5, singularityArenaOrigin.y + 1.1, e.z + Math.sin(a) * 8.5);
+              rift.rotation.z = elapsed * 2.2 + idx;
+            });
+            if (active && e.mechTick <= 0) {
+              e.mechTick = 1;
+              for (let idx = 0; idx < 3; idx++) {
+                const rift = riftRings[idx];
+                spawnHomingOrb(
+                  e,
+                  rift.position.x,
+                  rift.position.y + 0.4,
+                  rift.position.z,
+                  playerX,
+                  playerY + 1.0,
+                  playerZ,
+                  22,
+                );
+              }
+              // Blink the real boss to a new flanking position.
+              const blinkA = elapsed * 1.7;
+              e.x += Math.cos(blinkA) * 9;
+              e.z += Math.sin(blinkA) * 9;
+              living.spawnShockwave(e.x, e.y + 1, e.z, 10, 0xd946ef);
+            }
+          }
+
+          if (e.mechTimer <= 0) {
+            e.mechKind = 0;
+            e.mechCd = rage ? 4.2 : 7.4;
+            e.bossPhase = rage ? 'desperation' : 'normal';
+            gravityWellGroup.visible = false;
+            collapseRing.visible = false;
+            sweepGroup.visible = false;
+            riftGroup.visible = false;
+          }
+        } else {
+          gravityWellGroup.visible = false;
+          collapseRing.visible = false;
+          sweepGroup.visible = false;
+          riftGroup.visible = false;
+          e.mechCd -= dt;
+          if (rage) e.bossPhase = 'desperation';
+          if (e.mechCd <= 0 && distXZ < 110) {
+            e.mechSeq = (e.mechSeq % 5) + 1;
+            e.mechKind = e.mechSeq;
+            e.mechTick = 0;
+            if (e.mechKind === 1) {
+              e.mechWindup = 1.35;
+              e.mechTimer = 3.0;
+              e.bossPhase = 'gravity_well';
+            } else if (e.mechKind === 2) {
+              e.mechWindup = 1.3;
+              e.mechTimer = 2.0;
+              e.bossPhase = 'collapse';
+            } else if (e.mechKind === 3) {
+              e.mechWindup = 1.0;
+              e.mechTimer = 1.4;
+              e.bossPhase = 'orb_barrage';
+            } else if (e.mechKind === 4) {
+              e.mechWindup = 1.5;
+              e.mechTimer = 3.4;
+              e.beamAngle = Math.atan2(dx, dz);
+              e.bossPhase = 'accretion_sweep';
+            } else {
+              e.mechWindup = 1.15;
+              e.mechTimer = 1.6;
+              e.bossPhase = 'phase_rift';
+            }
+            sound.playTelegraph(false);
+            living.spawnShockwave(e.x, e.y + 0.8, e.z, 7, e.mechKind === 4 ? 0xff2b57 : 0xe879f9);
+          }
+        }
+      } else if (e.kind === 'boss_singularity') {
+        gravityWellGroup.visible = false;
+        collapseRing.visible = false;
+        sweepGroup.visible = false;
+        riftGroup.visible = false;
+      }
+
       const inFrustum =
         e.isBoss ||
         !frustum ||
@@ -2405,29 +2898,45 @@ export function createCombatSystem(
       }
     }
 
-    // Update Ballistic Tracer Projectiles
+    // Update Ballistic Tracer Projectiles + homing Singularity orbs
     for (let i = projectiles.length - 1; i >= 0; i--) {
       const p = projectiles[i];
       p.life -= dt;
+
+      if (p.kind === 'orb' && p.homing > 0) {
+        const desiredX = playerX - p.x;
+        const desiredY = playerY + 1.0 - p.y;
+        const desiredZ = playerZ - p.z;
+        const desiredLen = Math.hypot(desiredX, desiredY, desiredZ) || 1;
+        const speed = 19;
+        const steer = Math.min(1, p.homing * dt);
+        p.vx += ((desiredX / desiredLen) * speed - p.vx) * steer;
+        p.vy += ((desiredY / desiredLen) * speed - p.vy) * steer;
+        p.vz += ((desiredZ / desiredLen) * speed - p.vz) * steer;
+        p.mesh.rotation.y += dt * 4.2;
+        const pulse = 1 + Math.sin(p.life * 14) * 0.12;
+        p.mesh.scale.setScalar(pulse);
+      }
+
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.z += p.vz * dt;
       p.mesh.position.set(p.x, p.y, p.z);
 
       const dP = Math.hypot(p.x - playerX, p.y - (playerY + 1.0), p.z - playerZ);
-      if (dP < 1.35) {
-        living.spawnBurst(p.x, p.y, p.z, 6, 0xffd166, 0.9, 0.7);
+      if (dP < p.radius) {
+        living.spawnBurst(p.x, p.y, p.z, p.kind === 'orb' ? 12 : 6, p.kind === 'orb' ? 0xe879f9 : 0xffd166, p.kind === 'orb' ? 1.2 : 0.9, 0.7);
         if (playerParryActive) {
           onPlayerHit(0, true, null);
         } else if (!playerInvuln) {
           onPlayerHit(p.damage, false, null);
         }
-        root.remove(p.mesh);
+        releaseProjectileMesh(p);
         projectiles.splice(i, 1);
         continue;
       }
       if (p.life <= 0) {
-        root.remove(p.mesh);
+        releaseProjectileMesh(p);
         projectiles.splice(i, 1);
       }
     }
@@ -2462,7 +2971,9 @@ export function createCombatSystem(
     setDifficulty,
     setPlayerPowerScale,
     cycleLockOn,
+    lockOnTarget,
     clearLockOn,
+    neutralizeStreetAggro,
     applyAttackToEnemy,
     triggerTendrilVfx,
     triggerBioSpikesVfx,
