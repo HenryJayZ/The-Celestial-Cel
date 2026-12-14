@@ -258,6 +258,11 @@ export default function App() {
     engineRef.current?.enterSpace();
   }, []);
 
+  const handleWarpToBeing = useCallback(() => {
+    engineRef.current?.unlockBeingOfTheEnd();
+    engineRef.current?.enterEdgeOfTheUniverse();
+  }, []);
+
   const handleReturnToCity = useCallback(() => {
     engineRef.current?.returnToCity();
   }, []);
@@ -503,6 +508,7 @@ export default function App() {
           onWarpToShadowCel={handleWarpToShadowCel}
           onJumpToMissionChapter={handleJumpToMissionChapter}
           onEnterSpace={handleEnterSpace}
+          onWarpToBeingOfTheEnd={handleWarpToBeing}
           onReturnToCity={handleReturnToCity}
           onChooseEarthMode={handleChooseEarthMode}
           onRestorePlanets={handleRestorePlanets}

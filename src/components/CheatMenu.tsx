@@ -12,6 +12,7 @@ interface CheatMenuProps {
   onWarpToShadowCel: () => void;
   onJumpToMissionChapter: (chapter: number) => void;
   onEnterSpace: () => void;
+  onWarpToBeingOfTheEnd: () => void;
   onReturnToCity: () => void;
   onChooseEarthMode: (mode: EarthZoneMode) => void;
   onRestorePlanets: () => void;
@@ -31,6 +32,7 @@ export const CheatMenu: React.FC<CheatMenuProps> = ({
   onWarpToShadowCel,
   onJumpToMissionChapter,
   onEnterSpace,
+  onWarpToBeingOfTheEnd,
   onReturnToCity,
   onChooseEarthMode,
   onRestorePlanets,
@@ -300,6 +302,21 @@ export const CheatMenu: React.FC<CheatMenuProps> = ({
                 className="cut-corner-sm px-3 py-1.5 bg-[#290e1c] hover:bg-[#44132b] border border-[#ff244c]/55 font-mono-hud text-[10px] font-bold tracking-wider text-[#fda4af] uppercase cursor-pointer"
               >
                 WARP TO SHADOW CEL (CH.{maxChapter})
+              </button>
+
+              <button
+                type="button"
+                tabIndex={-1}
+                data-cheat-being-end="true"
+                data-ui-interactive="true"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  setExpanded(false);
+                  onWarpToBeingOfTheEnd();
+                }}
+                className="cut-corner-sm px-3 py-1.5 bg-[#2a1d07] hover:bg-[#46310b] border border-[#fde68a]/80 font-mono-hud text-[10px] font-bold tracking-wider text-[#fef3c7] uppercase cursor-pointer shadow-[0_0_18px_rgba(253,230,138,0.25)]"
+              >
+                WARP TO THE BEING OF THE END
               </button>
             </div>
           </div>
