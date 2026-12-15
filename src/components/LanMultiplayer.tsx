@@ -7,6 +7,7 @@ import {
   getDefaultLanServerBase,
   loadLanPlayerName,
   normalizeServerBase,
+  rememberLanServer,
   saveLanPlayerName,
 } from '../net/lanClient';
 import { NetEvent, RoomConfig, sanitizeRoomCode } from '../net/protocol';
@@ -150,6 +151,9 @@ export const LanMultiplayer: React.FC<LanMultiplayerProps> = ({ open, onClose })
     (request: LanJoinRequest) => {
       teardown();
       saveLanPlayerName(request.name);
+      // Remember the PC address that actually worked so a reload / app relaunch
+      // does not fall back to localhost.
+      rememberLanServer(request.serverUrl);
       setBusy(true);
       const client = new LanClient({
         serverUrl: request.serverUrl,

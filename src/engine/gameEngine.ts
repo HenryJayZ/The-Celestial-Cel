@@ -71,7 +71,7 @@ import {
   LIMIT_BREAK_COST,
   loadSaveData,
   OCEAN_SURFACE_Y,
-  persistSaveData,
+  persistSaveData as persistLegacySaveData,
   resolvePostShadowCelObjective,
   resolveVehicleBoxDepenetration,
   SECRET_CHEAT_CODE,
@@ -84,6 +84,22 @@ import {
   UPGRADE_CAP_STEP,
 } from '../game/worldMath';
 import {
+  clearAllSaveSlotData as clearAllSaveSlotDataEnum,
+  createNewSlot as createFreshSaveSlot,
+  deleteSaveSlot as deleteSaveSlotRecord,
+  ensureActiveSaveSlot,
+  getActiveSaveSlot as readActiveSaveSlot,
+  isSaveSlotId,
+  listSaveSlots,
+  loadSaveSlot as readSaveSlot,
+  migrateLegacySave,
+  promoteSaveSlotToLegacy,
+  saveSaveSlot,
+  setActiveSaveSlot as writeActiveSaveSlotPointer,
+  type SaveSlotId,
+  type SaveSlotMeta,
+} from '../game/saveSlots';
+import {
   createAdaptivePerfState,
   stepAdaptivePerfController,
 } from '../game/performanceMath';
@@ -92,7 +108,7 @@ import { createCityTextures, CityTextures } from './textures';
 import { createAtmosphere, AtmosphereSystem } from './atmosphere';
 import { buildCityWorld, BuildingDamageResult, CityWorld, DestructibleProp } from './cityBuilder';
 import { createDestructionFx } from './destructionFx';
-import { createCraterSystem } from './craterSystem';
+import { computeLandingImpactEnergy, createCraterSystem } from './craterSystem';
 import { createMiniTaskManager } from './miniTasks';
 import { createVillainRig, VillainRig } from './villainRig';
 import { createLivingWorld, HelicopterUnit, LivingWorld, TrafficVehicle } from './livingWorld';
@@ -208,6 +224,7 @@ export interface GameEngineAPI {
   toggleCheat: (key: keyof CheatState) => void;
   setDarkCelActive: (active: boolean) => void;
   setCelestialForm: (form: CelestialForm) => void;
+  cycleCelestialForm: () => void;
   replayAbsorptionCutscene: () => void;
   skipCutscene: () => void;
   warpToShadowCel: () => void;
@@ -232,12 +249,32 @@ export interface GameEngineAPI {
   maxUpgrades: () => void;
   restorePlanets: () => void;
   getSaveData: () => SaveData;
+  /** Resolves after shader compilation + warm frames (boot gate). */
+  prewarm: () => Promise<void>;
+  /** Metadata for every save slot (empty slots included). Never throws. */
+  getSaveSlots: () => SaveSlotMeta[];
+  /** Slot the engine autosaves into, or null when no slot exists yet. */
+  getActiveSaveSlot: () => SaveSlotId | null;
+  /** Re-point the autosave target without reloading (pointer write only). */
+  setActiveSaveSlot: (id: SaveSlotId) => boolean;
+  /**
+   * Load a chronicle. Writes the slot blob to the legacy mirror, flips the
+   * active pointer and reloads the page — a clean reload is the only safe way
+   * to rebuild the Rapier/Three world from another save.
+   */
+  loadSaveSlot: (id: SaveSlotId) => void;
+  /** Create a fresh chronicle in `id` (keeps global controls), then reload into it. */
+  createSaveSlot: (id: SaveSlotId) => void;
+  /** Delete a chronicle; deleting the live one reloads into the next slot. */
+  deleteSaveSlot: (id: SaveSlotId) => void;
   getMissions: () => MissionDef[];
   getMiniTasks: () => MiniTaskSummary[];
   claimDailyBounty: (id: string) => boolean;
   setMinimapCanvas: (canvas: HTMLCanvasElement | null) => void;
   cycleMinimapZoom: () => void;
   clearAllSaveData: () => void;
+  /** Story reset that preserves controls/settings and turns every cheat off. */
+  restartUniverse: () => void;
   dispose: () => void;
 }
 
@@ -245,7 +282,31 @@ export function createGameEngine(
   container: HTMLElement,
   onHudUpdate: (snap: HudSnapshot) => void,
 ): GameEngineAPI {
-  const save = loadSaveData();
+  // =========================================================================
+  // SAVE SLOT BOOTSTRAP (data-loss sensitive — read the whole block first)
+  //
+  // Boot order is deliberately: migrate → choose the active slot → load it.
+  //   1. `migrateLegacySave()` copies a pre-slot `amazing_cel_villain_save_v1`
+  //      blob into slot 1 exactly once (marker-guarded, so wiping slots can
+  //      never resurrect deleted progress from the legacy mirror).
+  //   2. `ensureActiveSaveSlot()` guarantees this session has an autosave
+  //      target, seeding it from the just-loaded legacy blob when needed.
+  //   3. The SLOT blob wins over the legacy blob, because the legacy key is
+  //      only a mirror of the active slot (kept in sync on every persist).
+  // =========================================================================
+  migrateLegacySave();
+  const legacySnapshot = loadSaveData();
+  let activeSaveSlotId: SaveSlotId = ensureActiveSaveSlot(legacySnapshot);
+  const save = readSaveSlot(activeSaveSlotId) ?? legacySnapshot;
+  // Every existing `persistSaveData(save)` call site below now lands in the
+  // ACTIVE slot (plus the legacy + IndexedDB mirror) with no call-site churn.
+  let slotWritesSuppressed = false;
+  const persistSaveData = (data: SaveData): void => {
+    if (slotWritesSuppressed) return;
+    if (saveSaveSlot(activeSaveSlotId, data)) return;
+    // Storage unavailable (private mode / quota): still keep the legacy mirror.
+    persistLegacySaveData(data);
+  };
   // One-time mobile migration: older saves/default installs inherit the desktop
   // High preset and square control grid. Version 2 installs the balanced preset
   // and the round dual-thumb SVG layout. Users can still customize afterwards.
@@ -256,7 +317,15 @@ export function createGameEngine(
     save.quality = 'medium';
     save.graphics = getGraphicsPresetDefaults('medium');
     save.mobileHudLayout = computeDefaultMobileHudLayout();
+    save.autoHideHud = true;
     save.mobilePerfMigration = 3;
+    persistSaveData(save);
+  }
+  // Desktop players keep a permanent HUD by default. This one-shot migration
+  // flips old PC saves that inherited the mobile auto-hide default.
+  if (!isMobileDevice && !save.autoHideHudPcMigration) {
+    save.autoHideHud = false;
+    save.autoHideHudPcMigration = true;
     persistSaveData(save);
   }
   if (save.screenOrientation && save.screenOrientation !== 'auto') {
@@ -271,11 +340,19 @@ export function createGameEngine(
   const textures: CityTextures = createCityTextures(renderer);
   const atmosphere: AtmosphereSystem = createAtmosphere(scene, renderer, isSoftwareGl);
   const city: CityWorld = buildCityWorld(scene, grid, textures, isSoftwareGl);
-  const destructionFx = createDestructionFx(scene);
+  const destructionFx = createDestructionFx(scene, isSoftwareGl);
   const craters = createCraterSystem(scene);
-  const spawnGroundCrater = (x: number, y: number, z: number, radius: number, depth: number) => {
-    craters.spawnCrater(x, y, z, radius, depth);
-    city.deformGroundAtCrater(x, z, radius, depth);
+  const spawnGroundCrater = (
+    x: number,
+    y: number,
+    z: number,
+    radius: number,
+    depth: number,
+    energy?: number,
+  ) => {
+    const res = craters.spawnCrater(x, y, z, radius, depth, { energy });
+    city.deformGroundAtCrater(x, z, res.radius, res.depth);
+    return res;
   };
   const rapier = new RapierPhysicsWorld(grid);
   rapier.setCraterDepthProvider(craters.sampleCraterDepth);
@@ -403,6 +480,13 @@ export function createGameEngine(
     sound.playExplosion();
     sound.playBuildingCollapse();
   });
+  // Planet/star detonations are hot, heavy and physical: shake the camera,
+  // stop the frame for a beat and feed the bloom/heat-haze pass.
+  cosmic.setOnExplosion((ev) => {
+    destructionFx.addTrauma(ev.strength, ev.hitstopSec);
+    trauma = Math.min(1, trauma + ev.strength * 0.55);
+    hitstopTimer = Math.max(hitstopTimer, ev.hitstopSec);
+  });
 
   const weather = createWeatherState(save.atmosphere === 'night_rain' ? 'rain' : 'clear');
 
@@ -413,10 +497,19 @@ export function createGameEngine(
   atmosphere.setPreset(save.atmosphere, city.wetMaterials, city.emissiveMaterials);
   living.setRainUmbrellas(weather.rainIntensity > 0.25);
 
-  if (!isSoftwareGl) {
-    villain.prewarmShaders(renderer, camera);
-    void rctx.prewarmShaders();
-  }
+  // Compile shaders + render two warm frames BEFORE the boot loader is allowed
+  // to dismiss. This removes the first-interaction/render hitch on PC/mobile.
+  const prewarmPromise: Promise<void> = (async () => {
+    if (isSoftwareGl) return;
+    try {
+      villain.prewarmShaders(renderer, camera);
+      await rctx.prewarmShaders();
+      rctx.renderFrame();
+      rctx.renderFrame();
+    } catch {
+      /* constrained driver */
+    }
+  })();
 
   // =========================================================================
   // GAMEPLAY & PHYSICS STATE (Fixed 60Hz Rapier3D WASM Accumulator)
@@ -652,11 +745,14 @@ export function createGameEngine(
   };
   let cheatBuffer = '';
   const resolvedInitialForm: CelestialForm =
-    save.celestialForm === 'shadow' || save.celestialForm === 'dark'
-      ? save.celestialForm
-      : save.darkCelActive
-        ? 'dark'
-        : 'base';
+    save.celestialForm === 'celestial' &&
+    (save.celestialUnlocked || save.totalCreationUnlocked)
+      ? 'celestial'
+      : save.celestialForm === 'shadow' || save.celestialForm === 'dark'
+        ? save.celestialForm
+        : save.darkCelActive
+          ? 'dark'
+          : 'base';
   let celestialForm: CelestialForm = resolvedInitialForm;
   let darkCelActive = celestialForm === 'dark';
   let shadowCelActive = celestialForm === 'shadow';
@@ -688,6 +784,8 @@ export function createGameEngine(
   let edgeTrapped = false;
   let realityCooldown = 0;
   let realityFlash = 0;
+  /** Holds the ragged reality tear on screen long enough to actually read. */
+  let realityTearHold = 0;
   let creationMenuOpen = false;
   let creationSelection: CreationKind = 'galaxy';
   let creationCooldown = 0;
@@ -833,14 +931,19 @@ export function createGameEngine(
    * HP bonus, combat power scale, body dataset and HUD.
    */
   const applyCelestialForm = (form: CelestialForm, persist = true, heal = true) => {
+    if (form === 'celestial' && !(save.celestialUnlocked || save.totalCreationUnlocked || totalCreationUnlocked)) {
+      setBanner('THE CELESTIAL CEL IS EARNED BY DEFEATING THE BEING OF THE END', 2.8);
+      return;
+    }
     celestialForm = form;
     darkCelActive = form === 'dark';
     shadowCelActive = form === 'shadow';
     save.celestialForm = form;
     save.darkCelActive = darkCelActive;
     save.shadowCelActive = shadowCelActive;
+    if (form === 'celestial') save.celestialUnlocked = true;
     if (form !== 'base') save.shadowCelUnlocked = true;
-    if (form === 'dark') save.darkCelUnlocked = true;
+    if (form === 'dark' || form === 'celestial') save.darkCelUnlocked = true;
     if (persist) persistSaveData(save);
     villain.setCelestialForm(form);
     player.maxHp =
@@ -854,6 +957,38 @@ export function createGameEngine(
     syncPlayerPowerScale();
     if (typeof syncBodyDataset === 'function') syncBodyDataset();
     if (typeof emitHud === 'function') emitHud();
+  };
+
+  /**
+   * Cycles only the forms the player has actually earned. Base Cel is always
+   * available, so a player who wants the classic (weaker) moveset can return
+   * to it instantly instead of being stuck in Dark/Celestial.
+   */
+  const cycleCelestialForm = () => {
+    const order: CelestialForm[] = ['base'];
+    if (save.shadowCelUnlocked || save.darkCelUnlocked || formPowersActive()) order.push('shadow');
+    if (save.darkCelUnlocked || celestialForm === 'celestial') order.push('dark');
+    if (save.celestialUnlocked || totalCreationUnlocked) order.push('celestial');
+    const index = Math.max(0, order.indexOf(celestialForm));
+    const next = order[(index + 1) % order.length];
+    applyCelestialForm(next);
+    sound.playSonicBoom();
+    setBanner(
+      `${formStats().label} FORM — DMG x${formStats().damageMult.toFixed(2)} · HP +${formHpBonus()} · [${formatKeybindLabel(save.keybinds.formCycle)}] SWITCH`,
+      3.0,
+    );
+  };
+
+  /** Mobile haptics: scales the vibration length by the player's intensity. */
+  const vibrateHaptic = (baseMs: number) => {
+    if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return;
+    const intensity = save.graphics.hapticsIntensity ?? 0.8;
+    if (intensity <= 0.01) return;
+    try {
+      navigator.vibrate(Math.max(6, Math.round(baseMs * intensity)));
+    } catch {
+      /* unsupported / blocked */
+    }
   };
 
   const triggerTransition = (label: string) => {
@@ -905,6 +1040,7 @@ export function createGameEngine(
         : null;
     rctx.setCosmicOptics(snapOptics, elapsed);
     rctx.setBlackHoleLensing(cosmicSpaceView ? cosmic.getBlackHoleScreenLensing(camera) : []);
+    rctx.setUniverseTear(universeTear);
     if (planetaryWorld.isActive()) {
       planetaryWorld.update(0.016, elapsed, player.renderX, player.renderY, player.renderZ);
     }
@@ -974,7 +1110,7 @@ export function createGameEngine(
     proceduralEarth.setActive(false);
     cosmic.setVisible(false);
     city.root.visible = false;
-    living.root.visible = false;
+    living.setEarthOnlyMode(false);
     atmosphere.setPlanetaryAtmosphereOverride(null);
     rctx.setBlackHoleLensing([]);
 
@@ -1034,7 +1170,7 @@ export function createGameEngine(
     spaceReentryCooldown = 0;
     reentryBlockedBodyId = null;
     city.root.visible = false;
-    living.root.visible = false;
+    living.setEarthOnlyMode(false);
     cosmic.setVisible(false);
     atmosphere.setPlanetaryAtmosphereOverride(null);
     rctx.setBlackHoleLensing([]);
@@ -1133,7 +1269,7 @@ export function createGameEngine(
     camYaw = Math.PI;
     camPitch = -0.06;
     city.root.visible = false;
-    living.root.visible = false;
+    living.setEarthOnlyMode(false);
     for (const e of combat.enemies) e.group.visible = false;
     cosmic.setVisible(true);
     applyCustomGraphics(save.graphics);
@@ -1161,14 +1297,19 @@ export function createGameEngine(
     earthEntryChoiceOpen = false;
     cosmic.setVisible(false);
     city.root.visible = false;
-    living.root.visible = false;
+    living.setEarthOnlyMode(false);
     proceduralEarth.setActive(false);
     atmosphere.setPlanetaryAtmosphereOverride(spec);
     applyCustomGraphics(save.graphics);
 
     const floorY = planetaryWorld.sampleHeight(0, 12);
     player.x = 0;
-    player.y = floorY + 12;
+    // Gas giants have no floor: spawn closer to the plasma core so the blinding
+    // light actually dominates the first frame instead of empty cloud space.
+    player.y =
+      spec.mode === 'gas'
+        ? spec.coreCenterY + spec.coreRadius * 2.1
+        : spec.entrySpawnY ?? floorY + 12;
     player.z = 12;
     player.prevX = player.x;
     player.prevY = player.y;
@@ -1177,22 +1318,31 @@ export function createGameEngine(
     player.renderY = player.y;
     player.renderZ = player.z;
     player.vx = 0;
-    player.vy = -1.2;
+    player.vy = spec.mode === 'gas' ? -30 : -1.2;
     player.vz = 0;
     player.yaw = Math.PI;
     camYaw = 0;
-    camPitch = -0.07;
+    // Look down into the gas giant's core on entry.
+    camPitch = spec.mode === 'gas' ? 0.62 : -0.07;
     player.isFlying = true;
     player.grounded = false;
     flightHoldSec = 0;
+    if (spec.mode === 'gas') {
+      // The gas interior draws a 12k sky dome and a 5k+ inner ring; the normal
+      // planetary far plane would clip both into a black void.
+      camera.far = Math.max(camera.far, 40000);
+      camera.updateProjectionMatrix();
+    }
     sound.playSonicBoom();
     advanceVillainProgress('land_planets', 1, body.id);
     setBanner(
-      spec.rainKind === 'diamond'
-        ? `LANDED ON ${body.name.toUpperCase()} — DIAMOND RAIN STORM!`
-        : daylight < 0.18
-          ? `LANDED ON ${body.name.toUpperCase()} (NIGHT HEMISPHERE) — ${spec.subtitle}`
-          : `LANDED ON ${body.name.toUpperCase()} — ${spec.subtitle}`,
+      spec.mode === 'gas'
+        ? `DESCENDING INTO ${body.name.toUpperCase()} — NO SURFACE · FIND THE BLINDING CORE`
+        : spec.rainKind === 'diamond'
+          ? `LANDED ON ${body.name.toUpperCase()} — DIAMOND RAIN STORM!`
+          : daylight < 0.18
+            ? `LANDED ON ${body.name.toUpperCase()} (NIGHT HEMISPHERE) — ${spec.subtitle}`
+            : `LANDED ON ${body.name.toUpperCase()} — ${spec.subtitle}`,
       3.4,
     );
     snapTransitionView();
@@ -1260,7 +1410,7 @@ export function createGameEngine(
 
     if (mode === 'procedural_earth') {
       city.root.visible = false;
-      living.root.visible = false;
+      living.setEarthOnlyMode(false);
       for (const e of combat.enemies) e.group.visible = false;
       proceduralEarth.setActive(true);
       proceduralEarth.update(0.016, 0, 0);
@@ -1271,7 +1421,7 @@ export function createGameEngine(
     } else {
       proceduralEarth.setActive(false);
       city.root.visible = true;
-      living.root.visible = true;
+      living.setEarthOnlyMode(true);
       for (const e of combat.enemies) e.group.visible = true;
       player.x = 0;
       player.y = reEntryDrop ? 168 : 0.15;
@@ -1308,7 +1458,7 @@ export function createGameEngine(
     proceduralEdgePromptDismissed = true;
     allowCityReentryOnApproach = false;
     city.root.visible = false;
-    living.root.visible = false;
+    living.setEarthOnlyMode(false);
     for (const e of combat.enemies) e.group.visible = false;
     proceduralEarth.setActive(true);
     proceduralEarth.update(0.016, player.x, player.z);
@@ -1331,7 +1481,7 @@ export function createGameEngine(
     allowCityReentryOnApproach = false;
     proceduralEarth.setActive(false);
     city.root.visible = true;
-    living.root.visible = true;
+    living.setEarthOnlyMode(true);
     for (const e of combat.enemies) e.group.visible = true;
     const surf = getRoadSurface(player.x, player.z);
     const minY = (surf.onLand ? surf.y : OCEAN_SURFACE_Y + 0.4) + 0.2;
@@ -1397,7 +1547,38 @@ export function createGameEngine(
     emitHud();
   };
 
+  /**
+   * The Singularity is a black hole. When its avatar falls, the hole itself
+   * detonates: the event horizon tears open, a violent white hole is forged,
+   * and the shockwave is what physically launches Cel to the Edge.
+   */
+  const detonateSingularity = () => {
+    const sing = cosmic.getBodyById('singularity');
+    if (!sing || sing.shattered) return;
+    const pos = sing.pos.clone();
+    sing.shattered = true;
+    sing.group.visible = false;
+    cosmic.spawnWhiteHole(pos);
+    for (let i = 0; i < 3; i++) {
+      living.spawnShockwave(
+        pos.x,
+        pos.y,
+        pos.z,
+        260 + i * 220,
+        i === 0 ? 0xffffff : i === 1 ? 0x7dd3fc : 0xe879f9,
+      );
+    }
+    destructionFx.spawnExplosion(pos.x, pos.y, pos.z, 7.5, 0xffffff);
+    realityFlash = 1;
+    universeTear = Math.max(universeTear, 1);
+    trauma = 1;
+    sound.playExplosion();
+    sound.playSonicBoom();
+    sound.playDevastator();
+  };
+
   const startSingularityEndingCutscene = () => {
+    detonateSingularity();
     exitVehicleIfAny();
     clearInputs();
     combat.clearSingularityArena();
@@ -1409,7 +1590,7 @@ export function createGameEngine(
     planetaryWorld.exitPlanet();
     proceduralEarth.setActive(false);
     city.root.visible = false;
-    living.root.visible = false;
+    living.setEarthOnlyMode(false);
     cosmic.setVisible(true);
     rctx.setBlackHoleLensing([]);
     player.laserActive = false;
@@ -1463,7 +1644,7 @@ export function createGameEngine(
     planetaryWorld.exitPlanet();
     proceduralEarth.setActive(false);
     city.root.visible = false;
-    living.root.visible = false;
+    living.setEarthOnlyMode(false);
     cosmic.setVisible(false);
     atmosphere.setPlanetaryAtmosphereOverride(null);
     rctx.setBlackHoleLensing([]);
@@ -1525,7 +1706,10 @@ export function createGameEngine(
       save.cosmicAscended = true;
       save.beingEndUnlocked = true;
       save.totalCreationUnlocked = true;
+      save.celestialUnlocked = true;
       save.chaosPoints += 1000000;
+      // The reward is a real, distinct costume + powerset, not just a number.
+      applyCelestialForm('celestial', false, true);
       persistSaveData(save);
       cosmic.setVisible(true);
       inSpace = true;
@@ -1563,20 +1747,8 @@ export function createGameEngine(
       save.darkCelActive = true;
       save.shadowCelActive = false;
       save.celestialForm = 'dark';
-      spaceReentryCooldown = 5.0;
-      reentryBlockedBodyId = 'singularity';
-      const sing = cosmic.getBodyById('singularity');
-      if (sing) {
-        player.x = sing.pos.x;
-        player.y = sing.pos.y + sing.radius * 4.5 + 420;
-        player.z = sing.pos.z + sing.radius * 4.5 + 420;
-        player.prevX = player.x;
-        player.prevY = player.y;
-        player.prevZ = player.z;
-        player.renderX = player.x;
-        player.renderY = player.y;
-        player.renderZ = player.z;
-      }
+      spaceReentryCooldown = 0;
+      reentryBlockedBodyId = null;
       villainCompletedSet.add('vm_45_singularity');
       save.villainCompletedMissions = Array.from(villainCompletedSet);
       save.villainArcChapter = 45;
@@ -1587,12 +1759,15 @@ export function createGameEngine(
       save.cosmicAscended = true;
       save.beingEndUnlocked = true;
       persistSaveData(save);
-      // The Singularity ending always grants the true Dark Cel god form.
-      applyCelestialForm('dark');
+      // Unlock but do not trap the player in Dark Cel: [B] can return to Cel.
+      applyCelestialForm('dark', false, true);
       phase = 'playing';
-      setBanner(formatWorthyMessage(), 7.0);
       sound.playSonicBoom();
       sound.playDevastator();
+      // The detonated Singularity launches Cel directly to the Edge.
+      triggerTransition('RIDING THE WHITE HOLE TO THE EDGE');
+      enterEdgeArena();
+      setBanner(`${formatWorthyMessage()} — THE BEING OF THE END AWAKENS`, 7.0);
       syncBodyDataset();
       emitHud();
       return;
@@ -2878,19 +3053,32 @@ export function createGameEngine(
 
   const triggerReality = () => {
     if (player.drivingVehicle || player.pilotingHeli) return;
+    // Reality is the final-boss reward. It is not available merely by turning
+    // Dark Cel; the player must first defeat The Being of the End.
+    if (!totalCreationUnlocked) {
+      setBanner('REALITY IS EARNED BY DEFEATING THE BEING OF THE END', 2.8);
+      return;
+    }
+    // Even after earning it, Reality is an ascended-form authority. Normal Cel
+    // can always choose to fight without it by cycling back to base.
+    if (!formPowersActive()) {
+      setBanner('REALITY IS LOCKED IN CEL FORM — PRESS [B] TO ASCEND FIRST', 2.6);
+      return;
+    }
     if (realityCooldown > 0 && !cheats.noCooldowns) {
       setBanner(`REALITY RECHARGING — ${Math.ceil(realityCooldown)}S`, 1.6);
       return;
     }
     realityCooldown = cheats.noCooldowns ? 0 : REALITY_COOLDOWN_SEC;
     realityFlash = 1;
-    universeTear = Math.max(universeTear, 0.5);
+    realityTearHold = 2.6;
+    universeTear = 1;
     sound.playDevastator();
     sound.playExplosion();
     trauma = Math.min(1, trauma + 1);
-    living.spawnShockwave(player.x, player.y + 1, player.z, 120, 0xffffff);
-    living.spawnShockwave(player.x, player.y + 1, player.z, 72, 0xc084fc);
-    destructionFx.addTrauma(1.0, 0.08);
+    // The torn-hole shader is the entire shot. No player-centred fireball or
+    // giant white shockwave is allowed to wash the frame out.
+    destructionFx.addTrauma(0.4, 0.04);
 
     if (edgeArenaActive) {
       const hit = being.applyDamage(computeBeingHitDamage('reality'));
@@ -2945,7 +3133,7 @@ export function createGameEngine(
         handleBuildingDamage(b.id, 99999, b.x, b.z, b.h + 2, 'REALITY UNMADE THE TOWER');
       }
     }
-    destructionFx.spawnExplosion(player.x, player.y + 2, player.z, 3.2, 0xffffff);
+    // No player-centred fireball: the tear shader and shockwave carry the shot.
     setBanner(
       `REALITY ${REALITY_POWER_LABEL} — REALITY REWRITTEN (${killed} HOSTILES UNMADE)`,
       3.6,
@@ -2956,6 +3144,12 @@ export function createGameEngine(
   const castTotalCreation = (kind: CreationKind) => {
     if (!totalCreationUnlocked) {
       setBanner('TOTAL CREATION IS LOCKED — DEFEAT THE BEING OF THE END', 2.6);
+      return;
+    }
+    // Total Creation is the Celestial Cel's signature power. Other forms can
+    // still use Reality, but must transform to create galaxies and worlds.
+    if (celestialForm !== 'celestial') {
+      setBanner('TOTAL CREATION BELONGS TO THE CELESTIAL CEL — PRESS [B] TO TRANSFORM', 3.0);
       return;
     }
     if (creationCooldown > 0 && !cheats.noCooldowns) {
@@ -2974,7 +3168,9 @@ export function createGameEngine(
     creationSelection = kind;
     creationMenuOpen = false;
     const camDir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
-    const distance = edgeArenaActive ? 9000 : 15000;
+    // Black holes/worlds must be close enough to actually read on screen;
+    // galaxies still want the vast off-world distance.
+    const distance = kind === 'galaxy' ? 24000 : edgeArenaActive ? 9000 : 6000;
     const target = camera.position.clone().addScaledVector(camDir, distance);
     sound.playDevastator();
     trauma = Math.min(1, trauma + 0.45);
@@ -3795,9 +3991,12 @@ export function createGameEngine(
     if (realityCooldown > 0) realityCooldown = Math.max(0, realityCooldown - dt);
     if (creationCooldown > 0) creationCooldown = Math.max(0, creationCooldown - dt);
     if (realityFlash > 0) realityFlash = Math.max(0, realityFlash - dt * 1.6);
+    if (realityTearHold > 0) realityTearHold = Math.max(0, realityTearHold - dt);
     const tearTarget =
-      totalCreationUnlocked &&
-      (player.superLaserCharging || superLaserFiring || player.superLaserFireTimer > 0)
+      realityTearHold > 0 ||
+      (celestialForm === 'celestial' &&
+        totalCreationUnlocked &&
+        (player.superLaserCharging || superLaserFiring || player.superLaserFireTimer > 0))
         ? 1
         : 0;
     universeTear += (tearTarget - universeTear) * Math.min(1, dt * 4.5);
@@ -3868,6 +4067,7 @@ export function createGameEngine(
     if (keysJustPressed.has(save.keybinds.bioSlam) && !inAnyVehicle) triggerBioSlam();
     if (keysJustPressed.has(save.keybinds.devastator) && !inAnyVehicle) triggerDevastator();
     if (keysJustPressed.has(save.keybinds.reality) && !inAnyVehicle) triggerReality();
+    if (keysJustPressed.has(save.keybinds.formCycle) && !inAnyVehicle) cycleCelestialForm();
     if (keysJustPressed.has(save.keybinds.creation)) toggleCreationMenu();
     if (keysJustPressed.has(save.keybinds.telekinesis) && !inAnyVehicle) triggerTelekinesis();
     if (keysJustPressed.has(save.keybinds.dodge) && !inAnyVehicle && !player.isFlying) {
@@ -4505,6 +4705,7 @@ export function createGameEngine(
             sprinting,
             isDarkCel: darkCelActive,
             isShadowCel: shadowCelActive,
+            isCelestial: celestialForm === 'celestial',
             inSpace: cosmicSpace,
             thrustLevel: save.upgrades.flightThrust,
             superSpeedCheat: cheats.superSpeed,
@@ -4752,6 +4953,7 @@ export function createGameEngine(
             isInsideSun: grav.insideSun,
             isInsideBlackHole: grav.insideBlackHole,
             isDarkCel: darkCelActive,
+            isCelestial: celestialForm === 'celestial',
             isShadowCel: shadowCelActive,
             godMode: cheats.godMode,
           });
@@ -4789,8 +4991,10 @@ export function createGameEngine(
           player.vy += grav.gy * gWeight * subDt;
           player.vz += grav.gz * gWeight * subDt;
 
-          // Gas giants are enterable cloud worlds: crossing the outer radius
-          // drops Cel into the cloud deck with no solid surface underneath.
+          // Gas giants are enterable exactly like solid worlds: crossing the outer
+          // radius opens the immersive planetary window instead of a floating
+          // cloud-deck hack. There is no ground — only a bottomless descent
+          // toward the blinding plasma core (handled by planetaryWorld).
           if (grav.nearestBody && grav.nearestBody.kind === 'gas') {
             const gas = grav.nearestBody;
             const gdx = player.x - gas.pos.x;
@@ -4802,30 +5006,15 @@ export function createGameEngine(
             } else if (
               gDist < gas.radius * 0.99 &&
               gasInteriorBodyId !== gas.id &&
-              gasEntryCooldown <= 0
+              gasEntryCooldown <= 0 &&
+              !gas.sliced &&
+              !gas.shattered
             ) {
-              const nx = gdx / gDist;
-              const ny = gdy / gDist;
-              const nz = gdz / gDist;
-              const targetR = gas.radius * 0.62;
-              player.x = gas.pos.x + nx * targetR;
-              player.y = gas.pos.y + ny * targetR;
-              player.z = gas.pos.z + nz * targetR;
-              player.prevX = player.x;
-              player.prevY = player.y;
-              player.prevZ = player.z;
-              player.vx *= 0.32;
-              player.vy *= 0.32;
-              player.vz *= 0.32;
               gasInteriorBodyId = gas.id;
               gasEntryCooldown = 8.0;
-              triggerTransition(`ENTERING ${gas.name}'S CLOUD DECK`);
-              sound.playSonicBoom();
               sound.playExplosion();
-              setBanner(
-                `${gas.name} CLOUD DECK — NO SOLID SURFACE · FLY THROUGH THE INTERIOR`,
-                4.2,
-              );
+              enterLandedPlanet(gas, grav.surfaceNormal);
+              break;
             }
           } else if (gasInteriorBodyId) {
             gasInteriorBodyId = null;
@@ -4959,6 +5148,45 @@ export function createGameEngine(
 
         // LANDED ALIEN PLANET SURFACE PHYSICS (Infinite Ridged Mountains, Craters & Diamond Rain!)
         if (inSpace && planetaryWorld.isActive()) {
+          const planetSpec = planetaryWorld.getSpec();
+          if (planetSpec && planetSpec.mode === 'gas') {
+            // NO GROUND INSIDE A GAS GIANT: float only. Supersonic wind layers
+            // shove Cel sideways while the soft plasma-core boundary pushes her
+            // back up with a little camera trauma instead of a solid floor.
+            const windPush = planetSpec.gasWindStrength;
+            const windPhase = elapsed * 0.9;
+            player.vx += Math.sin(windPhase + player.y * 0.0042) * windPush * 3.4 * subDt;
+            player.vz += Math.cos(windPhase * 1.13 + player.x * 0.0042) * windPush * 3.4 * subDt;
+            player.x += player.vx * subDt;
+            player.y += player.vy * subDt;
+            player.z += player.vz * subDt;
+            player.grounded = false;
+            const bdx = player.x;
+            const bdy = player.y - planetSpec.coreCenterY;
+            const bdz = player.z;
+            const bDist = Math.hypot(bdx, bdy, bdz) || 1;
+            if (bDist < planetSpec.coreBoundaryRadius) {
+              const coreScale = planetSpec.coreBoundaryRadius / bDist;
+              player.x = bdx * coreScale;
+              player.y = planetSpec.coreCenterY + bdy * coreScale;
+              player.z = bdz * coreScale;
+              const nx = bdx / bDist;
+              const ny = bdy / bDist;
+              const nz = bdz / bDist;
+              const vn = player.vx * nx + player.vy * ny + player.vz * nz;
+              if (vn < 0) {
+                player.vx -= nx * vn * 1.4;
+                player.vy -= ny * vn * 1.4;
+                player.vz -= nz * vn * 1.4;
+              }
+              trauma = Math.min(0.6, trauma + 0.05);
+            }
+            if (player.y > planetSpec.coreCenterY + planetSpec.coreBoundaryRadius + 2200) {
+              returnToOrbitFromPlanet();
+              break;
+            }
+            continue;
+          }
           player.x += player.vx * subDt;
           player.z += player.vz * subDt;
           player.y += player.vy * subDt;
@@ -5282,7 +5510,14 @@ export function createGameEngine(
             } else if (imp.tier !== 'none') {
               // Carve permanent 3D street crater scaled by fall height & velocity!
               if (earthMode === 'horizon_city' && surfFloor.solid && !surfFloor.onBridge) {
-                spawnGroundCrater(player.x, surfFloor.y, player.z, imp.craterRadius, imp.craterDepth);
+                spawnGroundCrater(
+                  player.x,
+                  surfFloor.y,
+                  player.z,
+                  imp.craterRadius,
+                  imp.craterDepth,
+                  computeLandingImpactEnergy(impactSpd),
+                );
               }
               const ringColor = imp.tier === 'meteor' ? 0xff3b5c : imp.tier === 'heavy' ? 0xf97316 : 0xc084fc;
               living.spawnShockwave(player.x, player.y + 0.12, player.z, imp.shockwaveRadius, ringColor);
@@ -5693,6 +5928,11 @@ export function createGameEngine(
                 countedDestroyedPlanets.add(cHit.body.id);
                 advanceVillainProgress('destroy_planets', 1, cHit.body.id);
               }
+              destructionFx.spawnLaserBurn(cHit.point.x, cHit.point.y, cHit.point.z, {
+                huge: true,
+                radius: Math.max(6, cHit.body.radius * 0.05),
+                normal: cHit.normal,
+              });
               if (sRes.message) setBanner(sRes.message, 2.8);
               sound.playExplosion();
             }
@@ -5762,6 +6002,10 @@ export function createGameEngine(
                 if (res.killed) markEnemyKilled();
               }
             }
+            destructionFx.spawnLaserBurn(superAim.point.x, superAim.point.y, superAim.point.z, {
+              huge: true,
+              radius: darkCelActive ? 11 : shadowCelActive ? 9 : 7.5,
+            });
             living.panicPedestriansNear(superAim.point.x, superAim.point.z, 34, true);
           }
         }
@@ -5890,6 +6134,10 @@ export function createGameEngine(
               countedDestroyedPlanets.add(cHit.body.id);
               advanceVillainProgress('destroy_planets', 1, cHit.body.id);
             }
+            destructionFx.spawnLaserBurn(cHit.point.x, cHit.point.y, cHit.point.z, {
+              radius: Math.max(2.2, cHit.body.radius * 0.012),
+              normal: cHit.normal,
+            });
             trauma = Math.min(0.6, trauma + 0.06);
             if (carve.message) {
               setBanner(carve.message, 2.5);
@@ -5952,6 +6200,12 @@ export function createGameEngine(
               damageDestructibleProp(p, 32 * beamPower);
             }
           }
+          destructionFx.spawnLaserBurn(aimHit.point.x, aimHit.point.y, aimHit.point.z, {
+            radius: 1.3 + beamPower * 0.45,
+            normal: aimHit.buildingId
+              ? Scratch.v6.set(0, 0, -1).applyQuaternion(camera.quaternion)
+              : undefined,
+          });
           living.panicPedestriansNear(aimHit.point.x, aimHit.point.z, 24);
           living.panicPedestriansNear(player.x, player.z, 26);
         }
@@ -6042,6 +6296,7 @@ export function createGameEngine(
         player.z,
         frameFrustum,
       );
+      living.setEarthOnlyMode(true);
       living.update(
         dt,
         elapsed,
@@ -6401,6 +6656,19 @@ export function createGameEngine(
       const damp = 1 - Math.exp(-dampRate * dt);
       camPos.lerp(Scratch.v2.set(desX, desY, desZ), damp);
       camLook.lerp(Scratch.v3.set(anchorX - Math.sin(viewYaw) * 8, anchorY - Math.sin(camPitch) * 6, anchorZ - Math.cos(viewYaw) * 8), damp);
+
+      const gasSpec = planetaryWorld.isActive() ? planetaryWorld.getSpec() : null;
+      if (gasSpec?.mode === 'gas' && !player.isFirstPerson) {
+        // Gas giants have no horizon to frame. Put the camera above Cel and
+        // aim it straight into the plasma core so the blinding light dominates.
+        const coreScale = Math.max(300, gasSpec.coreRadius);
+        camPos.set(
+          player.renderX,
+          player.renderY + coreScale * 0.16,
+          player.renderZ + coreScale * 0.28,
+        );
+        camLook.set(0, gasSpec.coreCenterY, 0);
+      }
 
       camera.position.copy(camPos);
       camera.lookAt(camLook);
@@ -7224,7 +7492,7 @@ export function createGameEngine(
       mobileHudLayout: sanitizeMobileHudLayout(save.mobileHudLayout),
       screenOrientation: save.screenOrientation ?? 'auto',
       mobileWizardCompleted: Boolean(save.mobileWizardCompleted),
-      autoHideHud: typeof save.autoHideHud === 'boolean' ? save.autoHideHud : true,
+      autoHideHud: typeof save.autoHideHud === 'boolean' ? save.autoHideHud : false,
       hudAlwaysShow: sanitizeHudAlwaysShow(save.hudAlwaysShow),
       difficulty: save.difficulty,
       keybinds: { ...save.keybinds },
@@ -7295,6 +7563,7 @@ export function createGameEngine(
       shadowCelUnlocked: Boolean(save.shadowCelUnlocked),
       shadowCelActive,
       celestialForm,
+      celestialUnlocked: Boolean(save.celestialUnlocked || totalCreationUnlocked),
       inSpace,
       spacePowerMode,
       spaceChoking: cosmicSpaceView && spaceHazardRate > 0,
@@ -7559,6 +7828,7 @@ export function createGameEngine(
       }
     } else if (phase === 'title') {
       city.update(dt, elapsed, () => {}, player.x, player.z, frameFrustum);
+      living.setEarthOnlyMode(true);
       living.update(
         dt,
         elapsed,
@@ -7623,6 +7893,7 @@ export function createGameEngine(
         : null;
     rctx.setCosmicOptics(activeOptics, elapsed);
     rctx.setBlackHoleLensing(cosmicSpaceView ? cosmic.getBlackHoleScreenLensing(camera) : []);
+    rctx.setUniverseTear(universeTear);
     rctx.renderFrame();
 
     const activeBoss = combat.getActiveBossHud();
@@ -7681,6 +7952,9 @@ export function createGameEngine(
     player.hp = Math.min(player.maxHp, player.hp);
     syncPlayerPowerScale();
     syncBodyDataset();
+    // A restored IndexedDB snapshot must land back in the active slot (and
+    // refresh the legacy mirror) or the next boot would read stale data.
+    persistSaveData(save);
     emitHud();
   });
 
@@ -7708,6 +7982,32 @@ export function createGameEngine(
   // =========================================================================
   // PUBLIC ENGINE API FOR REACT SHELL
   // =========================================================================
+  /**
+   * Rebuild the whole engine from the freshly selected save slot.
+   *
+   * Loading a slot cannot be done in place: Rapier colliders, mission/boss
+   * state, planet + procedural Earth caches, destruction FX and the audio graph
+   * are all bound to the current world. Writing the slot to the legacy mirror +
+   * active pointer and reloading lets the normal title-screen boot path rebuild
+   * everything from that data — the exact path a fresh page load already takes.
+   */
+  const reloadIntoActiveSaveSlot = (): void => {
+    // Disarm the beforeunload "Leave site?" guard (it only fires while playing).
+    phase = 'paused';
+    clearInputs();
+    document.exitPointerLock?.();
+    emitHud();
+    if (typeof window !== 'undefined') {
+      // Loading a chronicle must resume play, not dump the player on the title
+      // screen (that read as "it just restarted the whole game").
+      try {
+        window.sessionStorage?.setItem('cel_autostart_after_slot_load', '1');
+      } catch {
+        /* private mode */
+      }
+      window.location.reload();
+    }
+  };
   const api: GameEngineAPI = {
     startGame: () => {
       sound.unlock();
@@ -7971,6 +8271,7 @@ export function createGameEngine(
       living.clearProps();
       combat.clearCorpses();
       craters.clearAll();
+      destructionFx.clearLaserBurns();
       setBanner('CLEARED WRECKED CARS, BODIES & CRATERS', 2.0);
       emitHud();
     },
@@ -8347,6 +8648,7 @@ export function createGameEngine(
       const inVehicle = Boolean(player.drivingVehicle || player.pilotingHeli);
       if (action === 'jump') {
         if (active) {
+          vibrateHaptic(14);
           keysHeld.add(save.keybinds.jump);
         } else {
           keysHeld.delete(save.keybinds.jump);
@@ -8354,6 +8656,7 @@ export function createGameEngine(
         }
       } else if (action === 'melee') {
         if (active) {
+          vibrateHaptic(24);
           if (tkHold && !inVehicle) {
             releaseTelekinesisThrow();
           } else if (player.pilotingHeli) {
@@ -8370,6 +8673,7 @@ export function createGameEngine(
         }
       } else if (action === 'swing') {
         if (active) {
+          vibrateHaptic(20);
           if (player.pilotingHeli) {
             fireHeliMissile(true);
           } else if (!inVehicle && player.grounded && !player.isFlying) {
@@ -8393,11 +8697,14 @@ export function createGameEngine(
           player.vz *= 1.15;
         }
       } else if (action === 'laser') {
+        if (active) vibrateHaptic(10);
         mobileLaserHeld = active && !inVehicle;
       } else if (action === 'superLaser') {
+        if (active) vibrateHaptic(16);
         mobileSuperLaserHeld = active && !inVehicle;
       } else if (action === 'heal') {
         if (active && !inVehicle) {
+          vibrateHaptic(12);
           if (!mobileHealHeld) mobileHealPressStartMs = performance.now();
           mobileHealHeld = true;
         } else {
@@ -8440,6 +8747,9 @@ export function createGameEngine(
       applyCelestialForm(form);
       sound.playSonicBoom();
       setBanner(`${formStats().label} FORM ACTIVATED — DMG x${formStats().damageMult.toFixed(2)} · HP +${formHpBonus()}`, 2.6);
+    },
+    cycleCelestialForm: () => {
+      cycleCelestialForm();
     },
     replayAbsorptionCutscene: () => {
       if (phase === 'title') phase = 'playing';
@@ -8669,6 +8979,69 @@ export function createGameEngine(
       emitHud();
     },
     getSaveData: () => save,
+    prewarm: () => prewarmPromise,
+    getSaveSlots: () => listSaveSlots(),
+    getActiveSaveSlot: () => readActiveSaveSlot(),
+    setActiveSaveSlot: (id) => {
+      if (!isSaveSlotId(id)) return false;
+      if (!readSaveSlot(id)) return false;
+      if (!writeActiveSaveSlotPointer(id)) return false;
+      activeSaveSlotId = id;
+      emitHud();
+      return true;
+    },
+    loadSaveSlot: (id) => {
+      if (!isSaveSlotId(id)) return;
+      const slotData = readSaveSlot(id);
+      if (!slotData) {
+        setBanner(`SLOT 0${id} IS EMPTY — START A NEW CHRONICLE FIRST`, 2.4);
+        emitHud();
+        return;
+      }
+      // Flush the live chronicle first: switching slots must never lose progress.
+      persistSaveData(save);
+      // From here on nothing may write to the outgoing slot.
+      slotWritesSuppressed = true;
+      // Slot blob → legacy key + IndexedDB, pointer → slot, then a hard reload.
+      // Rebuilding the world in-place is unsafe (Rapier bodies, missions, FX
+      // caches, audio graph), so the title screen re-boots from this save.
+      promoteSaveSlotToLegacy(id);
+      writeActiveSaveSlotPointer(id);
+      activeSaveSlotId = id;
+      reloadIntoActiveSaveSlot();
+    },
+    createSaveSlot: (id) => {
+      if (!isSaveSlotId(id)) return;
+      // Keep the live chronicle safe before it is replaced.
+      persistSaveData(save);
+      slotWritesSuppressed = true;
+      // Fresh progress, but keybinds/graphics/mobile layout carry over.
+      createFreshSaveSlot(id, { preserveFrom: save });
+      writeActiveSaveSlotPointer(id);
+      activeSaveSlotId = id;
+      promoteSaveSlotToLegacy(id);
+      reloadIntoActiveSaveSlot();
+    },
+    deleteSaveSlot: (id) => {
+      if (!isSaveSlotId(id)) return;
+      const liveSlot = readActiveSaveSlot();
+      if (liveSlot !== id) {
+        // Deleting an idle chronicle: no reload, the live world is untouched.
+        void deleteSaveSlotRecord(id).then((res) => {
+          setBanner(
+            res.deleted ? `SLOT 0${id} DELETED` : `SLOT 0${id} WAS ALREADY EMPTY`,
+            2.2,
+          );
+          emitHud();
+        });
+        return;
+      }
+      // Deleting the LIVE chronicle: stop autosaving immediately. The storage
+      // layer promotes the next surviving slot (or purges every mirror) and we
+      // rebuild so the deleted blob can never be resurrected from IndexedDB.
+      slotWritesSuppressed = true;
+      void deleteSaveSlotRecord(id).then(() => reloadIntoActiveSaveSlot());
+    },
     getMissions: () => combat.missions,
     getMiniTasks: () => miniTasks.getSummaries(),
     claimDailyBounty: (id) => {
@@ -8732,10 +9105,75 @@ export function createGameEngine(
       syncPlayerPowerScale();
       phase = 'title';
       document.exitPointerLock?.();
-      void clearAllPersistentSave();
+      // Slots: wipe every chronicle + shared globals + legacy/IndexedDB mirror,
+      // then immediately re-home autosave in a fresh slot so old data can never
+      // be resurrected by the legacy mirror or the IndexedDB hydrator.
+      slotWritesSuppressed = false;
+      void clearAllSaveSlotDataEnum();
+      activeSaveSlotId = ensureActiveSaveSlot(save);
+      persistSaveData(save);
       setBanner('ALL SAVED PROGRESS, KEYBINDS & SETTINGS CLEARED', 2.8);
       syncBodyDataset();
       emitHud();
+    },
+    restartUniverse: () => {
+      // New game, same controls. Preserve every input/display preference but
+      // wipe story, forms, cheats, city, galaxy and the Villain Arc.
+      const preservedSettings = {
+        keybinds: { ...save.keybinds },
+        graphics: { ...save.graphics },
+        quality: save.quality,
+        mobileHudLayout: JSON.parse(JSON.stringify(save.mobileHudLayout)) as typeof save.mobileHudLayout,
+        mobileControlsMode: save.mobileControlsMode,
+        screenOrientation: save.screenOrientation,
+        allowInfiniteTerrain: save.allowInfiniteTerrain,
+        autoHideHud: save.autoHideHud,
+        hudAlwaysShow: { ...save.hudAlwaysShow },
+        difficulty: save.difficulty,
+        atmosphere: save.atmosphere,
+      };
+      userClearedAllData = true;
+      sound.stopDeathTheme();
+      clearInputs();
+      exitVehicleIfAny();
+      const fresh = createDefaultSave();
+      Object.assign(fresh, preservedSettings);
+      Object.assign(save, fresh);
+      dailyBountiesState = syncDailyBountiesForDate(fresh.dailyBounties, getDailyBountyDateKey());
+      applyCelestialForm('base', false, false);
+      cheats.godMode = false;
+      cheats.noCooldowns = false;
+      cheats.oneHitKill = false;
+      cheats.superSpeed = false;
+      cheats.unlimitedCc = false;
+      cheatBuffer = '';
+      villainArcChapter = 1;
+      villainArcProgress = 0;
+      villainCompletedSet.clear();
+      countedSlicedPlanets.clear();
+      countedDestroyedPlanets.clear();
+      villain.setAbsorptionFx(0);
+      villain.setSingularityTransform(0);
+      combat.clearSingularityArena();
+      for (const m of combat.missions) m.completed = false;
+      combat.setDifficulty(save.difficulty);
+      combat.restartActiveMission(false);
+      atmosphere.setPreset(save.atmosphere, city.wetMaterials, city.emissiveMaterials);
+      applyCustomGraphics(save.graphics);
+      resetPlayer();
+      syncPlayerPowerScale();
+      phase = 'title';
+      document.exitPointerLock?.();
+      syncBodyDataset();
+      emitHud();
+      setBanner('THE UNIVERSE HAS BEEN REWOUND — CEL RETURNS TO EARTH', 4.0);
+      // Clear local + IndexedDB first, then write the fresh save, then reload so
+      // the city, galaxy, craters and every pooled mesh rebuild from zero.
+      void (async () => {
+        await clearAllPersistentSave();
+        persistSaveData(save);
+        window.setTimeout(() => window.location.reload(), 240);
+      })();
     },
     dispose: () => {
       disposed = true;
@@ -8849,6 +9287,16 @@ export function createGameEngine(
     return true;
   };
 
+  /** Dev-only: drop straight into a named body (including gas giants). */
+  const debugLandPlanet = (bodyId: string) => {
+    const body = cosmic.getBodyById(bodyId);
+    if (!body) return false;
+    if (phase === 'title' || phase === 'paused' || phase === 'gameover') phase = 'playing';
+    if (!inSpace) enterSpaceMode();
+    enterLandedPlanet(body);
+    return true;
+  };
+
   // Dev-only diagnostics for frame profiling; stripped from production builds.
   if (import.meta.env.DEV) {
     (window as unknown as { __celestialDebug?: unknown }).__celestialDebug = {
@@ -8856,6 +9304,7 @@ export function createGameEngine(
       debugGetHudPulse,
       debugGetSunState,
       debugSetCutsceneProgress,
+      debugLandPlanet,
       debugGetFormState,
       api,
       rctx,

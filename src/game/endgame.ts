@@ -10,11 +10,14 @@ import { DifficultyMode } from './types';
  * booting Three.js.
  */
 
-/** The impossible number Cel's Reality ability is named after. */
-export const REALITY_POWER_LABEL = '(10^10^100)!';
+/**
+ * Cel's Reality ability. No invented names or factorial notation: the HUD
+ * simply shows the number 1E100 (a googol) so it reads as clean math.
+ */
+export const REALITY_POWER_LABEL = '1E100';
 
 /** Display-only label for the post-Singularity power ceiling. */
-export const ASCENDED_POWER_LABEL = 'googol^googolplex!googolplex';
+export const ASCENDED_POWER_LABEL = '1E100×';
 
 /** One charged Celestial Hyper-Beam impact. */
 export const BEING_PRIMARY_HIT = 10;
@@ -51,7 +54,8 @@ export function computeBeingHitDamage(source: BeingHitSource): number {
     case 'laser':
       return 0.14;
     case 'reality':
-      return 40;
+      // Nerfed from 40: Reality is a finisher, not a three-click boss skip.
+      return 20;
     case 'smash':
       return 6;
     case 'melee':
@@ -72,7 +76,7 @@ export function formatAscendedSpeedLabel(speed: number, ascended: boolean): stri
       ? `${(speed / 280).toFixed(1)}c HYPER-WARP`
       : `${Math.round(speed * 34)} KM/S`;
   }
-  return `> c^(!^!^!googolplex) · ${(speed / 280).toFixed(1)}c`;
+  return `> ${((speed / 280) * 1e100).toExponential(2)}c`;
 }
 
 export function nextCreationKind(kind: CreationKind): CreationKind {

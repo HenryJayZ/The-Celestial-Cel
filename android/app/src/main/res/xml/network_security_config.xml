@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The Celestial Cel LAN multiplayer.
+
+  Games are hosted peer-to-peer on the local Wi-Fi by `npm run lan`, which speaks
+  plain HTTP/WS (no TLS certificate can exist for 192.168.x.x). Android blocks
+  cleartext by default since API 28, so the LAN game opts in here.
+
+  Android's network security config has no CIDR support, therefore RFD 1918
+  private ranges (10/8, 172.16/12, 192.168/16) are allowed through the
+  base-config. Only cleartext is permitted — certificate validation for real
+  HTTPS traffic is untouched.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+
+    <!-- Explicit loopback/emulator hosts: harmless documentation of intent. -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">10.0.2.2</domain>
+    </domain-config>
+</network-security-config>

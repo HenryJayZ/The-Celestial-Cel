@@ -18,11 +18,75 @@ export interface CraterRecord {
 
 export interface CraterSystem {
   craters: CraterRecord[];
-  spawnCrater: (x: number, y: number, z: number, radius: number, depth: number) => void;
+  spawnCrater: (
+    x: number,
+    y: number,
+    z: number,
+    radius: number,
+    depth: number,
+    opts?: CraterSpawnOptions,
+  ) => CraterSpawnResult;
+  /**
+   * Energy-driven impact: radius & depth grow with the kinetic/explosive energy,
+   * so a meteor plunge tears a 15 m bowl while a hop barely cracks the asphalt.
+   */
+  spawnImpact: (
+    x: number,
+    y: number,
+    z: number,
+    energy: number,
+    opts?: { radiusScale?: number; depthScale?: number },
+  ) => CraterSpawnResult;
   sampleCraterDepth: (x: number, z: number) => number;
   clearAll: () => void;
   update: (dt: number) => void;
   dispose: () => void;
+}
+
+export interface CraterSpawnResult {
+  /** Final crater radius after merging/clamping (feed this into deformGroundAtCrater). */
+  radius: number;
+  depth: number;
+  /** Suggested debris chunk count for the impact. */
+  debris: number;
+}
+
+export interface CraterSpawnOptions {
+  /** Impact energy (1 ≈ hand-grenade scale). Grows the crater when larger than radius/depth imply. */
+  energy?: number;
+}
+
+/**
+ * Maps an impact energy onto a physically-suggestive crater.
+ * ~0.5 → skateboard tumble · ~3 → car bomb · ~20 → meteor plunge · >60 → planet-killer gouge.
+ */
+export function computeCraterFromImpactEnergy(energy: number): { radius: number; depth: number } {
+  const e = Math.max(0.02, Math.min(1e6, Number.isFinite(energy) ? energy : 1));
+  const radius = Math.max(1.55, Math.min(MAX_CRATER_RADIUS, 1.55 + 3.15 * Math.log2(1 + e)));
+  const depth = Math.max(
+    0.42,
+    Math.min(MAX_CRATER_DEPTH, radius * (0.3 + Math.min(0.24, Math.log2(1 + e) * 0.036))),
+  );
+  return { radius, depth };
+}
+
+/** Explosion power (destructionFx `power`) → crater energy. */
+export function computeExplosionImpactEnergy(power: number): number {
+  const p = Number.isFinite(power) ? Math.max(0, power) : 0;
+  return Math.min(400, Math.pow(p, 2.2));
+}
+
+/** Landing speed (m/s) + airtime → crater energy. */
+export function computeLandingImpactEnergy(impactSpeed: number, fallDurationSec = 0): number {
+  const s = Number.isFinite(impactSpeed) ? Math.max(0, Math.abs(impactSpeed)) : 0;
+  const dur = Number.isFinite(fallDurationSec) ? Math.max(0, fallDurationSec) : 0;
+  return Math.min(120, Math.pow(s / 34, 2.15) * 22 + Math.max(0, dur - 0.45) * 1.4);
+}
+
+/** Debris chunk count that reads as "the ground exploded" for a given crater radius. */
+export function craterDebrisCount(radius: number): number {
+  const r = Number.isFinite(radius) ? Math.max(0, radius) : 0;
+  return Math.max(0, Math.min(40, Math.round(4 + r * 2.1)));
 }
 
 const MAX_CRATERS = 48;
@@ -357,14 +421,17 @@ export function createCraterSystem(scene: THREE.Scene): CraterSystem {
     sharedCraterCount.value = n;
   };
 
-  const spawnCrater = (x: number, y: number, z: number, radius: number, depth: number) => {
-    const safeR = Math.max(1.4, Math.min(12, Number.isFinite(radius) ? radius : 2.8));
-    const safeD = Math.max(0.55, Math.min(3.8, Number.isFinite(depth) ? depth * 2.1 : 1.1));
-
+  const commitCrater = (
+    x: number,
+    y: number,
+    z: number,
+    safeR: number,
+    safeD: number,
+  ): CraterSpawnResult => {
     for (let i = 0; i < craters.length; i++) {
       const existing = craters[i];
       const dist = Math.hypot(x - existing.x, z - existing.z);
-      if (dist <= existing.radius * 0.78 && Math.abs(y - existing.y) < 3.5) {
+      if (dist <= existing.radius * 0.78 && Math.abs(y - existing.y) < 3.5 + existing.radius * 0.25) {
         const next = computeCumulativeCraterDig(existing.depth, existing.radius, safeD, safeR);
         existing.depth = next.depth;
         existing.radius = next.radius;
@@ -377,7 +444,11 @@ export function createCraterSystem(scene: THREE.Scene): CraterSystem {
         existing.emberMesh.scale.setScalar(existing.radius * 0.52);
         existing.emberMat.opacity = 0.95;
         syncClipUniforms();
-        return;
+        return {
+          radius: existing.radius,
+          depth: existing.depth,
+          debris: craterDebrisCount(existing.radius),
+        };
       }
     }
 
@@ -431,6 +502,47 @@ export function createCraterSystem(scene: THREE.Scene): CraterSystem {
       scorchMesh,
     });
     syncClipUniforms();
+    return { radius: safeR, depth: safeD, debris: craterDebrisCount(safeR) };
+  };
+
+  const spawnCrater = (
+    x: number,
+    y: number,
+    z: number,
+    radius: number,
+    depth: number,
+    opts?: CraterSpawnOptions,
+  ): CraterSpawnResult => {
+    let safeR = Math.max(1.4, Math.min(MAX_CRATER_RADIUS, Number.isFinite(radius) ? radius : 2.8));
+    let safeD = Math.max(0.55, Math.min(MAX_CRATER_DEPTH, Number.isFinite(depth) ? depth * 2.1 : 1.1));
+    const energy = opts?.energy;
+    if (typeof energy === 'number' && Number.isFinite(energy) && energy > 0) {
+      const scaled = computeCraterFromImpactEnergy(energy);
+      safeR = Math.max(safeR, scaled.radius);
+      safeD = Math.max(safeD, scaled.depth);
+    }
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
+      return { radius: 0, depth: 0, debris: 0 };
+    }
+    return commitCrater(x, y, z, safeR, safeD);
+  };
+
+  const spawnImpact = (
+    x: number,
+    y: number,
+    z: number,
+    energy: number,
+    opts?: { radiusScale?: number; depthScale?: number },
+  ): CraterSpawnResult => {
+    const scaled = computeCraterFromImpactEnergy(energy);
+    const rs = Number.isFinite(opts?.radiusScale) ? Math.max(0.2, opts!.radiusScale as number) : 1;
+    const ds = Number.isFinite(opts?.depthScale) ? Math.max(0.2, opts!.depthScale as number) : 1;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
+      return { radius: 0, depth: 0, debris: 0 };
+    }
+    const r = Math.max(1.4, Math.min(MAX_CRATER_RADIUS, scaled.radius * rs));
+    const d = Math.max(0.55, Math.min(MAX_CRATER_DEPTH, scaled.depth * ds));
+    return commitCrater(x, y, z, r, d);
   };
 
   const sampleCraterDepth = (x: number, z: number): number => {
@@ -474,6 +586,7 @@ export function createCraterSystem(scene: THREE.Scene): CraterSystem {
   return {
     craters,
     spawnCrater,
+    spawnImpact,
     sampleCraterDepth,
     clearAll,
     update,

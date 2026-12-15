@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  CelestialForm,
   HudSnapshot,
   HudWidgetId,
   MobileButtonId,
@@ -60,6 +61,7 @@ interface GameHUDProps {
   onSkipDeathSequence: () => void;
   onToggleSpacePowerMode: () => void;
   onTriggerReality: () => void;
+  onCycleCelestialForm: () => void;
   onToggleCreationMenu: () => void;
   onCastCreation: (kind: CreationKind) => void;
   onReturnToCity: () => void;
@@ -78,6 +80,21 @@ interface GameHUDProps {
   onSetMobileControlsMode: (mode: MobileControlsMode) => void;
   onCompleteMobileWizard: () => void;
 }
+
+const FORM_LABELS: Record<CelestialForm, string> = {
+  base: 'CEL',
+  shadow: 'SHADOW CEL',
+  dark: 'DARK CEL',
+  celestial: 'THE CELESTIAL CEL',
+};
+
+const FORM_CHIP_STYLES: Record<CelestialForm, string> = {
+  base: 'border-[#c084fc]/55 bg-[#170d24]/92 text-[#e9d5ff] hover:border-[#e879f9]',
+  shadow: 'border-[#e879f9]/70 bg-[#1b0a24]/92 text-[#f5d0fe] shadow-[0_0_20px_rgba(232,121,249,0.25)]',
+  dark: 'border-[#ff244c]/70 bg-[#0a0407]/94 text-[#fda4af] shadow-[0_0_22px_rgba(255,36,76,0.3)]',
+  celestial:
+    'border-[#fde68a]/85 bg-[linear-gradient(105deg,#2a1d07,#4a3208_45%,#1b1204)] text-[#fef3c7] shadow-[0_0_28px_rgba(253,230,138,0.45)]',
+};
 
 const MOBILE_SLOT_LABELS: Record<MobileButtonId, string> = {
   movement: 'MOVE PAD / STICK',
@@ -165,6 +182,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onSkipDeathSequence,
   onToggleSpacePowerMode,
   onTriggerReality,
+  onCycleCelestialForm,
   onToggleCreationMenu,
   onCastCreation,
   onReturnToCity,
@@ -735,6 +753,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const hijackLbl = formatKeybindLabel(hud.keybinds.hijack);
   const parryLbl = formatKeybindLabel(hud.keybinds.parry);
   const tkLbl = formatKeybindLabel(hud.keybinds.telekinesis);
+  // Reality is the Being-of-the-End reward AND an ascended-form authority.
+  const realityUnlocked = hud.totalCreationUnlocked;
+  const realityLocked = hud.celestialForm === 'base' || !realityUnlocked;
 
   // Mobile HUD panel scale — mirrors the layout editor's ALL SCALE slider so the
   // top-left info cards grow and shrink together with the controls.
@@ -755,6 +776,45 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     window.innerHeight > window.innerWidth;
 
   /** Cel vitality + vehicle armor card, shared by the desktop and mobile HUD. */
+  /** One-tap form switch. Base Cel is always one press away. */
+  const renderFormChip = (variant: 'desktop' | 'mobile') => {
+    const locked = !hud.celestialUnlocked && hud.celestialForm !== 'celestial';
+    return (
+      <button
+        type="button"
+        tabIndex={-1}
+        data-form-cycle="true"
+        data-form-current={hud.celestialForm}
+        data-ui-interactive="true"
+        onClick={(e) => {
+          e.currentTarget.blur();
+          onCycleCelestialForm();
+        }}
+        className={`pointer-events-auto cut-corner-sm border px-2.5 py-1 text-left transition-colors cursor-pointer ${FORM_CHIP_STYLES[hud.celestialForm]} ${
+          variant === 'mobile' ? 'w-[154px]' : 'w-full'
+        }`}
+        title={`Cycle form [${hud.keybinds.formCycle}]`}
+      >
+        <span className="block font-mono-hud text-[8px] tracking-[0.2em] uppercase opacity-70">
+          CELESTIAL FORM
+        </span>
+        <span className="flex items-center justify-between gap-2">
+          <span className="font-display font-extrabold italic text-[11px] tracking-[0.1em] uppercase truncate">
+            {FORM_LABELS[hud.celestialForm]}
+          </span>
+          <span className="font-mono-hud text-[8px] font-bold tracking-[0.12em] uppercase opacity-80 shrink-0">
+            [{formatKeybindLabel(hud.keybinds.formCycle)}]
+          </span>
+        </span>
+        {hud.celestialForm === 'base' && (
+          <span className="block font-mono-hud text-[7.5px] tracking-[0.1em] uppercase text-[#a79bb8] mt-0.5">
+            NORMAL CEL · {locked ? 'ASCEND TO UNLOCK' : 'POWERS OFF'}
+          </span>
+        )}
+      </button>
+    );
+  };
+
   const renderCelVitals = (variant: 'desktop' | 'mobile') => {
     const compact = variant === 'mobile' && mobileTopLeftCrowded;
     return (
@@ -1026,84 +1086,19 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           })}
         </div>
       )}
+      {/* The tear itself is a real post-process hole in renderer.ts. Only a
+          faint reality-burn vignette remains in the DOM. */}
       {hud.universeTear > 0.01 && (
         <div
           data-universe-tear="true"
           className="fixed inset-0 z-10 pointer-events-none overflow-hidden"
-          style={{ opacity: Math.min(1, 0.35 + hud.universeTear * 0.9) }}
+          style={{ opacity: Math.min(1, 0.18 + hud.universeTear * 0.42) }}
         >
-          <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_50%,rgba(255,255,255,0.98)_0%,rgba(255,252,240,0.72)_20%,rgba(255,255,255,0.22)_45%,transparent_72%)] mix-blend-screen" />
-          <div
-            className="absolute inset-y-[-6%] left-1/2 -translate-x-1/2"
-            style={{ width: `${12 + hud.universeTear * 24}vw`, filter: 'drop-shadow(0 0 46px rgba(255,255,255,0.95))' }}
-          >
-            <div
-              className="absolute inset-0 bg-white"
-              style={{
-                clipPath:
-                  'polygon(18% 0%, 27% 5%, 16% 11%, 31% 17%, 20% 24%, 36% 30%, 19% 37%, 33% 43%, 17% 50%, 34% 56%, 20% 63%, 37% 69%, 21% 76%, 35% 82%, 18% 89%, 32% 95%, 24% 100%, 78% 100%, 69% 95%, 82% 89%, 66% 82%, 81% 76%, 64% 69%, 82% 63%, 67% 56%, 84% 50%, 68% 43%, 83% 37%, 66% 30%, 84% 24%, 69% 17%, 85% 11%, 72% 5%, 80% 0%)',
-              }}
-            />
-            <div
-              className="absolute inset-0 bg-[linear-gradient(100deg,rgba(255,255,255,0.35),rgba(255,255,255,1)_38%,rgba(255,255,255,1)_62%,rgba(255,255,255,0.35))] mix-blend-screen"
-              style={{
-                clipPath:
-                  'polygon(18% 0%, 27% 5%, 16% 11%, 31% 17%, 20% 24%, 36% 30%, 19% 37%, 33% 43%, 17% 50%, 34% 56%, 20% 63%, 37% 69%, 21% 76%, 35% 82%, 18% 89%, 32% 95%, 24% 100%, 78% 100%, 69% 95%, 82% 89%, 66% 82%, 81% 76%, 64% 69%, 82% 63%, 67% 56%, 84% 50%, 68% 43%, 83% 37%, 66% 30%, 84% 24%, 69% 17%, 85% 11%, 72% 5%, 80% 0%)',
-              }}
-            />
-            <div
-              className="absolute inset-0"
-              style={{
-                clipPath:
-                  'polygon(18% 0%, 27% 5%, 16% 11%, 31% 17%, 20% 24%, 36% 30%, 19% 37%, 33% 43%, 17% 50%, 34% 56%, 20% 63%, 37% 69%, 21% 76%, 35% 82%, 18% 89%, 32% 95%, 24% 100%, 78% 100%, 69% 95%, 82% 89%, 66% 82%, 81% 76%, 64% 69%, 82% 63%, 67% 56%, 84% 50%, 68% 43%, 83% 37%, 66% 30%, 84% 24%, 69% 17%, 85% 11%, 72% 5%, 80% 0%)',
-                boxShadow:
-                  'inset 14px 0 24px rgba(46,26,12,0.75), inset -14px 0 24px rgba(46,26,12,0.75), inset 0 0 30px rgba(255,244,210,0.9)',
-              }}
-            />
-          </div>
-          <svg
-            className="absolute inset-0 w-full h-full"
-            viewBox="0 0 100 100"
-            preserveAspectRatio="none"
-            aria-hidden="true"
-          >
-            <path
-              d="M45 0 L48 7 L42 14 L49 21 L41 29 L47 36 L40 44 L46 51 L39 59 L47 66 L41 74 L48 81 L42 89 L47 96 L44 100"
-              fill="none"
-              stroke="rgba(255,255,255,0.98)"
-              strokeWidth="0.9"
-              vectorEffect="non-scaling-stroke"
-            />
-            <path
-              d="M57 0 L60 8 L54 16 L61 24 L53 31 L60 39 L53 47 L59 55 L52 63 L60 71 L54 79 L60 87 L55 94 L58 100"
-              fill="none"
-              stroke="rgba(255,246,216,0.9)"
-              strokeWidth="0.55"
-              vectorEffect="non-scaling-stroke"
-            />
-            <path
-              d="M49 18 L58 15 M43 34 L36 31 M52 50 L61 47 M44 66 L37 70 M50 82 L59 86"
-              fill="none"
-              stroke="rgba(255,255,255,0.75)"
-              strokeWidth="0.34"
-              vectorEffect="non-scaling-stroke"
-            />
-          </svg>
-          <div className="absolute inset-0 bg-[repeating-linear-gradient(78deg,rgba(120,90,60,0.09)_0px,rgba(120,90,60,0.09)_1px,transparent_1px,transparent_6px)] mix-blend-multiply" />
+          <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_50%,transparent_38%,rgba(8,3,14,0.55)_100%)]" />
         </div>
       )}
-      {hud.realityFlash > 0.01 && (
-        <div
-          data-reality-flash="true"
-          className="fixed inset-0 z-20 pointer-events-none overflow-hidden mix-blend-screen"
-          style={{ opacity: Math.min(1, hud.realityFlash) }}
-        >
-          <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_50%,rgba(255,255,255,1)_0%,rgba(255,236,190,0.7)_18%,rgba(192,132,252,0.24)_44%,transparent_72%)]" />
-          <div className="absolute left-1/2 top-1/2 h-[140vmax] w-[140vmax] -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/70" />
-          <div className="absolute left-1/2 top-1/2 h-[88vmax] w-[88vmax] -translate-x-1/2 -translate-y-1/2 rounded-full border border-[#e9d5ff]/50" />
-          <div className="absolute left-1/2 top-1/2 h-[46vmax] w-[46vmax] -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white/60" />
-        </div>
-      )}
+      {/* Reality flash is handled inside the renderer's torn-hole shader;
+          no full-screen white DOM sheet here. */}
       {hud.edgeArenaActive && (
         <div
           data-edge-arena="true"
@@ -1158,22 +1153,29 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               type="button"
               tabIndex={-1}
               data-reality-button="true"
+              data-reality-locked={realityLocked ? 'true' : 'false'}
               data-ui-interactive="true"
               onClick={(e) => {
                 e.currentTarget.blur();
                 onTriggerReality();
               }}
               className={`pointer-events-auto cut-corner-sm px-3 py-1.5 border transition-colors cursor-pointer ${
-                hud.realityCooldown <= 0.05
-                  ? 'bg-[#f8fafc] hover:bg-white border-white text-[#05020a] shadow-[0_0_28px_rgba(255,255,255,0.55)]'
-                  : 'bg-[#120a1e] border-white/30 text-white/55'
+                realityLocked
+                  ? 'bg-[#0d0812] border-white/15 text-white/35'
+                  : hud.realityCooldown <= 0.05
+                    ? 'bg-[#f8fafc] hover:bg-white border-white text-[#05020a] shadow-[0_0_28px_rgba(255,255,255,0.55)]'
+                    : 'bg-[#120a1e] border-white/30 text-white/55'
               }`}
             >
               <div className="font-display font-extrabold italic text-[11px] sm:text-sm tracking-[0.16em] uppercase">
                 REALITY {REALITY_POWER_LABEL}
               </div>
               <div className="font-mono-hud text-[8px] sm:text-[9px] font-bold tracking-[0.18em] uppercase">
-                [{formatKeybindLabel(hud.keybinds.reality)}] {hud.realityCooldown <= 0.05 ? 'UNMAKE EVERYTHING' : `RECHARGING ${hud.realityCooldown.toFixed(1)}S`}
+                {realityLocked
+                  ? !realityUnlocked
+                    ? 'DEFEAT THE BEING OF THE END'
+                    : `[${formatKeybindLabel(hud.keybinds.formCycle)}] ASCEND TO UNLOCK`
+                  : `[${formatKeybindLabel(hud.keybinds.reality)}] ${hud.realityCooldown <= 0.05 ? 'UNMAKE EVERYTHING' : `RECHARGING ${hud.realityCooldown.toFixed(1)}S`}`}
               </div>
               <div className="mt-1 h-1 w-full bg-black/25 overflow-hidden">
                 <div
@@ -1211,7 +1213,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
           {hud.cosmicAscended && (
             <div className="font-mono-hud text-[7.5px] sm:text-[9px] tracking-[0.22em] text-[#fde68a]/85 uppercase">
-              POWER · googol^googolplex!googolplex
+              POWER · 1E100×
             </div>
           )}
         </div>
@@ -1544,6 +1546,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             {renderCelVitals('mobile')}
           </div>
         )}
+        {showMobileControls && <div className="order-first pointer-events-auto">{renderFormChip('mobile')}</div>}
 
         {/* Mobile info text: flows directly beneath the vitals card. */}
         {showMobileControls && hud.bannerText && (
@@ -2321,6 +2324,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         } bottom-4 w-[196px] xl:w-[248px]`}
       >
         {renderCelVitals('desktop')}
+        <div className="pointer-events-auto">{renderFormChip('desktop')}</div>
       </div>
       )}
 

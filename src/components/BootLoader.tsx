@@ -123,12 +123,18 @@ export const BootLoader: React.FC<BootLoaderProps> = ({ ready, onDismiss }) => {
       <div className="cel-boot__inner">
         <div className="cel-boot__visual">
           <div className="cel-boot__halo" aria-hidden="true" />
+          {/* Static poster, not the 1.8 MB animated GIF: decoding dozens of
+              GIF frames on the same main thread as the WebGL boot was the
+              stutter. A cheap CSS drift keeps the cosmic feel. */}
           <img
-            className="cel-boot__gif mix-blend-screen"
-            src="./cosmic-loader.gif"
+            className="cel-boot__poster mix-blend-screen"
+            src="./cosmic-loader-poster.webp"
             alt=""
             aria-hidden="true"
             draggable={false}
+            loading="eager"
+            decoding="async"
+            fetchPriority="high"
           />
           <span className="cel-boot__corner cel-boot__corner--tl" aria-hidden="true" />
           <span className="cel-boot__corner cel-boot__corner--tr" aria-hidden="true" />

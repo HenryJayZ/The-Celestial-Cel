@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CheatState, EarthZoneMode, HudSnapshot, MissionDef, UpgradeState } from '../game/types';
+import { CelestialForm, CheatState, EarthZoneMode, HudSnapshot, MissionDef, UpgradeState } from '../game/types';
 
 interface CheatMenuProps {
   hud: HudSnapshot;
@@ -8,6 +8,7 @@ interface CheatMenuProps {
   onToggleCheat: (key: keyof CheatState) => void;
   onSetChaosPoints: (amount: number) => void;
   onSetDarkCelActive: (active: boolean) => void;
+  onSetCelestialForm: (form: CelestialForm) => void;
   onReplayAbsorptionCutscene: () => void;
   onWarpToShadowCel: () => void;
   onJumpToMissionChapter: (chapter: number) => void;
@@ -28,6 +29,7 @@ export const CheatMenu: React.FC<CheatMenuProps> = ({
   onToggleCheat,
   onSetChaosPoints,
   onSetDarkCelActive,
+  onSetCelestialForm,
   onReplayAbsorptionCutscene,
   onWarpToShadowCel,
   onJumpToMissionChapter,
@@ -256,22 +258,75 @@ export const CheatMenu: React.FC<CheatMenuProps> = ({
               DARK CEL ASCENSION
             </div>
             <div className="flex flex-col gap-1.5">
+              <div className="grid grid-cols-2 gap-1.5" data-cheat-form-selector="true">
+                {(
+                  [
+                    { form: 'base' as CelestialForm, label: 'CEL', unlocked: true },
+                    {
+                      form: 'shadow' as CelestialForm,
+                      label: 'SHADOW',
+                      unlocked: Boolean(hud.shadowCelUnlocked || hud.darkCelActive || hud.celestialUnlocked),
+                    },
+                    {
+                      form: 'dark' as CelestialForm,
+                      label: 'DARK',
+                      unlocked: Boolean(hud.darkCelUnlocked || hud.celestialUnlocked),
+                    },
+                    {
+                      form: 'celestial' as CelestialForm,
+                      label: 'CELESTIAL',
+                      unlocked: Boolean(hud.celestialUnlocked),
+                    },
+                  ] as const
+                ).map((entry) => {
+                  const active = hud.celestialForm === entry.form;
+                  return (
+                    <button
+                      key={entry.form}
+                      type="button"
+                      tabIndex={-1}
+                      data-cheat-form={entry.form}
+                      data-cheat-dark-cel={entry.form === 'dark' ? 'true' : undefined}
+                      data-ui-interactive="true"
+                      disabled={!entry.unlocked}
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        if (entry.unlocked) onSetCelestialForm(entry.form);
+                      }}
+                      className={`cut-corner-sm px-2 py-2 font-mono-hud text-[9px] font-bold tracking-[0.1em] uppercase transition-colors ${
+                        active
+                          ? entry.form === 'celestial'
+                            ? 'bg-gradient-to-r from-[#4a3208] via-[#fde68a] to-[#4a3208] text-[#1b1204] border border-[#fef3c7]'
+                            : entry.form === 'dark'
+                              ? 'bg-gradient-to-r from-[#881337] via-[#e11d48] to-[#581c87] text-white border border-[#fda4af]'
+                              : entry.form === 'shadow'
+                                ? 'bg-gradient-to-r from-[#1b0a24] via-[#7e22ce] to-[#290e1c] text-[#f5d0fe] border border-[#e879f9]'
+                                : 'bg-[#f4f2f8] text-[#1a1028] border border-white'
+                          : entry.unlocked
+                            ? 'bg-[#120a1e] text-[#c9bdd8] border border-white/15 hover:border-[#c084fc]/70 cursor-pointer'
+                            : 'bg-[#08050d] text-white/20 border border-white/5 cursor-not-allowed'
+                      }`}
+                    >
+                      {entry.label}
+                      <span className="block text-[7px] tracking-[0.16em] opacity-75">
+                        {active ? 'ACTIVE' : entry.unlocked ? 'SELECT' : 'LOCKED'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
               <button
                 type="button"
                 tabIndex={-1}
-                data-cheat-dark-cel="true"
+                data-cheat-dark-toggle="true"
                 data-ui-interactive="true"
                 onClick={(e) => {
                   e.currentTarget.blur();
                   onSetDarkCelActive(!hud.darkCelActive);
                 }}
-                className={`cut-corner-sm px-3 py-2 font-mono-hud text-[10px] font-bold tracking-[0.12em] uppercase cursor-pointer transition-colors ${
-                  hud.darkCelActive
-                    ? 'bg-gradient-to-r from-[#881337] via-[#e11d48] to-[#581c87] text-white border border-[#fda4af]'
-                    : 'bg-[#1d112b] text-[#f5d0fe] border border-[#c084fc]/50 hover:border-[#ff244c]'
-                }`}
+                className="cut-corner-sm px-3 py-1.5 bg-[#1d112b] hover:bg-[#2a1a3d] border border-[#c084fc]/45 font-mono-hud text-[9px] font-bold tracking-wider text-[#e9d5ff] uppercase cursor-pointer"
               >
-                DARK CEL FORM: {hud.darkCelActive ? 'ACTIVE' : 'OFF'}
+                QUICK TOGGLE: {hud.darkCelActive ? 'RETURN TO CEL' : 'DARK CEL'}
               </button>
 
               <button

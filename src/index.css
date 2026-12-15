@@ -500,7 +500,8 @@
   animation: celBootHalo 5.6s ease-in-out infinite;
 }
 
-.cel-boot__gif {
+.cel-boot__gif,
+.cel-boot__poster {
   position: relative;
   width: min(100%, 460px);
   height: auto;
@@ -512,6 +513,20 @@
   -webkit-user-select: none;
   user-select: none;
   pointer-events: none;
+}
+
+.cel-boot__poster {
+  animation: celBootDrift 22s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+@keyframes celBootDrift {
+  from {
+    transform: scale(1) rotate(-0.8deg);
+  }
+  to {
+    transform: scale(1.055) rotate(1.2deg);
+  }
 }
 
 .cel-boot__corner {
@@ -812,7 +827,8 @@
     gap: 10px;
   }
 
-  .cel-boot__gif {
+  .cel-boot__gif,
+  .cel-boot__poster {
     width: min(62vw, 300px);
   }
 
@@ -845,7 +861,8 @@
 
 @media (max-height: 560px) and (min-width: 901px) {
   .cel-boot__visual { min-height: 200px; }
-  .cel-boot__gif { width: min(100%, 280px); }
+  .cel-boot__gif,
+  .cel-boot__poster { width: min(100%, 280px); }
   .cel-boot__title { font-size: clamp(36px, 5vw, 64px); }
   .cel-boot__glyphs { display: none; }
   .cel-boot__ticker { display: none; }
@@ -868,7 +885,8 @@
     background-position: 50% 0, 28% 0;
   }
 
-  .cel-boot__gif {
+  .cel-boot__gif,
+  .cel-boot__poster {
     filter: sepia(0.5) saturate(2.35) hue-rotate(216deg) contrast(1.06) brightness(1.04);
   }
 }

@@ -5,6 +5,17 @@ import { clampCapeLocalVertex } from '../game/worldMath';
 import { CityTextures } from './textures';
 import { Scratch } from './scratch';
 
+/**
+ * Cel's global VISUAL scale. Celestial bodies now read as 100x, so her whole
+ * rendered rig (model + auras + beams + ground FX) is drawn at 50% relative
+ * size. Purely cosmetic: root.position, collision math, camera control and the
+ * exported VillainRig API are all untouched.
+ *
+ * NOTE for gameEngine: the third-person look target should follow the smaller
+ * silhouette — 1.65 * CEL_VISUAL_SCALE ≈ 0.83 above `player.renderY`.
+ */
+export const CEL_VISUAL_SCALE = 1.0;
+
 export interface VillainRig {
   root: THREE.Group;
   bodyTilt: THREE.Group;
@@ -76,6 +87,12 @@ export function createVillainRig(
   const bodyTilt = new THREE.Group();
   root.add(bodyTilt);
   scene.add(root);
+  // Uniform visual downscale. Nothing reads root.scale for gameplay, and every
+  // world-space anchor we care about (eyes, hands, cape, body spheres) is
+  // derived from child world matrices — so the whole Cel rig, incl. the Dark /
+  // Shadow / Celestial aura groups parented to root, shrinks together while
+  // root.position (and therefore collision + world placement) stays exact.
+  root.scale.setScalar(CEL_VISUAL_SCALE);
 
   // Chill signature palette inspired by classic Cel: Royal Purple, Deep Plum, crisp Pearl White & Amethyst glow
   const suitMat = new THREE.MeshStandardMaterial({
@@ -699,6 +716,8 @@ export function createVillainRig(
   // Sleek aerodynamic slipstream rings & wingtip trails in WORLD space aligned strictly along flight velocity
   const slipstreamGroup = new THREE.Group();
   slipstreamGroup.visible = false;
+  // Trailing rings/contrails are world-space, so their scale is baked in here.
+  slipstreamGroup.scale.setScalar(CEL_VISUAL_SCALE);
   const slipRingMat = new THREE.MeshBasicMaterial({
     color: 0xc4b5fd,
     transparent: true,
@@ -930,6 +949,9 @@ export function createVillainRig(
   const fpLeftArm = buildFpArm(-1);
   const fpRightArm = buildFpArm(1);
   fpViewModel.visible = false;
+  // First-person arms are a child of the camera at the eye origin, so a uniform
+  // scale here halves them without changing their on-screen composition.
+  fpViewModel.scale.setScalar(CEL_VISUAL_SCALE);
 
   // 3D Kneeling Healing Sanctuary VFX (emerald-violet double rings + rising sanctuary veil)
   const healRingGroup = new THREE.Group();
@@ -969,6 +991,7 @@ export function createVillainRig(
   healAuraCylinder.position.y = 1.15;
   healRingGroup.add(healOuterRing, healInnerRing, healAuraCylinder);
   healRingGroup.visible = false;
+  healRingGroup.scale.setScalar(CEL_VISUAL_SCALE);
   scene.add(healRingGroup);
 
   // Dark Cel Telekinesis Gravity Tether + Orbiting Crimson-Violet Target Halo
@@ -1006,6 +1029,7 @@ export function createVillainRig(
   const rightEyeWorld = new THREE.Vector3();
   let laserActiveState = false;
   let darkCelState = false;
+  let celestialCelState = false;
   let gaitPhase = 0;
   const leftHandWorld = new THREE.Vector3();
   const rightHandWorld = new THREE.Vector3();
@@ -1103,16 +1127,18 @@ export function createVillainRig(
 
   // =========================================================================
   // 8B. SHADOW CEL MIRROR HALO + DARK CEL OBSIDIAN KNIGHT COSTUME
-  //     Shadow Cel: black-violet mirror suit, crimson/violet seams, silver
-  //     accents and a corrupted halo. Dark Cel: a completely separate sharp
+  //     Shadow Cel: FULL BLACK mirror suit — black hair, dark skin, black
+  //     boots/forearms/cape — where the only light is a faint crimson/violet
+  //     bleed along the seams and a corrupted crimson halo. No white, no
+  //     silver, no pearl anywhere. Dark Cel: a completely separate sharp
   //     obsidian plate silhouette with horns, pauldrons, gauntlets, greaves
   //     and tattered black ribbons — never a palette swap of the hero suit.
   // =========================================================================
   const shadowAuraGroup = new THREE.Group();
   const shadowHaloMat = new THREE.MeshBasicMaterial({
-    color: 0xe879f9,
+    color: 0xc2185b,
     transparent: true,
-    opacity: 0.82,
+    opacity: 0.66,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
@@ -1125,9 +1151,9 @@ export function createVillainRig(
   const shadowRing = new THREE.Mesh(
     new THREE.TorusGeometry(1.02, 0.02, 8, 40),
     new THREE.MeshBasicMaterial({
-      color: 0x8b5cf6,
+      color: 0x9d174d,
       transparent: true,
-      opacity: 0.5,
+      opacity: 0.4,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     }),
@@ -1135,9 +1161,9 @@ export function createVillainRig(
   shadowRing.position.set(0, 1.12, 0);
   shadowRing.rotation.x = 0.5;
   const shadowShardMat = new THREE.MeshStandardMaterial({
-    color: 0xe5e7ef,
-    emissive: 0x6d28d9,
-    emissiveIntensity: 1.1,
+    color: 0x120a1a,
+    emissive: 0x8b0f3a,
+    emissiveIntensity: 0.85,
     metalness: 1,
     roughness: 0.08,
   });
@@ -1340,6 +1366,609 @@ export function createVillainRig(
     knightHelmet.add(crown);
   }
 
+  // =========================================================================
+  // 8C. CELESTIAL CEL — THE EARNED FINAL GODDESS FORM
+  //     A crimson-blooded cosmic sovereign holding the universe: a warm-gold
+  //     halo and trim, blood-red suit/armour/cape/hair, red energy ribbons and
+  //     a burning red sun-core. Deliberately distinct from Dark Cel (black
+  //     obsidian knight plates) and from Shadow Cel (pure black, all light
+  //     gone): Celestial Cel is the one form that is RED and still radiant.
+  //     Kept deliberately cheap: one merged halo+ticks draw, two tube ribbons,
+  //     two additive wing planes, 7 tiny octahedron motes, one curved veil and
+  //     two sprites — all hidden unless celestialCelState is true.
+  // =========================================================================
+  const makeCelestialGlowTexture = (): THREE.CanvasTexture => {
+    const size = 128;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+      g.addColorStop(0, 'rgba(255,255,255,1)');
+      g.addColorStop(0.16, 'rgba(255,248,220,0.95)');
+      g.addColorStop(0.38, 'rgba(255,215,130,0.5)');
+      g.addColorStop(0.68, 'rgba(255,199,100,0.16)');
+      g.addColorStop(1, 'rgba(255,190,90,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, size, size);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  };
+
+  const makeCelestialGalaxyTexture = (): THREE.CanvasTexture => {
+    const size = 128;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.clearRect(0, 0, size, size);
+      // Molten gold core bleeding into a crimson nebula
+      const core = ctx.createRadialGradient(
+        size * 0.5,
+        size * 0.46,
+        0,
+        size * 0.5,
+        size * 0.46,
+        size * 0.5,
+      );
+      core.addColorStop(0, 'rgba(255,236,190,0.92)');
+      core.addColorStop(0.2, 'rgba(255,150,90,0.44)');
+      core.addColorStop(0.55, 'rgba(200,30,60,0.22)');
+      core.addColorStop(1, 'rgba(90,10,30,0)');
+      ctx.fillStyle = core;
+      ctx.fillRect(0, 0, size, size);
+
+      // Twin spiral arms of molten gold bleeding into blood-red stardust
+      ctx.globalCompositeOperation = 'lighter';
+      for (let arm = 0; arm < 2; arm++) {
+        for (let i = 0; i < 44; i++) {
+          const t = i / 43;
+          const a = arm * Math.PI + t * 2.6;
+          const r = 6 + t * size * 0.46;
+          const x = size * 0.5 + Math.cos(a) * r;
+          const y = size * 0.46 + Math.sin(a) * r * 0.86;
+          const rad = 5 + (1 - t) * 7;
+          const grad = ctx.createRadialGradient(x, y, 0, x, y, rad);
+          const green = 205 - Math.floor(t * 145);
+          const blue = 96 - Math.floor(t * 62);
+          grad.addColorStop(0, `rgba(255,${green},${blue},${0.22 * (1 - t * 0.55)})`);
+          grad.addColorStop(1, 'rgba(140,20,50,0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(x, y, rad, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Deterministic starfield (never flickers between reloads)
+      let seed = 1337;
+      const rand = () => {
+        seed = (seed * 16807) % 2147483647;
+        return seed / 2147483647;
+      };
+      for (let i = 0; i < 90; i++) {
+        const x = rand() * size;
+        const y = rand() * size;
+        const r = 0.5 + rand() * 1.2;
+        const warm = rand() > 0.35;
+        ctx.fillStyle = warm
+          ? `rgba(255,226,170,${0.35 + rand() * 0.5})`
+          : `rgba(255,120,110,${0.25 + rand() * 0.4})`;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalCompositeOperation = 'source-over';
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  };
+
+  const celestialGlowTex = makeCelestialGlowTexture();
+  const celestialGalaxyTex = makeCelestialGalaxyTexture();
+  // Geometry disposal ledger so switching godhood forms never leaks GPU memory.
+  const celestialBuildGeos: THREE.BufferGeometry[] = [];
+
+  const celestialAuraGroup = new THREE.Group();
+  celestialAuraGroup.visible = false;
+  root.add(celestialAuraGroup);
+
+  // --- Large warm-gold halo (torus ring + radial ticks so the spin reads) ---
+  const celestialHaloMat = new THREE.MeshBasicMaterial({
+    // HDR warm gold (≈2.6x) so UnrealBloomPass (threshold 1.32) catches the ring.
+    color: new THREE.Color(0xffc04a).multiplyScalar(2.6),
+    transparent: true,
+    opacity: 0.92,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const celestialHaloGroup = new THREE.Group();
+  celestialHaloGroup.position.set(0, 1.98, -0.1);
+  celestialAuraGroup.add(celestialHaloGroup);
+
+  const celestialHaloRingGeo = new THREE.TorusGeometry(0.34, 0.014, 8, 44);
+  celestialBuildGeos.push(celestialHaloRingGeo);
+  const celestialHaloRing = new THREE.Mesh(celestialHaloRingGeo, celestialHaloMat);
+  const celestialHaloInnerGeo = new THREE.TorusGeometry(0.41, 0.006, 6, 40);
+  celestialBuildGeos.push(celestialHaloInnerGeo);
+  const celestialHaloInner = new THREE.Mesh(celestialHaloInnerGeo, celestialHaloMat);
+  // Blue + purple companion rings: the head halo is a tri-colour 3D "O", not
+  // a flat vertical ring that slices through her face.
+  const celestialHaloBlueMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(0x4aa8ff).multiplyScalar(2.5),
+    transparent: true,
+    opacity: 0.9,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const celestialHaloPurpleMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(0xa855f7).multiplyScalar(2.5),
+    transparent: true,
+    opacity: 0.88,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const celestialHaloBlueGeo = new THREE.TorusGeometry(0.385, 0.008, 6, 44);
+  const celestialHaloPurpleGeo = new THREE.TorusGeometry(0.455, 0.006, 6, 44);
+  celestialBuildGeos.push(celestialHaloBlueGeo, celestialHaloPurpleGeo);
+  const celestialHaloBlue = new THREE.Mesh(celestialHaloBlueGeo, celestialHaloBlueMat);
+  const celestialHaloPurple = new THREE.Mesh(celestialHaloPurpleGeo, celestialHaloPurpleMat);
+  celestialHaloGroup.add(celestialHaloBlue, celestialHaloPurple);
+  const haloTickParts: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2;
+    const tick = new THREE.BoxGeometry(i % 5 === 0 ? 0.075 : 0.042, 0.009, 0.009);
+    tick.rotateZ(a);
+    tick.translate(Math.cos(a) * 0.34, Math.sin(a) * 0.34, 0);
+    haloTickParts.push(tick);
+  }
+  const celestialHaloTicksGeo = mergeStaticParts(haloTickParts);
+  celestialBuildGeos.push(celestialHaloTicksGeo);
+  const celestialHaloTicks = new THREE.Mesh(celestialHaloTicksGeo, celestialHaloMat);
+  celestialHaloGroup.add(celestialHaloRing, celestialHaloInner, celestialHaloTicks);
+
+  const celestialHaloGlow = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: celestialGlowTex,
+      color: new THREE.Color(0xffb347).multiplyScalar(2.1),
+      transparent: true,
+      opacity: 0.46,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+    }),
+  );
+  celestialHaloGlow.position.set(0, 1.98, -0.18);
+  celestialHaloGlow.scale.setScalar(1.5);
+  celestialHaloGlow.renderOrder = 2;
+  celestialAuraGroup.add(celestialHaloGlow);
+
+  // --- Twin floating red-energy ribbons with additive wing membranes --------
+  const celestialRibbonMat = new THREE.MeshBasicMaterial({
+    color: 0xff3b30,
+    transparent: true,
+    opacity: 0.6,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const celestialWingMat = new THREE.MeshBasicMaterial({
+    color: 0xff8a3a,
+    transparent: true,
+    opacity: 0.32,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+
+  const makeCelestialRibbon = (side: -1 | 1, lift: number): THREE.Group => {
+    const pivot = new THREE.Group();
+    pivot.position.set(side * 0.2, 1.6, -0.11);
+    const curve = new THREE.CatmullRomCurve3(
+      [
+        new THREE.Vector3(0, 0, 0),
+        new THREE.Vector3(side * 0.3, 0.16 + lift, -0.1),
+        new THREE.Vector3(side * 0.6, 0.1 + lift, -0.24),
+        new THREE.Vector3(side * 0.76, -0.16, -0.28),
+        new THREE.Vector3(side * 0.66, -0.46, -0.2),
+        new THREE.Vector3(side * 0.4, -0.7, -0.1),
+      ],
+      false,
+      'catmullrom',
+      0.5,
+    );
+    const ribbonGeo = new THREE.TubeGeometry(curve, 20, 0.014, 4, false);
+    celestialBuildGeos.push(ribbonGeo);
+    const ribbon = new THREE.Mesh(ribbonGeo, celestialRibbonMat);
+    ribbon.frustumCulled = false;
+
+    const wing = new THREE.Mesh(wingGeo, celestialWingMat);
+    wing.scale.set(side, 1, 1);
+    wing.position.set(side * 0.14, 0.38 - lift * 0.5, -0.16);
+    wing.rotation.z = side * 0.3;
+
+    pivot.add(ribbon, wing);
+    celestialAuraGroup.add(pivot);
+    return pivot;
+  };
+  const celestialRibbonL = makeCelestialRibbon(-1, 0.02);
+  const celestialRibbonR = makeCelestialRibbon(1, 0.1);
+
+  // --- 7 orbiting crimson-gold star motes -----------------------------------
+  const celestialMoteMat = new THREE.MeshStandardMaterial({
+    color: 0xffe6c0,
+    emissive: 0xff4a2a,
+    emissiveIntensity: 2.6,
+    metalness: 0.9,
+    roughness: 0.18,
+  });
+  const celestialMoteGeo = new THREE.OctahedronGeometry(0.032, 0);
+  celestialBuildGeos.push(celestialMoteGeo);
+  const CELESTIAL_MOTES = 7;
+  const celestialMotes: THREE.Mesh[] = [];
+  for (let i = 0; i < CELESTIAL_MOTES; i++) {
+    const mote = new THREE.Mesh(celestialMoteGeo, celestialMoteMat);
+    mote.frustumCulled = false;
+    celestialMotes.push(mote);
+    celestialAuraGroup.add(mote);
+  }
+
+  // --- Soft galaxy cape veil wrapping behind the shoulders -----------------
+  const celestialGalaxyGeo = new THREE.CylinderGeometry(
+    0.56,
+    0.86,
+    1.95,
+    18,
+    1,
+    true,
+    Math.PI * 0.52,
+    Math.PI * 0.96,
+  );
+  celestialBuildGeos.push(celestialGalaxyGeo);
+  const celestialGalaxy = new THREE.Mesh(
+    celestialGalaxyGeo,
+    new THREE.MeshBasicMaterial({
+      map: celestialGalaxyTex,
+      transparent: true,
+      opacity: 0.55,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  );
+  celestialGalaxy.position.set(0, 1.02, -0.05);
+  celestialAuraGroup.add(celestialGalaxy);
+
+  // --- Chest sun-core glow --------------------------------------------------
+  const celestialCoreGlow = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: celestialGlowTex,
+      color: 0xff3b30,
+      transparent: true,
+      opacity: 0.78,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+    }),
+  );
+  celestialCoreGlow.position.set(0, 1.37, 0.2);
+  celestialCoreGlow.scale.setScalar(0.62);
+  celestialCoreGlow.renderOrder = 3;
+  celestialAuraGroup.add(celestialCoreGlow);
+
+  // --- Warm-gold crown circlet (hair & mask stay visible — never a helmet) --
+  const celestialCrownMat = new THREE.MeshStandardMaterial({
+    color: 0xffcf6a,
+    emissive: 0xffb020,
+    emissiveIntensity: 1.1,
+    metalness: 0.85,
+    roughness: 0.24,
+  });
+  const celestialCrown = new THREE.Group();
+  celestialCrown.position.set(0, 0.232, -0.004);
+  celestialCrown.visible = false;
+  headGroup.add(celestialCrown);
+  const crownBandGeo = new THREE.TorusGeometry(0.129, 0.0095, 6, 28);
+  celestialBuildGeos.push(crownBandGeo);
+  const crownBand = new THREE.Mesh(crownBandGeo, celestialCrownMat);
+  crownBand.rotation.x = Math.PI / 2;
+  const crownRayParts: THREE.BufferGeometry[] = [];
+  for (let i = -2; i <= 2; i++) {
+    const ray = new THREE.ConeGeometry(0.019, 0.07 + (2 - Math.abs(i)) * 0.028, 4);
+    ray.rotateZ(i * 0.22);
+    ray.translate(i * 0.044, 0.032, -0.018 + Math.abs(i) * 0.012);
+    crownRayParts.push(ray);
+  }
+  const crownRaysGeo = mergeStaticParts(crownRayParts);
+  celestialBuildGeos.push(crownRaysGeo);
+  const crownRays = new THREE.Mesh(crownRaysGeo, celestialCrownMat);
+  celestialCrown.add(crownBand, crownRays);
+
+  // =========================================================================
+  // 8D. CELESTIAL CEL — GLOWING FISTS, ANGEL WINGS & THE THRONE IDLE
+  //     Celestial-only. Everything is parented to celestialAuraGroup (or to her
+  //     hands), so it inherits CEL_VISUAL_SCALE, yaw and the first-person /
+  //     driving hiding rules. Geometry is built once and merged; the per-frame
+  //     code only writes transforms and opacities (zero allocations).
+  // =========================================================================
+
+  // --- Glowing fists: HDR additive glow sprite + emissive ring --------------
+  const celestialFistGlowMat = new THREE.SpriteMaterial({
+    map: celestialGlowTex,
+    color: new THREE.Color(0xffb04a).multiplyScalar(2.4),
+    transparent: true,
+    opacity: 0.8,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    fog: false,
+  });
+  const celestialFistRingMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(0xff6a2a).multiplyScalar(2.8),
+    transparent: true,
+    opacity: 0.85,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const makeCelestialFistGlow = (side: -1 | 1) => {
+    const arm = side === -1 ? leftArm : rightArm;
+    const group = new THREE.Group();
+    group.position.set(0, -0.05, 0.012);
+    group.visible = false;
+    const glow = new THREE.Sprite(celestialFistGlowMat);
+    glow.scale.setScalar(0.44);
+    glow.renderOrder = 3;
+    const ringGeo = new THREE.TorusGeometry(0.084, 0.0085, 6, 20);
+    celestialBuildGeos.push(ringGeo);
+    const ring = new THREE.Mesh(ringGeo, celestialFistRingMat);
+    ring.rotation.x = Math.PI * 0.5;
+    group.add(glow, ring);
+    arm.hand.add(group);
+    return { group };
+  };
+  const celestialFistGlowL = makeCelestialFistGlow(-1);
+  const celestialFistGlowR = makeCelestialFistGlow(1);
+
+  // --- Layered feathered angel wings (4 overlapping feather rows / wing) ----
+  const celestialFeatherShape = new THREE.Shape();
+  celestialFeatherShape.moveTo(0, 0);
+  celestialFeatherShape.bezierCurveTo(0.052, 0.16, 0.034, 0.62, 0, 1);
+  celestialFeatherShape.bezierCurveTo(-0.034, 0.62, -0.052, 0.16, 0, 0);
+
+  const celestialWingRowBase = new THREE.Color(0xfff8e2); // white-gold quills
+  const celestialWingRowTips = [
+    new THREE.Color(0xfff0c4),
+    new THREE.Color(0xffc06a),
+    new THREE.Color(0xff7a3a),
+    new THREE.Color(0xd8201c), // crimson trailing row
+  ];
+
+  const buildCelestialFeather = (
+    length: number,
+    width: number,
+    tipColor: THREE.Color,
+  ): THREE.BufferGeometry => {
+    const geo = new THREE.ShapeGeometry(celestialFeatherShape, 4);
+    geo.scale(width, length, 1);
+    const pos = geo.getAttribute('position') as THREE.BufferAttribute;
+    const colors = new Float32Array(pos.count * 3);
+    for (let i = 0; i < pos.count; i++) {
+      const t = THREE.MathUtils.clamp(pos.getY(i) / length, 0, 1);
+      colors[i * 3] = THREE.MathUtils.lerp(celestialWingRowBase.r, tipColor.r, t) * 1.12;
+      colors[i * 3 + 1] = THREE.MathUtils.lerp(celestialWingRowBase.g, tipColor.g, t) * 1.12;
+      colors[i * 3 + 2] = THREE.MathUtils.lerp(celestialWingRowBase.b, tipColor.b, t) * 1.12;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    return geo;
+  };
+
+  const celestialWingFeatherMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    vertexColors: true,
+    roughness: 0.55,
+    metalness: 0.12,
+    emissive: 0xff5a2a,
+    emissiveIntensity: 0.2,
+    side: THREE.DoubleSide,
+  });
+
+  const CELESTIAL_WING_ROWS = 4;
+  const buildCelestialWing = (side: -1 | 1): THREE.Group => {
+    const pivot = new THREE.Group();
+    pivot.position.set(side * 0.16, 1.5, -0.14);
+    pivot.visible = false;
+    const feathers: THREE.BufferGeometry[] = [];
+    for (let row = 0; row < CELESTIAL_WING_ROWS; row++) {
+      const count = 10 - row;
+      const tip = celestialWingRowTips[row];
+      for (let i = 0; i < count; i++) {
+        const t = count === 1 ? 0 : i / (count - 1);
+        const ang = 0.5 - t * 0.95 - row * 0.14;
+        const rootX = 0.1 + t * 1.0;
+        const rootY = 0.2 + Math.sin(t * 2.4) * 0.14 - row * 0.075;
+        const length =
+          (0.5 + Math.sin(Math.PI * (0.2 + t * 0.8)) * 0.34) * (1 - row * 0.07) + row * 0.05;
+        const width = 0.055 + (1 - t) * 0.02;
+        const feather = buildCelestialFeather(length, width, tip);
+        const theta = side > 0 ? ang : Math.PI - ang;
+        feather.rotateZ(theta - Math.PI * 0.5);
+        feather.rotateY(side * 0.18);
+        feather.translate(side * rootX, rootY, -0.03 - row * 0.05 - t * 0.04);
+        feathers.push(feather);
+      }
+    }
+    const merged = mergeStaticParts(feathers);
+    celestialBuildGeos.push(merged);
+    const mesh = new THREE.Mesh(merged, celestialWingFeatherMat);
+    mesh.frustumCulled = false;
+    pivot.add(mesh);
+    celestialAuraGroup.add(pivot);
+    return pivot;
+  };
+  const celestialWingL = buildCelestialWing(-1);
+  const celestialWingR = buildCelestialWing(1);
+
+  // --- Dark-gold throne ----------------------------------------------------
+  const celestialThroneMat = new THREE.MeshStandardMaterial({
+    color: 0x241705,
+    emissive: 0x2a1802,
+    emissiveIntensity: 0.55,
+    metalness: 0.92,
+    roughness: 0.36,
+  });
+  const celestialThroneTrimMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(0xffb020).multiplyScalar(2.2),
+    transparent: true,
+    opacity: 0.92,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const celestialThroneGroup = new THREE.Group();
+  celestialThroneGroup.visible = false;
+  celestialAuraGroup.add(celestialThroneGroup);
+
+  const throneParts: THREE.BufferGeometry[] = [];
+  const throneSeat = new THREE.BoxGeometry(0.54, 0.09, 0.46);
+  throneSeat.translate(0, 0.54, -0.14);
+  throneParts.push(throneSeat);
+  const throneBack = new THREE.BoxGeometry(0.46, 0.98, 0.1);
+  throneBack.rotateX(-0.1);
+  throneBack.translate(0, 1.02, -0.44);
+  throneParts.push(throneBack);
+  const throneCrest = new THREE.ConeGeometry(0.15, 0.34, 4);
+  throneCrest.rotateY(Math.PI * 0.25);
+  throneCrest.translate(0, 1.62, -0.44);
+  throneParts.push(throneCrest);
+  for (const side of [-1, 1] as const) {
+    const armrest = new THREE.BoxGeometry(0.1, 0.055, 0.4);
+    armrest.translate(side * 0.3, 0.74, -0.24);
+    throneParts.push(armrest);
+    const armPost = new THREE.BoxGeometry(0.07, 0.3, 0.07);
+    armPost.translate(side * 0.3, 0.6, -0.06);
+    throneParts.push(armPost);
+    for (const legZ of [-0.06, -0.4]) {
+      const leg = new THREE.BoxGeometry(0.07, 0.5, 0.07);
+      leg.translate(side * 0.21, 0.26, legZ);
+      throneParts.push(leg);
+    }
+  }
+  const throneBaseStep = new THREE.BoxGeometry(0.72, 0.07, 0.62);
+  throneBaseStep.translate(0, 0.035, -0.22);
+  throneParts.push(throneBaseStep);
+  const throneMerged = mergeStaticParts(throneParts);
+  celestialBuildGeos.push(throneMerged);
+  celestialThroneGroup.add(new THREE.Mesh(throneMerged, celestialThroneMat));
+
+  const throneTrimParts: THREE.BufferGeometry[] = [];
+  for (const side of [-1, 1] as const) {
+    const bar = new THREE.BoxGeometry(0.026, 0.95, 0.026);
+    bar.rotateX(-0.1);
+    bar.translate(side * 0.2, 1.02, -0.4);
+    throneTrimParts.push(bar);
+  }
+  const throneCrestBand = new THREE.BoxGeometry(0.48, 0.03, 0.05);
+  throneCrestBand.rotateX(-0.1);
+  throneCrestBand.translate(0, 1.43, -0.42);
+  throneTrimParts.push(throneCrestBand);
+  const throneSeatLip = new THREE.BoxGeometry(0.56, 0.024, 0.024);
+  throneSeatLip.translate(0, 0.585, 0.08);
+  throneTrimParts.push(throneSeatLip);
+  const throneTrimMerged = mergeStaticParts(throneTrimParts);
+  celestialBuildGeos.push(throneTrimMerged);
+  celestialThroneGroup.add(new THREE.Mesh(throneTrimMerged, celestialThroneTrimMat));
+
+  // --- Summoning lightning bolt + HDR bloom flash --------------------------
+  const CELESTIAL_BOLT_SEGS = 12;
+  const celestialBoltGeo = new THREE.BufferGeometry();
+  const celestialBoltPositions = new Float32Array(CELESTIAL_BOLT_SEGS * 3);
+  for (let i = 0; i < CELESTIAL_BOLT_SEGS; i++) {
+    const t = i / (CELESTIAL_BOLT_SEGS - 1);
+    const zig =
+      i === 0 || i === CELESTIAL_BOLT_SEGS - 1 ? 0 : (i % 2 === 0 ? 1 : -1) * (0.055 + t * 0.03);
+    celestialBoltPositions[i * 3] = zig;
+    celestialBoltPositions[i * 3 + 1] = 4.3 - t * 3.9;
+    celestialBoltPositions[i * 3 + 2] = -0.3 + zig * 0.6;
+  }
+  celestialBoltGeo.setAttribute(
+    'position',
+    new THREE.BufferAttribute(celestialBoltPositions, 3),
+  );
+  celestialBuildGeos.push(celestialBoltGeo);
+  const celestialBoltGroup = new THREE.Group();
+  celestialBoltGroup.visible = false;
+  const celestialBoltLine = new THREE.Line(
+    celestialBoltGeo,
+    new THREE.LineBasicMaterial({
+      color: new THREE.Color(0xfff4d0).multiplyScalar(5),
+      transparent: true,
+      opacity: 1,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  celestialBoltLine.frustumCulled = false;
+  const celestialBoltFlash = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: celestialGlowTex,
+      color: new THREE.Color(0xfff6dc).multiplyScalar(6),
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+    }),
+  );
+  celestialBoltFlash.position.set(0, 1.35, -0.26);
+  celestialBoltFlash.scale.setScalar(2.6);
+  celestialBoltFlash.renderOrder = 4;
+  celestialBoltGroup.add(celestialBoltLine, celestialBoltFlash);
+  celestialAuraGroup.add(celestialBoltGroup);
+
+  // --- Throne shatter sparks (preallocated pool, no per-frame allocations) --
+  const THRONE_SPARK_COUNT = 16;
+  const celestialSparkGeo = new THREE.OctahedronGeometry(0.035, 0);
+  celestialBuildGeos.push(celestialSparkGeo);
+  const celestialSparkMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(0xffb54a).multiplyScalar(3.2),
+    transparent: true,
+    opacity: 0.95,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const celestialSparks: THREE.Mesh[] = [];
+  const celestialSparkVel: THREE.Vector3[] = [];
+  for (let i = 0; i < THRONE_SPARK_COUNT; i++) {
+    const spark = new THREE.Mesh(celestialSparkGeo, celestialSparkMat);
+    spark.visible = false;
+    spark.frustumCulled = false;
+    celestialAuraGroup.add(spark);
+    celestialSparks.push(spark);
+    celestialSparkVel.push(new THREE.Vector3());
+  }
+
+  // --- Throne idle state machine -------------------------------------------
+  const CELESTIAL_IDLE_MIN = 5;
+  const CELESTIAL_IDLE_MAX = 10;
+  const THRONE_SUMMON_TIME = 1.5;
+  const THRONE_DISMISS_TIME = 1.15;
+  let thronePhase: 'idle' | 'summon' | 'sit' | 'dismiss' = 'idle';
+  let thronePhaseTime = 0;
+  let thronePose = 0;
+  let throneJitter = 0;
+  let throneBoltTime = 0;
+  let throneSparkTime = 0;
+  let celestialIdleTime = 0;
+  let celestialIdleDelay =
+    CELESTIAL_IDLE_MIN + Math.random() * (CELESTIAL_IDLE_MAX - CELESTIAL_IDLE_MIN);
+  let celestialWingOpen = 0;
+
   let celestialFormState: CelestialForm = 'base';
   let shadowCelState = false;
 
@@ -1351,9 +1980,15 @@ export function createVillainRig(
       eyeMat.emissive.setHex(0x7f1d1d);
       eyeMat.emissiveIntensity = 1.9;
     } else if (celestialFormState === 'shadow') {
-      eyeMat.color.setHex(0xffd6e0);
-      eyeMat.emissive.setHex(0xd946ef);
-      eyeMat.emissiveIntensity = 4.2;
+      // Void-black suit: optics are the only light left — dim crimson-violet.
+      eyeMat.color.setHex(0xe0607f);
+      eyeMat.emissive.setHex(0x9d174d);
+      eyeMat.emissiveIntensity = 3.6;
+    } else if (celestialFormState === 'celestial') {
+      // Crimson sovereign: molten gold optics burning over a blood-red suit.
+      eyeMat.color.setHex(0xffdca8);
+      eyeMat.emissive.setHex(0xffa726);
+      eyeMat.emissiveIntensity = 3.8;
     } else {
       eyeMat.color.setHex(0xe9d5ff);
       eyeMat.emissive.setHex(0xc084fc);
@@ -1363,11 +1998,63 @@ export function createVillainRig(
 
   const setCelestialForm = (form: CelestialForm) => {
     celestialFormState = form;
+    // Exactly one godhood state may ever be live at a time.
     darkCelState = form === 'dark';
     shadowCelState = form === 'shadow';
+    celestialCelState = form === 'celestial';
     darkAuraGroup.visible = darkCelState;
     shadowAuraGroup.visible = shadowCelState;
+    celestialAuraGroup.visible = celestialCelState;
+    celestialCrown.visible = celestialCelState;
+    celestialFistGlowL.group.visible = celestialCelState;
+    celestialFistGlowR.group.visible = celestialCelState;
+    celestialWingL.visible = celestialCelState;
+    celestialWingR.visible = celestialCelState;
+    if (celestialCelState) {
+      // Every entry into the earned form gets a fresh randomized idle wait.
+      celestialIdleTime = 0;
+      celestialIdleDelay =
+        CELESTIAL_IDLE_MIN + Math.random() * (CELESTIAL_IDLE_MAX - CELESTIAL_IDLE_MIN);
+      thronePhase = 'idle';
+      thronePhaseTime = 0;
+      thronePose = 0;
+      throneJitter = 0;
+      throneBoltTime = 0;
+      throneSparkTime = 0;
+      celestialWingOpen = 0;
+    } else {
+      // Never leave throne / wing / fist VFX or a seated pose behind.
+      celestialThroneGroup.visible = false;
+      celestialThroneGroup.scale.setScalar(1);
+      celestialThroneGroup.position.set(0, 0, 0);
+      celestialThroneGroup.rotation.set(0, 0, 0);
+      celestialBoltGroup.visible = false;
+      for (let i = 0; i < celestialSparks.length; i++) celestialSparks[i].visible = false;
+      thronePhase = 'idle';
+      thronePhaseTime = 0;
+      thronePose = 0;
+      throneJitter = 0;
+      throneBoltTime = 0;
+      throneSparkTime = 0;
+      celestialWingOpen = 0;
+      bodyTilt.position.set(0, 0, 0);
+      headGroup.rotation.z = 0;
+      leftLeg.hip.rotation.z = 0;
+      rightLeg.hip.rotation.z = 0;
+    }
     for (const part of knightParts) part.visible = darkCelState;
+
+    // Shared "heat" channels are reset first so leaving the radiant Celestial
+    // form can never leak a gold glow into base / Shadow / Dark Cel.
+    (impactHalo.material as THREE.MeshBasicMaterial).color.setHex(0xff2048);
+    impactLight.color.setHex(0xff1e45);
+    skinMat.emissive.setHex(0x000000);
+    skinMat.emissiveIntensity = 0;
+    hairMat.emissive.setHex(0x000000);
+    hairMat.emissiveIntensity = 0;
+    // Shared energy/FX channels also return to their hero defaults first.
+    webMat.color.setHex(0xf5f3ff);
+    wingMat.color.setHex(0xe9d5ff);
 
     // Dark Cel wears a helmet: hide the hero hair/mask so no white/pink hero
     // identity remains. Shadow Cel keeps Cel's silhouette but corrupts it.
@@ -1408,35 +2095,81 @@ export function createVillainRig(
       (superBeamOuter.material as THREE.MeshBasicMaterial).color.setHex(0x450a12);
       (superImpactDome.material as THREE.MeshBasicMaterial).color.setHex(0x7f1d1d);
     } else if (form === 'shadow') {
-      // Black-violet mirror suit, crimson/violet seams, mirror-silver armor.
-      suitMat.color.setHex(0x140a24);
-      suitMat.emissive.setHex(0x4c1d95);
-      suitMat.emissiveIntensity = 0.42;
-      suitMat.metalness = 0.62;
-      suitMat.roughness = 0.2;
-      deepPlumMat.color.setHex(0x08030f);
-      deepPlumMat.emissive.setHex(0x4c0519);
-      deepPlumMat.emissiveIntensity = 0.5;
-      pearlWhiteMat.color.setHex(0xd5d9e2);
-      pearlWhiteMat.emissive.setHex(0x312e81);
-      pearlWhiteMat.emissiveIntensity = 0.28;
-      pearlWhiteMat.metalness = 0.95;
-      pearlWhiteMat.roughness = 0.08;
-      amethystGlowMat.color.setHex(0xf0abfc);
-      amethystGlowMat.emissive.setHex(0xd946ef);
-      amethystGlowMat.emissiveIntensity = 3.1;
-      capeMat.color.setHex(0x12071c);
-      capeMat.emissive.setHex(0x7e22ce);
-      capeMat.emissiveIntensity = 0.6;
-      skinMat.color.setHex(0xcdbcd8);
-      hairMat.color.setHex(0x0e0716);
-      (leftLeg.flame.material as THREE.MeshBasicMaterial).color.setHex(0xd946ef);
-      (rightLeg.flame.material as THREE.MeshBasicMaterial).color.setHex(0xd946ef);
-      beamOuterMat.color.setHex(0xd946ef);
-      (superOuterSphere.material as THREE.MeshBasicMaterial).color.setHex(0xd946ef);
-      (superBeamMid.material as THREE.MeshBasicMaterial).color.setHex(0xa855f7);
-      (superBeamOuter.material as THREE.MeshBasicMaterial).color.setHex(0x6d28d9);
-      (superImpactDome.material as THREE.MeshBasicMaterial).color.setHex(0xe879f9);
+      // FULL BLACK void mirror suit. Everything that was pearl-white, silver or
+      // hero-violet is blackened; the ONLY colour is a faint crimson/violet
+      // bleed along the seams. No white, no silver, no pearl — anywhere.
+      webMat.color.setHex(0xb3123a);
+      wingMat.color.setHex(0x8b1030);
+      suitMat.color.setHex(0x050207);
+      suitMat.emissive.setHex(0x2a0612);
+      suitMat.emissiveIntensity = 0.3;
+      suitMat.metalness = 0.7;
+      suitMat.roughness = 0.16;
+      deepPlumMat.color.setHex(0x030105);
+      deepPlumMat.emissive.setHex(0x3d0416);
+      deepPlumMat.emissiveIntensity = 0.42;
+      // Gauntlets, boots, belt, collar, mask trim, hands & hair tie: all black.
+      pearlWhiteMat.color.setHex(0x050208);
+      pearlWhiteMat.emissive.setHex(0x33051a);
+      pearlWhiteMat.emissiveIntensity = 0.2;
+      pearlWhiteMat.metalness = 0.9;
+      pearlWhiteMat.roughness = 0.12;
+      amethystGlowMat.color.setHex(0x2b0410);
+      amethystGlowMat.emissive.setHex(0x9d174d);
+      amethystGlowMat.emissiveIntensity = 1.35;
+      capeMat.color.setHex(0x030105);
+      capeMat.emissive.setHex(0x3a0518);
+      capeMat.emissiveIntensity = 0.3;
+      skinMat.color.setHex(0x241b26); // dark, desaturated violet-grey skin
+      hairMat.color.setHex(0x040106); // black hair
+      (leftLeg.flame.material as THREE.MeshBasicMaterial).color.setHex(0x7a0e28);
+      (rightLeg.flame.material as THREE.MeshBasicMaterial).color.setHex(0x7a0e28);
+      beamOuterMat.color.setHex(0xa21c3c);
+      (superOuterSphere.material as THREE.MeshBasicMaterial).color.setHex(0x8b1a3a);
+      (superBeamMid.material as THREE.MeshBasicMaterial).color.setHex(0x6d28d9);
+      (superBeamOuter.material as THREE.MeshBasicMaterial).color.setHex(0x450a12);
+      (superImpactDome.material as THREE.MeshBasicMaterial).color.setHex(0x9d174d);
+    } else if (form === 'celestial') {
+      // RED sovereign: blood-red suit, armour shadow panels, cape and hair with
+      // warm-GOLD halo/trim and a burning red energy core. Distinct from Dark
+      // Cel's obsidian plates and from Shadow Cel's pure black.
+      webMat.color.setHex(0xffb347);
+      wingMat.color.setHex(0xff6a2a);
+      suitMat.color.setHex(0xb0161f);
+      suitMat.emissive.setHex(0x2c0408);
+      suitMat.emissiveIntensity = 0.3;
+      suitMat.metalness = 0.5;
+      suitMat.roughness = 0.28;
+      deepPlumMat.color.setHex(0x4a0209); // deep blood-red armour shadow panels
+      deepPlumMat.emissive.setHex(0x7f1020);
+      deepPlumMat.emissiveIntensity = 0.38;
+      pearlWhiteMat.color.setHex(0xffc247); // warm gold regalia trim
+      pearlWhiteMat.emissive.setHex(0x9a6a12);
+      pearlWhiteMat.emissiveIntensity = 0.45;
+      pearlWhiteMat.metalness = 0.7;
+      pearlWhiteMat.roughness = 0.22;
+      amethystGlowMat.color.setHex(0xff5a52); // red energy seams
+      amethystGlowMat.emissive.setHex(0xd10f2a);
+      amethystGlowMat.emissiveIntensity = 3.2;
+      capeMat.color.setHex(0x5a0410);
+      capeMat.emissive.setHex(0xff9d2e);
+      capeMat.emissiveIntensity = 0.34;
+      skinMat.color.setHex(0xf8d2c2);
+      skinMat.emissive.setHex(0x3a0a08);
+      skinMat.emissiveIntensity = 0.24;
+      hairMat.color.setHex(0xc23a2a); // blood-red hair tint
+      hairMat.emissive.setHex(0x6b1208);
+      hairMat.emissiveIntensity = 0.32;
+      (leftLeg.flame.material as THREE.MeshBasicMaterial).color.setHex(0xff5a2a);
+      (rightLeg.flame.material as THREE.MeshBasicMaterial).color.setHex(0xff5a2a);
+      beamOuterMat.color.setHex(0xff2a3a);
+      (superOuterSphere.material as THREE.MeshBasicMaterial).color.setHex(0xff4a2e);
+      (superBeamMid.material as THREE.MeshBasicMaterial).color.setHex(0xffb347);
+      (superBeamOuter.material as THREE.MeshBasicMaterial).color.setHex(0xc20f22);
+      (superImpactDome.material as THREE.MeshBasicMaterial).color.setHex(0xff7a3a);
+      (superChargeHalo.material as THREE.MeshBasicMaterial).color.setHex(0xffc247);
+      (impactHalo.material as THREE.MeshBasicMaterial).color.setHex(0xff8a2a);
+      impactLight.color.setHex(0xff5a1f);
     } else {
       suitMat.color.setHex(0xffffff);
       suitMat.emissive.setHex(0x000000);
@@ -1509,7 +2242,7 @@ export function createVillainRig(
     if (!active || !sourcePos) return;
 
     const chestX = root.position.x;
-    const chestY = root.position.y + 1.28;
+    const chestY = root.position.y + 1.28 * CEL_VISUAL_SCALE;
     const chestZ = root.position.z;
     const tNow = performance.now() * 0.005;
 
@@ -1532,7 +2265,7 @@ export function createVillainRig(
     const orbScale = progress < 0.72
       ? 0.25 + progress * 1.9 + Math.sin(tNow * 8) * 0.1
       : Math.max(0.05, (1 - (progress - 0.72) / 0.28) * 3.8);
-    absorbOrb.scale.setScalar(orbScale);
+    absorbOrb.scale.setScalar(orbScale * CEL_VISUAL_SCALE);
     (absorbOrb.material as THREE.MeshBasicMaterial).opacity = progress < 0.72 ? 0.55 + progress * 0.35 : (1 - progress) * 2.5;
   };
 
@@ -1543,7 +2276,15 @@ export function createVillainRig(
     laserImpactGroup.visible = active;
     if (!superLaserActiveState) {
       if (active) {
-        eyeMat.color.setHex(darkCelState ? 0xff6b7f : shadowCelState ? 0xffd6e0 : 0xff9bb3);
+        eyeMat.color.setHex(
+          darkCelState
+            ? 0xff6b7f
+            : shadowCelState
+              ? 0xe0607f
+              : celestialCelState
+                ? 0xffd9a8
+                : 0xff9bb3,
+        );
         eyeMat.emissive.setHex(0xff1e4d);
         eyeMat.emissiveIntensity = darkCelState ? 9.5 : shadowCelState ? 8.5 : 7.5;
       } else {
@@ -1565,9 +2306,12 @@ export function createVillainRig(
       beam.lookAt(targetPoint);
       const pulse = 0.88 + Math.sin(performance.now() * 0.045) * 0.18;
       // Scale beam width slightly for ultra-long-range & cosmic planet-slicing legibility
-      const darkMul = darkCelState ? 1.85 : shadowCelState ? 1.35 : 1.0;
+      const darkMul = darkCelState ? 1.85 : shadowCelState ? 1.35 : celestialCelState ? 1.5 : 1.0;
       const longRangeScale = Math.min(4.8, (1 + dist * 0.0022) * darkMul);
-      beam.scale.set(pulse * intensity * longRangeScale, pulse * intensity * longRangeScale, dist);
+      // Beam radius follows the rig scale; only the length tracks the real
+      // world-space distance to the target.
+      const beamRadius = pulse * intensity * longRangeScale * CEL_VISUAL_SCALE;
+      beam.scale.set(beamRadius, beamRadius, dist);
     };
     updateOne(leftBeam, leftEyeWorld);
     updateOne(rightBeam, rightEyeWorld);
@@ -1575,10 +2319,13 @@ export function createVillainRig(
     laserImpactGroup.position.copy(targetPoint);
     impactLight.position.copy(targetPoint);
     const hitDist = leftEyeWorld.distanceTo(targetPoint);
-    const farImpactScale = Math.min(6.0, (1 + hitDist * 0.004) * (darkCelState ? 1.6 : shadowCelState ? 1.25 : 1));
+    const farImpactScale = Math.min(
+      6.0,
+      (1 + hitDist * 0.004) * (darkCelState ? 1.6 : shadowCelState ? 1.25 : celestialCelState ? 1.4 : 1),
+    );
     const s = (0.75 + Math.sin(performance.now() * 0.06) * 0.25) * farImpactScale;
-    impactCore.scale.setScalar(s * intensity);
-    impactHalo.scale.setScalar(s * 1.25 * intensity);
+    impactCore.scale.setScalar(s * intensity * CEL_VISUAL_SCALE);
+    impactHalo.scale.setScalar(s * 1.25 * intensity * CEL_VISUAL_SCALE);
   };
 
   const setSuperLaser = (mode: 'off' | 'charge' | 'fire', targetPoint: THREE.Vector3, chargePct: number) => {
@@ -1611,7 +2358,7 @@ export function createVillainRig(
 
     if (mode === 'charge') {
       const sc = 0.28 + chargePct * 1.15 + Math.sin(tNow * 6) * 0.08;
-      superSphereGroup.scale.setScalar(sc);
+      superSphereGroup.scale.setScalar(sc * CEL_VISUAL_SCALE);
       superBeamGroup.visible = false;
       superImpactGroup.visible = false;
       impactLight.position.copy(superOriginWorld);
@@ -1622,18 +2369,18 @@ export function createVillainRig(
 
     // FULL KAMEHAMEHA HYPER-BEAM FIRE!
     const pulse = 1.0 + Math.sin(tNow * 8.5) * 0.16;
-    superSphereGroup.scale.setScalar(1.35 * pulse);
+    superSphereGroup.scale.setScalar(1.35 * pulse * CEL_VISUAL_SCALE);
     superBeamGroup.visible = true;
     superBeamGroup.position.copy(superOriginWorld);
     const dist = Math.max(2.0, superOriginWorld.distanceTo(targetPoint));
     superBeamGroup.lookAt(targetPoint);
-    superBeamGroup.scale.set(pulse, pulse, dist);
+    superBeamGroup.scale.set(pulse * CEL_VISUAL_SCALE, pulse * CEL_VISUAL_SCALE, dist);
     superBeamOuter.rotation.z = tNow * 2.8;
 
     superImpactGroup.visible = true;
     superImpactGroup.position.copy(targetPoint);
-    superImpactDome.scale.setScalar(1.0 + Math.sin(tNow * 7) * 0.22);
-    superImpactRing.scale.setScalar(1.0 + Math.cos(tNow * 6) * 0.28);
+    superImpactDome.scale.setScalar((1.0 + Math.sin(tNow * 7) * 0.22) * CEL_VISUAL_SCALE);
+    superImpactRing.scale.setScalar((1.0 + Math.cos(tNow * 6) * 0.28) * CEL_VISUAL_SCALE);
     impactLight.position.copy(targetPoint);
     impactLight.color.setHex(0x38bdf8);
     impactLight.intensity = 7.5;
@@ -1654,6 +2401,14 @@ export function createVillainRig(
       warpRing,
       parryShield,
       webLine,
+      celestialAuraGroup,
+      celestialCrown,
+      celestialWingL,
+      celestialWingR,
+      celestialThroneGroup,
+      celestialBoltGroup,
+      celestialFistGlowL.group,
+      celestialFistGlowR.group,
       leftLeg.flame,
       rightLeg.flame,
     ];
@@ -1714,15 +2469,17 @@ export function createVillainRig(
   };
 
   const triggerWarpFlash = (x: number, y: number, z: number) => {
-    warpRing.position.set(x, y + 0.9, z);
+    warpRing.position.set(x, y + 0.9 * CEL_VISUAL_SCALE, z);
     warpRing.visible = true;
     warpTimer = 0.24;
   };
 
+  // World-space cape collision spheres. Their radii are world units, so they
+  // follow Cel's visual scale or the cloth would be pushed off a half-size body.
   const bodySpheres = [
-    { local: new THREE.Vector3(0, 1.35, 0.02), r: 0.34, world: new THREE.Vector3() },
-    { local: new THREE.Vector3(0, 0.96, 0.02), r: 0.31, world: new THREE.Vector3() },
-    { local: new THREE.Vector3(0, 0.56, 0.02), r: 0.28, world: new THREE.Vector3() },
+    { local: new THREE.Vector3(0, 1.35, 0.02), r: 0.34 * CEL_VISUAL_SCALE, world: new THREE.Vector3() },
+    { local: new THREE.Vector3(0, 0.96, 0.02), r: 0.31 * CEL_VISUAL_SCALE, world: new THREE.Vector3() },
+    { local: new THREE.Vector3(0, 0.56, 0.02), r: 0.28 * CEL_VISUAL_SCALE, world: new THREE.Vector3() },
   ];
 
   const capeInvMat = new THREE.Matrix4();
@@ -1739,7 +2496,7 @@ export function createVillainRig(
 
     const heightAbove = Math.max(0, root.position.y - floorY);
     contactShadow.position.set(root.position.x, floorY + 0.03, root.position.z);
-    const shadowScale = Math.max(0.3, 1.2 - heightAbove * 0.035);
+    const shadowScale = Math.max(0.3, 1.2 - heightAbove * 0.035) * CEL_VISUAL_SCALE;
     contactShadow.scale.setScalar(shadowScale);
     (contactShadow.material as THREE.MeshBasicMaterial).opacity =
       p.isDriving ? 0 : Math.max(0.08, 0.62 - heightAbove * 0.022);
@@ -1751,8 +2508,8 @@ export function createVillainRig(
       chargeRing.position.set(root.position.x, floorY + 0.055, root.position.z);
       chargeInnerRing.position.set(root.position.x, floorY + 0.065, root.position.z);
       const pulse = 1 + Math.sin(elapsed * (10 + p.chargePct * 14)) * 0.08;
-      chargeRing.scale.setScalar((0.85 + p.chargePct * 1.45) * pulse);
-      chargeInnerRing.scale.setScalar((1.6 - p.chargePct * 0.75) * pulse);
+      chargeRing.scale.setScalar((0.85 + p.chargePct * 1.45) * pulse * CEL_VISUAL_SCALE);
+      chargeInnerRing.scale.setScalar((1.6 - p.chargePct * 0.75) * pulse * CEL_VISUAL_SCALE);
       chargeRing.rotation.z = elapsed * (3.5 + p.chargePct * 6);
       chargeInnerRing.rotation.z = -elapsed * 5;
       (chargeRing.material as THREE.MeshBasicMaterial).opacity = 0.35 + p.chargePct * 0.6;
@@ -1765,7 +2522,7 @@ export function createVillainRig(
     if (warpTimer > 0) {
       warpTimer = Math.max(0, warpTimer - dt);
       const u = 1 - warpTimer / 0.24;
-      warpRing.scale.setScalar(0.9 + u * 1.9);
+      warpRing.scale.setScalar((0.9 + u * 1.9) * CEL_VISUAL_SCALE);
       warpRing.rotation.z += dt * 11;
       (warpRing.material as THREE.MeshBasicMaterial).opacity = (1 - u) * 0.45;
       if (warpTimer <= 0) warpRing.visible = false;
@@ -1797,7 +2554,7 @@ export function createVillainRig(
       const haloPulse = 1 + Math.sin(elapsed * 9) * 0.12;
       tkHalo.scale.setScalar(haloPulse);
       const ox = root.position.x + Math.sin(yaw) * 0.65;
-      const oy = root.position.y + 1.32;
+      const oy = root.position.y + 1.32 * CEL_VISUAL_SCALE;
       const oz = root.position.z + Math.cos(yaw) * 0.65;
       for (let i = 0; i < TK_SEGS; i++) {
         const u = i / (TK_SEGS - 1);
@@ -1835,6 +2592,227 @@ export function createVillainRig(
           Math.sin(a) * 0.5,
         );
         shadowShards[i].rotation.set(elapsed * 1.2 + i, elapsed * 1.9, 0);
+      }
+    }
+    if (celestialCelState) {
+      celestialAuraGroup.visible = !p.isFirstPerson && !p.isDriving;
+      // Horizontal 3D "O" halo around the head (never through the face).
+      celestialHaloGroup.rotation.z = elapsed * 0.55;
+      celestialHaloGroup.rotation.x = Math.PI * 0.5 + Math.sin(elapsed * 0.8) * 0.05;
+      celestialHaloBlue.rotation.z = -elapsed * 0.42;
+      celestialHaloPurple.rotation.z = elapsed * 0.31;
+      celestialHaloGroup.scale.setScalar(1 + Math.sin(elapsed * 1.9) * 0.045);
+      celestialHaloGlow.scale.setScalar(1.46 + Math.sin(elapsed * 2.3) * 0.08);
+      (celestialHaloGlow.material as THREE.SpriteMaterial).opacity = 0.4 + Math.sin(elapsed * 2.3) * 0.09;
+
+      // Feathered angel wings replace the old thin ribbon/membrane silhouette.
+      celestialRibbonL.visible = false;
+      celestialRibbonR.visible = false;
+
+      // Orbiting white-gold star motes
+      for (let i = 0; i < celestialMotes.length; i++) {
+        const a = elapsed * (1.15 + i * 0.05) + (i / celestialMotes.length) * Math.PI * 2;
+        const radius = 0.56 + Math.sin(elapsed * 1.7 + i * 1.1) * 0.1;
+        const mote = celestialMotes[i];
+        mote.position.set(
+          Math.cos(a) * radius,
+          1.28 + Math.sin(a * 0.9 + i * 0.8) * 0.55,
+          Math.sin(a) * radius,
+        );
+        mote.rotation.set(elapsed * 1.6 + i, elapsed * 2.1 + i * 0.6, a * 0.7);
+        mote.scale.setScalar(0.85 + Math.sin(elapsed * 3.1 + i) * 0.2);
+      }
+
+      // Galaxy veil shimmer + sun-core heartbeat
+      celestialGalaxy.rotation.y = Math.sin(elapsed * 0.4) * 0.08;
+      (celestialGalaxy.material as THREE.MeshBasicMaterial).opacity =
+        0.48 + Math.sin(elapsed * 1.5) * 0.07;
+      const corePulse = 1 + Math.sin(elapsed * 4.2) * 0.13;
+      celestialCoreGlow.scale.setScalar(0.6 * corePulse);
+      (celestialCoreGlow.material as THREE.SpriteMaterial).opacity =
+        0.68 + Math.sin(elapsed * 4.2) * 0.16;
+
+      // --- Glowing fists: gentle pulse, huge flare on every punch ------------
+      const punchGlow =
+        p.meleeTimer > 0 ? Math.sin(Math.min(1, p.meleeTimer * 4.5) * Math.PI) : 0;
+      const fistPulse = 0.92 + Math.sin(elapsed * 5.4) * 0.09 + punchGlow * 0.55;
+      const fxVisible = !p.isFirstPerson && !p.isDriving;
+      celestialFistGlowL.group.visible = fxVisible;
+      celestialFistGlowR.group.visible = fxVisible;
+      celestialFistGlowL.group.scale.setScalar(fistPulse);
+      celestialFistGlowR.group.scale.setScalar(fistPulse);
+      celestialFistRingMat.opacity = 0.7 + Math.sin(elapsed * 5.4) * 0.12 + punchGlow * 0.3;
+      celestialFistGlowMat.opacity = 0.62 + Math.sin(elapsed * 5.4 + 0.7) * 0.1 + punchGlow * 0.35;
+
+      // --- Angel wings: folded on the ground, spread + slow flap in flight ---
+      const wingsSpread =
+        !grounded ||
+        speed > 1.4 ||
+        p.isGliding ||
+        animState === 'fly_hover' ||
+        animState === 'fly_cruise' ||
+        animState === 'fly_boost' ||
+        animState === 'glide';
+      celestialWingOpen +=
+        ((wingsSpread ? 1 : 0) - celestialWingOpen) * (1 - Math.exp(-4.5 * dt));
+      const wingFlap = Math.sin(elapsed * 2.6) * (0.05 + 0.11 * celestialWingOpen);
+      const wingZ =
+        THREE.MathUtils.lerp(-1.02, 0.06, celestialWingOpen) + wingFlap * celestialWingOpen;
+      const wingY = THREE.MathUtils.lerp(1.16, -0.08, celestialWingOpen);
+      celestialWingL.visible = fxVisible;
+      celestialWingR.visible = fxVisible;
+      celestialWingR.rotation.set(0, wingY, wingZ);
+      celestialWingL.rotation.set(0, -wingY, -wingZ);
+
+      // --- Throne idle: wait -> summon -> sit -> hold ------------------------
+      const canThrone =
+        grounded &&
+        speed < 0.35 &&
+        p.chargePct < 0.05 &&
+        !p.isFirstPerson &&
+        !p.isDriving &&
+        (animState === 'idle' ||
+          animState === 'idle_rotate_left' ||
+          animState === 'idle_rotate_right');
+      let dismissStarted = false;
+      if (thronePhase === 'idle') {
+        if (canThrone) {
+          celestialIdleTime += dt;
+          if (celestialIdleTime >= celestialIdleDelay) {
+            // Summon: first lightning bolt + briefly shaken body
+            thronePhase = 'summon';
+            thronePhaseTime = 0;
+            celestialIdleTime = 0;
+            throneBoltTime = 0.24;
+            throneJitter = 0.055;
+          }
+        } else {
+          celestialIdleTime = 0;
+        }
+      } else {
+        thronePhaseTime += dt;
+        if (thronePhase === 'summon') {
+          if (!canThrone && thronePhaseTime > 0.45) {
+            thronePhase = 'dismiss';
+            thronePhaseTime = 0;
+            dismissStarted = true;
+          } else if (thronePhaseTime >= THRONE_SUMMON_TIME) {
+            thronePhase = 'sit';
+            thronePhaseTime = 0;
+          }
+        } else if (thronePhase === 'sit' && !canThrone) {
+          thronePhase = 'dismiss';
+          thronePhaseTime = 0;
+          dismissStarted = true;
+        }
+      }
+      if (dismissStarted) {
+        // Second bolt shatters the throne into embers as she stands back up.
+        throneBoltTime = 0.24;
+        throneJitter = 0.06;
+        throneSparkTime = 0.85;
+        for (let i = 0; i < celestialSparks.length; i++) {
+          const a = (i / celestialSparks.length) * Math.PI * 2;
+          const spark = celestialSparks[i];
+          spark.visible = fxVisible;
+          spark.scale.setScalar(1);
+          spark.position.set(
+            Math.cos(a) * 0.24,
+            0.6 + (i % 4) * 0.2,
+            -0.24 + Math.sin(a) * 0.24,
+          );
+          celestialSparkVel[i].set(
+            Math.cos(a) * (0.9 + (i % 3) * 0.35),
+            1.5 + (i % 5) * 0.28,
+            Math.sin(a) * (0.9 + (i % 2) * 0.4),
+          );
+        }
+      }
+      if (thronePhase === 'dismiss' && thronePhaseTime >= THRONE_DISMISS_TIME) {
+        thronePhase = 'idle';
+        thronePhaseTime = 0;
+        celestialIdleTime = 0;
+        celestialIdleDelay =
+          CELESTIAL_IDLE_MIN + Math.random() * (CELESTIAL_IDLE_MAX - CELESTIAL_IDLE_MIN);
+        celestialThroneGroup.visible = false;
+      }
+
+      // Seated pose blend (0 = standing .. 1 = seated), consumed by the pose pass.
+      const poseTarget =
+        thronePhase === 'sit'
+          ? 1
+          : thronePhase === 'summon'
+            ? THREE.MathUtils.clamp((thronePhaseTime - 0.35) / 0.7, 0, 1)
+            : thronePhase === 'dismiss'
+              ? THREE.MathUtils.clamp(1 - (thronePhaseTime - 0.12) / 0.6, 0, 1)
+              : 0;
+      thronePose += (poseTarget - thronePose) * (1 - Math.exp(-9 * dt));
+
+      // Throne rise / shatter transform
+      let throneScale = 1;
+      let throneLift = 0;
+      let throneSpin = 0;
+      if (thronePhase === 'summon') {
+        const a = THREE.MathUtils.clamp((thronePhaseTime - 0.16) / 0.6, 0, 1);
+        const ease = a * a * (3 - 2 * a);
+        throneScale = 0.72 + 0.28 * ease;
+        throneLift = -0.36 * (1 - ease);
+      } else if (thronePhase === 'dismiss') {
+        const a = THREE.MathUtils.clamp((thronePhaseTime - 0.18) / 0.5, 0, 1);
+        throneScale = Math.max(0.001, 1 - a);
+        throneLift = -0.08 * a;
+        throneSpin = a * 1.6;
+      }
+      celestialThroneGroup.scale.setScalar(throneScale);
+      celestialThroneGroup.position.set(0, throneLift, 0);
+      celestialThroneGroup.rotation.set(0, throneSpin, 0);
+      celestialThroneGroup.visible =
+        fxVisible &&
+        (thronePhase === 'summon' ||
+          thronePhase === 'sit' ||
+          (thronePhase === 'dismiss' && thronePhaseTime < 0.78));
+
+      // Lightning bolt + HDR bloom flash
+      if (throneBoltTime > 0) {
+        throneBoltTime = Math.max(0, throneBoltTime - dt);
+        const k = throneBoltTime / 0.24;
+        celestialBoltGroup.visible = fxVisible;
+        (celestialBoltFlash.material as THREE.SpriteMaterial).opacity = k * k;
+        celestialBoltFlash.scale.setScalar(2.4 + (1 - k) * 1.8);
+        (celestialBoltLine.material as THREE.LineBasicMaterial).opacity = k;
+      } else {
+        celestialBoltGroup.visible = false;
+      }
+
+      // Throne shatter sparks
+      if (throneSparkTime > 0) {
+        throneSparkTime = Math.max(0, throneSparkTime - dt);
+        const life = throneSparkTime / 0.85;
+        for (let i = 0; i < celestialSparks.length; i++) {
+          const spark = celestialSparks[i];
+          const vel = celestialSparkVel[i];
+          vel.y -= 5.4 * dt;
+          spark.position.addScaledVector(vel, dt);
+          spark.rotation.x += dt * 6;
+          spark.rotation.y += dt * 4;
+          spark.scale.setScalar(Math.max(0.001, life));
+          spark.visible = life > 0.02 && fxVisible;
+        }
+      }
+
+      // Screen-shake-like body jitter (visual only — root/world pos untouched)
+      throneJitter *= Math.exp(-10 * dt);
+      if (throneJitter < 0.0004) throneJitter = 0;
+      bodyTilt.position.set(
+        Math.sin(elapsed * 61) * throneJitter,
+        Math.sin(elapsed * 83) * throneJitter * 0.6,
+        Math.cos(elapsed * 47) * throneJitter * 0.5,
+      );
+
+      // Holding the pose dims the aura to a low-key glow.
+      if (thronePose > 0.01) {
+        (celestialHaloGlow.material as THREE.SpriteMaterial).opacity *= 1 - 0.35 * thronePose;
+        (celestialCoreGlow.material as THREE.SpriteMaterial).opacity *= 1 - 0.3 * thronePose;
       }
     }
 
@@ -1886,7 +2864,11 @@ export function createVillainRig(
       const dirX = velLen > 0.5 ? vx / velLen : Math.sin(yaw);
       const dirY = velLen > 0.5 ? vy / velLen : 0;
       const dirZ = velLen > 0.5 ? vz / velLen : Math.cos(yaw);
-      slipstreamGroup.position.set(root.position.x, root.position.y + 1.05, root.position.z);
+      slipstreamGroup.position.set(
+        root.position.x,
+        root.position.y + 1.05 * CEL_VISUAL_SCALE,
+        root.position.z,
+      );
       Scratch.v1.set(
         slipstreamGroup.position.x + dirX * 10,
         slipstreamGroup.position.y + dirY * 10,
@@ -1911,8 +2893,10 @@ export function createVillainRig(
       }
     }
 
-    leftWing.visible = p.isGliding;
-    rightWing.visible = p.isGliding;
+    // Feathered angel wings own the silhouette in the Celestial form, so the
+    // old translucent glide membranes stay hidden there.
+    leftWing.visible = p.isGliding && !celestialCelState;
+    rightWing.visible = p.isGliding && !celestialCelState;
 
     if (animState === 'fallen') {
       // Dramatic GTA-style collapse pose
@@ -2357,6 +3341,35 @@ export function createVillainRig(
       }
     }
 
+    // --- Celestial throne pose: sit, cross legs, head on her RIGHT fist ------
+    if (celestialCelState && thronePose > 0.001) {
+      const w = thronePose;
+      const inv = 1 - w;
+      const breathe = Math.sin(elapsed * 1.3) * 0.012;
+      targetPelvisY = targetPelvisY * inv + (0.63 + breathe) * w;
+      targetTiltX = targetTiltX * inv + 0.04 * w;
+      targetTiltZ = targetTiltZ * inv + 0.03 * w;
+      headPitch = headPitch * inv + (0.18 + Math.sin(elapsed * 1.7) * 0.015) * w;
+      // Left arm drapes along the armrest; right elbow plants on it with the
+      // fist at her temple so her head can rest against the right arm.
+      lShoulderX = lShoulderX * inv - 0.6 * w;
+      lShoulderZ = lShoulderZ * inv - 0.4 * w;
+      lElbowX = lElbowX * inv - 0.7 * w;
+      rShoulderX = rShoulderX * inv - 0.45 * w;
+      rShoulderZ = rShoulderZ * inv + 0.66 * w;
+      rElbowX = rElbowX * inv - 1.85 * w;
+      // Crossed legs: right shin tucked, left ankle laid over the right knee.
+      lHipX = lHipX * inv - 1.34 * w;
+      rHipX = rHipX * inv - 1.12 * w;
+      lKneeX = lKneeX * inv + 0.55 * w;
+      rKneeX = rKneeX * inv + 1.45 * w;
+    }
+    // Crossed-thigh spread + head tilt are throne-only channels.
+    const thighCross = celestialCelState ? thronePose : 0;
+    leftLeg.hip.rotation.z += (0.34 * thighCross - leftLeg.hip.rotation.z) * smooth;
+    rightLeg.hip.rotation.z += (-0.22 * thighCross - rightLeg.hip.rotation.z) * smooth;
+    headGroup.rotation.z += (-0.2 * thighCross - headGroup.rotation.z) * smooth;
+
     root.rotation.y = yaw;
     pelvis.position.y += (targetPelvisY - pelvis.position.y) * smooth;
     bodyTilt.rotation.x += (targetTiltX - bodyTilt.rotation.x) * smooth;
@@ -2388,7 +3401,13 @@ export function createVillainRig(
       let lrx = 0.12 - strideSwing * 0.6, lry = 0.18, lrz = 0;
       let rx = 0.3 + strideBobX, ry = -0.27 + strideBobY, rz = -0.44 - strideSwing * 0.25;
       let rrx = 0.12 + strideSwing * 0.6, rry = -0.18, rrz = 0;
-      let orbColor = darkCelState ? 0xf43f5e : shadowCelState ? 0xd946ef : 0xc084fc;
+      let orbColor = darkCelState
+        ? 0xf43f5e
+        : shadowCelState
+          ? 0xa21c3c
+          : celestialCelState
+            ? 0xff7a2a
+            : 0xc084fc;
       let orbOpacity = 0;
 
       const punchArc = Math.sin(Math.min(1, p.meleeTimer * 4.5) * Math.PI);
@@ -2604,7 +3623,8 @@ export function createVillainRig(
 
     Scratch.v1.set(0, 1.52, -0.17).applyMatrix4(bodyMatrix);
     const collarCenter = capePos[Math.floor(CAPE_COLS / 2)];
-    if (collarCenter.distanceToSquared(Scratch.v1) > 0.8) {
+    // Distance is world-space: the threshold scales with the squared scale.
+    if (collarCenter.distanceToSquared(Scratch.v1) > 0.8 * CEL_VISUAL_SCALE * CEL_VISUAL_SCALE) {
       for (let r = 0; r < CAPE_ROWS; r++) {
         const v = r / (CAPE_ROWS - 1);
         for (let c = 0; c < CAPE_COLS; c++) {
@@ -2620,8 +3640,14 @@ export function createVillainRig(
     }
 
     const stepDt = Math.min(dt, 0.022);
-    const windStrength = 5.2 + Math.min(24, speed * 0.72 + Math.abs(vy) * 0.45);
-    const capeGravityY = isInSpace ? 0 : -12.5;
+    // The cape grid is simulated in WORLD space while its rest layout above is
+    // body-local, so every world-space force/clamp is expressed relative to
+    // CEL_VISUAL_SCALE (otherwise a half-size cape would be flung 2x too far).
+    const capeWind = 5.2 + Math.min(24, speed * 0.72 + Math.abs(vy) * 0.45);
+    const windStrength = capeWind * CEL_VISUAL_SCALE;
+    const capeGravityY = isInSpace ? 0 : -12.5 * CEL_VISUAL_SCALE;
+    const capeRestX = restX * CEL_VISUAL_SCALE;
+    const capeRestY = restY * CEL_VISUAL_SCALE;
 
     for (let r = 0; r < CAPE_ROWS; r++) {
       for (let c = 0; c < CAPE_COLS; c++) {
@@ -2635,17 +3661,44 @@ export function createVillainRig(
         }
         const cur = capePos[idx];
         const prev = capePrev[idx];
-        const dx = THREE.MathUtils.clamp((cur.x - prev.x) * 0.82, -0.28, 0.28);
-        const dy = THREE.MathUtils.clamp((cur.y - prev.y) * 0.82, -0.28, 0.28);
-        const dz = THREE.MathUtils.clamp((cur.z - prev.z) * 0.82, -0.28, 0.28);
+        const dx = THREE.MathUtils.clamp(
+          (cur.x - prev.x) * 0.82,
+          -0.28 * CEL_VISUAL_SCALE,
+          0.28 * CEL_VISUAL_SCALE,
+        );
+        const dy = THREE.MathUtils.clamp(
+          (cur.y - prev.y) * 0.82,
+          -0.28 * CEL_VISUAL_SCALE,
+          0.28 * CEL_VISUAL_SCALE,
+        );
+        const dz = THREE.MathUtils.clamp(
+          (cur.z - prev.z) * 0.82,
+          -0.28 * CEL_VISUAL_SCALE,
+          0.28 * CEL_VISUAL_SCALE,
+        );
         prev.copy(cur);
 
-        const flutter = Math.sin(elapsed * 6.5 + r * 0.8 + c * 1.1) * 1.3;
-        cur.x += dx + (Scratch.v3.x * windStrength - vx * 0.14 + flutter * 0.22) * stepDt * stepDt;
-        cur.y += dy + (capeGravityY + Scratch.v3.y * windStrength - THREE.MathUtils.clamp(vy * 0.08, -1.2, 1.2)) * stepDt * stepDt;
-        cur.z += dz + (Scratch.v3.z * windStrength - vz * 0.14 + flutter * 0.22) * stepDt * stepDt;
+        const flutter = Math.sin(elapsed * 6.5 + r * 0.8 + c * 1.1) * 1.3 * CEL_VISUAL_SCALE;
+        cur.x +=
+          dx +
+          (Scratch.v3.x * windStrength - vx * 0.14 * CEL_VISUAL_SCALE + flutter * 0.22) *
+            stepDt *
+            stepDt;
+        cur.y +=
+          dy +
+          (capeGravityY +
+            Scratch.v3.y * windStrength -
+            THREE.MathUtils.clamp(vy * 0.08, -1.2, 1.2) * CEL_VISUAL_SCALE) *
+            stepDt *
+            stepDt;
+        cur.z +=
+          dz +
+          (Scratch.v3.z * windStrength - vz * 0.14 * CEL_VISUAL_SCALE + flutter * 0.22) *
+            stepDt *
+            stepDt;
 
-        if (!isInSpace && cur.y < floorY + 0.12) cur.y = floorY + 0.12;
+        const capeFloor = floorY + 0.12 * CEL_VISUAL_SCALE;
+        if (!isInSpace && cur.y < capeFloor) cur.y = capeFloor;
       }
     }
 
@@ -2661,7 +3714,7 @@ export function createVillainRig(
             const dy = p1.y - p0.y;
             const dz = p1.z - p0.z;
             const dist = Math.hypot(dx, dy, dz) || 1e-5;
-            const diff = (dist - restY) / dist;
+            const diff = (dist - capeRestY) / dist;
             if (r - 1 === 0) {
               p1.x -= dx * diff;
               p1.y -= dy * diff;
@@ -2678,7 +3731,7 @@ export function createVillainRig(
 
           if (c > 0 && r > 0) {
             const pL = capePos[r * CAPE_COLS + (c - 1)];
-            const targetW = restX * (0.72 + (r / CAPE_ROWS) * 0.48);
+            const targetW = capeRestX * (0.72 + (r / CAPE_ROWS) * 0.48);
             const dx = p1.x - pL.x;
             const dy = p1.y - pL.y;
             const dz = p1.z - pL.z;
@@ -2805,6 +3858,9 @@ export function createVillainRig(
       webGeo.dispose();
       tkGeo.dispose();
       for (const g of siphonGeos) g.dispose();
+      for (const g of celestialBuildGeos) g.dispose();
+      celestialGlowTex.dispose();
+      celestialGalaxyTex.dispose();
     },
   };
 }

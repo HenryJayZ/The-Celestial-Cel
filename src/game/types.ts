@@ -127,6 +127,8 @@ export interface GraphicsSettings {
   showOrbitLines: boolean;        // Toggle Keplerian planetary/lunar/galactic orbit rings in space
   showBodyLabels: boolean;        // Toggle celestial object GUI name tags in space
   adaptivePerformance: boolean;   // Hardware-adaptive dynamic resolution, LOD budget & shadow cadence engine
+  /** Mobile haptic strength for control presses (0 = off, 1 = max). */
+  hapticsIntensity: number;
 }
 
 export type PedestrianAiState =
@@ -183,7 +185,7 @@ export type BossMechanicPhase =
   | 'desperation';
 
 /** Cel's persistent form identity. Gameplay powers unlock at 'shadow' and above. */
-export type CelestialForm = 'base' | 'shadow' | 'dark';
+export type CelestialForm = 'base' | 'shadow' | 'dark' | 'celestial';
 
 export type TelegraphType = 'none' | 'parry_blue' | 'dodge_red';
 
@@ -257,6 +259,8 @@ export interface KeyBindings {
   warp: string;
   reality: string;
   creation: string;
+  /** Cycle base → shadow → dark → celestial (unlocked forms only). */
+  formCycle: string;
   lookBehind: string;
   vehLookLeft: string;
   vehLookRight: string;
@@ -285,6 +289,7 @@ export const DEFAULT_KEYBINDS: KeyBindings = {
   warp: 'KeyX',
   reality: 'KeyR',
   creation: 'KeyC',
+  formCycle: 'KeyB',
   lookBehind: 'CapsLock',
   vehLookLeft: 'KeyQ',
   vehLookRight: 'KeyE',
@@ -427,6 +432,8 @@ export interface SaveData {
   celestialForm: CelestialForm;
   shadowCelUnlocked: boolean;
   shadowCelActive: boolean;
+  /** The final Celestial Cel form has been earned by defeating the Being. */
+  celestialUnlocked?: boolean;
   /** Singularity has been absorbed; all powers are conceptually unbounded. */
   cosmicAscended?: boolean;
   /** The Being of the End waypoint / fight is unlocked. */
@@ -435,6 +442,8 @@ export interface SaveData {
   totalCreationUnlocked?: boolean;
   allowInfiniteTerrain?: boolean;
   autoHideHud?: boolean;
+  /** One-shot PC migration: desktop defaults to a persistent HUD. */
+  autoHideHudPcMigration?: boolean;
   hudAlwaysShow?: HudAlwaysShowMap;
   villainArcChapter?: number;
   villainArcProgress?: number;
@@ -562,6 +571,7 @@ export interface HudSnapshot {
   shadowCelUnlocked: boolean;
   shadowCelActive: boolean;
   celestialForm: CelestialForm;
+  celestialUnlocked: boolean;
   isHealing: boolean;
   telekinesisActive: boolean;
   telekinesisLabel: string;

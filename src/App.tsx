@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createGameEngine, GameEngineAPI } from './engine/gameEngine';
 import {
   AtmospherePreset,
+  CelestialForm,
   CheatState,
   DifficultyMode,
   DistrictId,
@@ -22,6 +23,7 @@ import { BootLoader } from './components/BootLoader';
 import { GameHUD } from './components/GameHUD';
 import { LanMultiplayer } from './components/LanMultiplayer';
 import { CheatMenu } from './components/CheatMenu';
+import { RestartUniverseOverlay } from './components/RestartUniverseOverlay';
 import { OfflineIndicator } from './components/PWAInstallBanner';
 import { DEFAULT_HUD_ALWAYS_SHOW, syncDailyBountiesForDate } from './game/worldMath';
 import { CreationKind } from './game/endgame';
@@ -32,18 +34,31 @@ import {
   PauseOutcomeModal,
   ProceduralEdgeModal,
 } from './components/Modals';
+import {
+  getActiveSaveSlot,
+  listSaveSlots,
+  SaveSlotId,
+  SaveSlotMeta,
+} from './game/saveSlots';
 
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<GameEngineAPI | null>(null);
 
   const [hud, setHud] = useState<HudSnapshot | null>(null);
+  const [restartUniverseOpen, setRestartUniverseOpen] = useState(false);
   const [bootDismissed, setBootDismissed] = useState(false);
+  const [engineWarmed, setEngineWarmed] = useState(false);
   const [missionsOpen, setMissionsOpen] = useState(false);
   const [controlsOpen, setControlsOpen] = useState(false);
   const [waypointsOpen, setWaypointsOpen] = useState(false);
   const [hudLayoutEditorOpen, setHudLayoutEditorOpen] = useState(false);
   const [uiVersion, setUiVersion] = useState(0);
+  // Save-slot cards are read on demand (localStorage parse) — never per HUD tick.
+  const [saveSlots, setSaveSlots] = useState<SaveSlotMeta[]>(() => listSaveSlots());
+  const [activeSaveSlot, setActiveSaveSlotState] = useState<SaveSlotId | null>(() =>
+    getActiveSaveSlot(),
+  );
   const [lanOpen, setLanOpen] = useState(() => {
     if (typeof window === 'undefined') return false;
     return new URLSearchParams(window.location.search).has('lan');
@@ -62,9 +77,26 @@ export default function App() {
       setHud(snap);
     });
     engineRef.current = engine;
+    // Keep the loading screen up until shader compilation + warm frames finish,
+    // so the first gameplay frame doesn't stutter.
+    let warmSettled = false;
+    const settleWarm = () => {
+      if (warmSettled) return;
+      warmSettled = true;
+      setEngineWarmed(true);
+    };
+    void engine.prewarm().then(settleWarm).catch(settleWarm);
+    window.setTimeout(settleWarm, 9000);
 
     const params = new URLSearchParams(window.location.search);
-    if (params.get('autostart') === '1') {
+    let resumeLoadedSlot = false;
+    try {
+      resumeLoadedSlot = window.sessionStorage?.getItem('cel_autostart_after_slot_load') === '1';
+      if (resumeLoadedSlot) window.sessionStorage?.removeItem('cel_autostart_after_slot_load');
+    } catch {
+      /* private mode */
+    }
+    if (params.get('autostart') === '1' || resumeLoadedSlot) {
       engine.startGame();
       const d = params.get('district');
       if (d === 'oldtown' || d === 'lantern') engine.teleportToDistrict('LANTERN WARD');
@@ -89,6 +121,41 @@ export default function App() {
   const handleBootDismiss = useCallback(() => {
     setBootDismissed(true);
   }, []);
+
+  const refreshSaveSlots = useCallback(() => {
+    const engine = engineRef.current;
+    if (engine) {
+      setSaveSlots(engine.getSaveSlots());
+      setActiveSaveSlotState(engine.getActiveSaveSlot());
+      return;
+    }
+    setSaveSlots(listSaveSlots());
+    setActiveSaveSlotState(getActiveSaveSlot());
+  }, []);
+
+  useEffect(() => {
+    refreshSaveSlots();
+  }, [refreshSaveSlots, hud?.phase]);
+
+  const handleLoadSaveSlot = useCallback((id: SaveSlotId) => {
+    engineRef.current?.loadSaveSlot(id);
+  }, []);
+
+  const handleCreateSaveSlot = useCallback((id: SaveSlotId) => {
+    engineRef.current?.createSaveSlot(id);
+  }, []);
+
+  const handleDeleteSaveSlot = useCallback(
+    (id: SaveSlotId) => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      engine.deleteSaveSlot(id);
+      // Deleting an idle slot does not reload the page — refresh its cards.
+      // Deleting the live slot reloads, so this timer is simply harmless then.
+      window.setTimeout(refreshSaveSlots, 180);
+    },
+    [refreshSaveSlots],
+  );
 
   const handleStart = useCallback(() => {
     engineRef.current?.startGame();
@@ -239,6 +306,16 @@ export default function App() {
 
   const handleSetDarkCelActive = useCallback((active: boolean) => {
     engineRef.current?.setDarkCelActive(active);
+    setUiVersion((v) => v + 1);
+  }, []);
+
+  const handleSetCelestialForm = useCallback((form: CelestialForm) => {
+    engineRef.current?.setCelestialForm(form);
+    setUiVersion((v) => v + 1);
+  }, []);
+
+  const handleCycleCelestialForm = useCallback(() => {
+    engineRef.current?.cycleCelestialForm();
     setUiVersion((v) => v + 1);
   }, []);
 
@@ -434,7 +511,7 @@ export default function App() {
       <OfflineIndicator />
 
       {!lanOpen && !bootDismissed && (
-        <BootLoader ready={hud !== null} onDismiss={handleBootDismiss} />
+        <BootLoader ready={hud !== null && engineWarmed} onDismiss={handleBootDismiss} />
       )}
 
       {hud && hud.phase === 'title' && (
@@ -444,6 +521,10 @@ export default function App() {
           difficulty={hud.difficulty}
           keybinds={hud.keybinds}
           mobileInputActive={hud.mobileInputActive}
+          saveSlots={saveSlots}
+          onLoadSlot={handleLoadSaveSlot}
+          onNewSlot={handleCreateSaveSlot}
+          onDeleteSlot={handleDeleteSaveSlot}
           onStart={handleStart}
           onSetAtmosphere={handleSetAtmosphere}
           onSetQuality={handleSetQuality}
@@ -451,6 +532,7 @@ export default function App() {
           onOpenControls={() => setControlsOpen(true)}
           onOpenLan={() => setLanOpen(true)}
           onQuit={handleQuit}
+          onRestartUniverse={() => setRestartUniverseOpen(true)}
         />
       )}
 
@@ -473,6 +555,7 @@ export default function App() {
           onSkipDeathSequence={handleSkipDeathSequence}
           onToggleSpacePowerMode={handleToggleSpacePowerMode}
           onTriggerReality={handleTriggerReality}
+          onCycleCelestialForm={handleCycleCelestialForm}
           onToggleCreationMenu={handleToggleCreationMenu}
           onCastCreation={handleCastCreation}
           onReturnToCity={handleReturnToCity}
@@ -503,6 +586,7 @@ export default function App() {
           upgrades={saveData.upgrades}
           onToggleCheat={handleToggleCheat}
           onSetDarkCelActive={handleSetDarkCelActive}
+          onSetCelestialForm={handleSetCelestialForm}
           onSetChaosPoints={handleSetChaosPoints}
           onReplayAbsorptionCutscene={handleReplayAbsorptionCutscene}
           onWarpToShadowCel={handleWarpToShadowCel}
@@ -601,6 +685,11 @@ export default function App() {
           autoHideHud={hud?.autoHideHud ?? saveData.autoHideHud ?? true}
           hudAlwaysShow={hud?.hudAlwaysShow ?? saveData.hudAlwaysShow ?? DEFAULT_HUD_ALWAYS_SHOW}
           hardwareSummary={hud?.hardwareSummary}
+          saveSlots={saveSlots}
+          activeSaveSlotId={activeSaveSlot}
+          onLoadSaveSlot={handleLoadSaveSlot}
+          onNewSaveSlot={handleCreateSaveSlot}
+          onDeleteSaveSlot={handleDeleteSaveSlot}
           onSetQuality={handleSetQuality}
           onUpdateGraphics={handleUpdateGraphics}
           onSetAtmosphere={handleSetAtmosphere}
@@ -649,6 +738,15 @@ export default function App() {
           onResetSingleKeybind={handleResetSingleKeybind}
           onResetAllKeybinds={handleResetAllKeybinds}
           onClose={() => setControlsOpen(false)}
+        />
+      )}
+
+      {restartUniverseOpen && (
+        <RestartUniverseOverlay
+          onComplete={() => {
+            setRestartUniverseOpen(false);
+            engineRef.current?.restartUniverse();
+          }}
         />
       )}
     </div>

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Wifi } from 'lucide-react';
 import {
   AtmospherePreset,
@@ -7,6 +7,8 @@ import {
   QualityPreset,
 } from '../game/types';
 import { formatKeybindLabel } from '../game/worldMath';
+import { SaveSlotId, SaveSlotMeta } from '../game/saveSlots';
+import { SaveSlotCard } from './SaveSlotCards';
 import { PWAInstallButton } from './PWAInstallBanner';
 
 interface TitleOverlayProps {
@@ -15,6 +17,11 @@ interface TitleOverlayProps {
   difficulty: DifficultyMode;
   keybinds: KeyBindings;
   mobileInputActive?: boolean;
+  /** Chronicle metadata for the 3 save slots (empty slots included). */
+  saveSlots?: SaveSlotMeta[];
+  onLoadSlot?: (id: SaveSlotId) => void;
+  onNewSlot?: (id: SaveSlotId) => void;
+  onDeleteSlot?: (id: SaveSlotId) => void;
   onStart: () => void;
   onSetAtmosphere: (preset: AtmospherePreset) => void;
   onSetQuality: (quality: QualityPreset) => void;
@@ -22,36 +29,25 @@ interface TitleOverlayProps {
   onOpenControls: () => void;
   onOpenLan: () => void;
   onQuit: () => void;
+  /** Opens the snap-fingers Restart Universe cutscene. */
+  onRestartUniverse: () => void;
 }
 
 export const TitleOverlay: React.FC<TitleOverlayProps> = ({
-  atmosphere,
-  quality,
-  difficulty,
   keybinds,
   mobileInputActive = false,
+  saveSlots = [],
+  onLoadSlot,
+  onNewSlot,
+  onDeleteSlot,
   onStart,
-  onSetAtmosphere,
-  onSetQuality,
-  onSetDifficulty,
   onOpenControls,
   onOpenLan,
   onQuit,
+  onRestartUniverse,
 }) => {
-  const presets: Array<{ id: AtmospherePreset; label: string }> = [
-    { id: 'dusk', label: 'Dusk' },
-    { id: 'night_rain', label: 'Rain Night' },
-    { id: 'day', label: 'Daylight' },
-  ];
-
-  const qualityPresets: Array<{ id: Exclude<QualityPreset, 'custom'>; label: string }> = [
-    { id: 'low', label: 'LOW' },
-    { id: 'medium', label: 'MED' },
-    { id: 'high', label: 'HIGH' },
-    { id: 'ultra', label: 'ULTRA' },
-    { id: 'max', label: 'MAX' },
-  ];
-
+  const [restartArmed, setRestartArmed] = useState(false);
+  const [savePanelOpen, setSavePanelOpen] = useState(false);
   const moveKeys = `${formatKeybindLabel(keybinds.forward)}${formatKeybindLabel(keybinds.left)}${formatKeybindLabel(keybinds.backward)}${formatKeybindLabel(keybinds.right)}`;
   const jumpKey = formatKeybindLabel(keybinds.jump);
   const laserKey = formatKeybindLabel(keybinds.laserEyes);
@@ -189,141 +185,145 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
 
           <button
             type="button"
-            data-quit-game="true"
+            data-open-save-slots="true"
             data-ui-interactive="true"
-            aria-label="Quit The Celestial Cel"
-            title="Quit the game"
             onClick={(e) => {
               e.currentTarget.blur();
-              onQuit();
+              setSavePanelOpen(true);
             }}
-            className="cel-btn cut-corner-sm group relative flex items-center gap-3 border border-[#ff5c7c]/60 bg-[#160a16]/92 hover:bg-[#2a0b18] px-4 py-2.5 [@media(max-height:500px)]:px-3 [@media(max-height:500px)]:py-1.5 text-[#ffb3c1] hover:text-white cursor-pointer shadow-[0_0_24px_rgba(255,36,76,0.16)]"
+            className="cel-btn cut-corner-sm group relative flex items-center gap-2.5 border border-[#7dd3fc]/55 bg-[#071422]/92 hover:bg-[#0b2236] px-4 py-2.5 [@media(max-height:500px)]:px-3 [@media(max-height:500px)]:py-1.5 text-[#c7f0ff] hover:text-white cursor-pointer shadow-[0_0_24px_rgba(56,189,248,0.18)]"
           >
-            <svg viewBox="0 0 64 64" className="w-10 h-10 [@media(max-height:500px)]:w-7 [@media(max-height:500px)]:h-7" fill="none" aria-hidden="true">
-              <circle cx="32" cy="32" r="24" stroke="currentColor" strokeWidth="2.4" strokeOpacity="0.38" />
-              <path d="M32 12 V31" stroke="#ff5c7c" strokeWidth="5.4" strokeLinecap="round" />
-              <path d="M21 19.5 A17 17 0 1 0 43 19.5" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" />
+            <svg viewBox="0 0 64 64" className="w-8 h-8 [@media(max-height:500px)]:w-6 [@media(max-height:500px)]:h-6" fill="none" aria-hidden="true">
+              <rect x="10" y="12" width="44" height="40" rx="4" stroke="currentColor" strokeWidth="2.4" strokeOpacity="0.55" />
+              <path d="M20 12 V28 H44 V12" stroke="#7dd3fc" strokeWidth="3" />
+              <path d="M20 44 H44" stroke="currentColor" strokeWidth="2.4" strokeOpacity="0.6" />
+              <circle cx="24" cy="36" r="2.4" fill="#7dd3fc" />
             </svg>
             <span className="text-left leading-tight">
-              <span className="block font-display font-extrabold italic text-xl [@media(max-height:500px)]:text-base tracking-[0.16em]">
-                QUIT
+              <span className="block font-display font-extrabold italic text-lg [@media(max-height:500px)]:text-sm tracking-[0.14em] uppercase">
+                SAVE SLOTS
               </span>
-              <span className="block font-mono-hud text-[8.5px] tracking-[0.16em] text-[#c9a6b3] uppercase">
-                CLOSE THE GAME
+              <span className="block font-mono-hud text-[8px] tracking-[0.16em] text-[#9fd8ff] uppercase">
+                3 CHRONICLES · AUTOSAVE
               </span>
             </span>
           </button>
+
+          <button
+            type="button"
+            data-restart-universe-entry="true"
+            data-ui-interactive="true"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              if (restartArmed) {
+                setRestartArmed(false);
+                onRestartUniverse();
+                return;
+              }
+              setRestartArmed(true);
+              window.setTimeout(() => setRestartArmed(false), 4200);
+            }}
+            className={`cel-btn cut-corner-sm group relative flex items-center gap-2.5 border px-4 py-2.5 [@media(max-height:500px)]:px-3 [@media(max-height:500px)]:py-1.5 cursor-pointer transition-colors ${
+              restartArmed
+                ? 'border-[#ff244c] bg-[#3a0710] text-white shadow-[0_0_28px_rgba(255,36,76,0.5)]'
+                : 'border-[#fde68a]/45 bg-[#170f06]/92 hover:bg-[#2a1b08] text-[#fef3c7]'
+            }`}
+          >
+            <svg viewBox="0 0 64 64" className="w-9 h-9 [@media(max-height:500px)]:w-6 [@media(max-height:500px)]:h-6" fill="none" aria-hidden="true">
+              <circle cx="32" cy="32" r="22" stroke="currentColor" strokeWidth="2.2" strokeOpacity="0.45" />
+              <path d="M32 10 A22 22 0 1 1 12 22" stroke="#fde68a" strokeWidth="4.2" strokeLinecap="round" />
+              <path d="M12 12 V24 H24" stroke="#fde68a" strokeWidth="4.2" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            <span className="text-left leading-tight">
+              <span className="block font-display font-extrabold italic text-base [@media(max-height:500px)]:text-sm tracking-[0.13em] uppercase">
+                {restartArmed ? 'CONFIRM ERASURE' : 'RESTART UNIVERSE'}
+              </span>
+              <span className="block font-mono-hud text-[8px] tracking-[0.16em] text-[#fde68a]/80 uppercase">
+                {restartArmed ? 'TAP AGAIN · CONTROLS KEPT' : 'NEW GAME · CONTROLS KEPT'}
+              </span>
+            </span>
+          </button>
+
         </div>
 
         <div className="mb-4 [@media(max-height:500px)]:mb-1.5">
           <PWAInstallButton />
         </div>
 
-        {/* Main Menu Quick Config Stack: Skyline + Quality + Difficulty */}
-        <div className="flex flex-col gap-2 [@media(max-height:500px)]:gap-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="font-mono-hud text-[10px] [@media(max-height:500px)]:text-[9px] tracking-[0.2em] text-[#a79bb8] uppercase w-[74px] [@media(max-height:500px)]:w-[62px]">
-              SKYLINE
-            </span>
-            {presets.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                data-ui-interactive="true"
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  onSetAtmosphere(p.id);
-                }}
-                className={`cel-btn cut-corner-sm px-3 py-1 [@media(max-height:500px)]:px-2 [@media(max-height:500px)]:py-0.5 text-[11px] [@media(max-height:500px)]:text-[10px] font-mono-hud uppercase tracking-wider cursor-pointer ${
-                  atmosphere === p.id
-                    ? 'bg-[#a855f7] text-white font-bold'
-                    : 'villain-panel text-[#c7bed8] hover:text-white'
-                }`}
-              >
-                {p.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="font-mono-hud text-[10px] [@media(max-height:500px)]:text-[9px] tracking-[0.2em] text-[#a79bb8] uppercase w-[74px] [@media(max-height:500px)]:w-[62px]">
-              QUALITY
-            </span>
-            {qualityPresets.map((q) => (
-              <button
-                key={q.id}
-                type="button"
-                data-ui-interactive="true"
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  onSetQuality(q.id);
-                }}
-                className={`cel-btn cut-corner-sm px-3 py-1 [@media(max-height:500px)]:px-2 [@media(max-height:500px)]:py-0.5 text-[11px] [@media(max-height:500px)]:text-[10px] font-mono-hud uppercase tracking-wider cursor-pointer ${
-                  quality === q.id
-                    ? 'bg-[#38bdf8] text-[#07060d] font-bold'
-                    : 'villain-panel text-[#c7bed8] hover:text-white'
-                }`}
-              >
-                {q.label}
-              </button>
-            ))}
-            {quality === 'custom' && (
+        {/* Save Slots modal (opened by the SAVE SLOTS button) */}
+      {savePanelOpen && (
+        <div
+          data-save-slots="title"
+          data-save-slots-panel="true"
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-[#04020a]/85 backdrop-blur-sm p-4"
+          onClick={() => setSavePanelOpen(false)}
+        >
+          <div
+            className="w-full max-w-3xl villain-panel cut-corner p-4 sm:p-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 mb-3">
+              <div>
+                <div className="font-display font-extrabold italic text-xl sm:text-2xl tracking-[0.16em] text-white uppercase">
+                  SAVE SLOTS
+                </div>
+                <div className="font-mono-hud text-[9px] tracking-[0.18em] text-[#7dd3fc] uppercase">
+                  3 CHRONICLES · AUTOSAVE TARGET · LOAD REBUILDS THE WORLD
+                </div>
+              </div>
               <button
                 type="button"
+                data-close-save-slots="true"
                 data-ui-interactive="true"
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  onOpenControls();
-                }}
-                className="cel-btn cut-corner-sm px-3 py-1 [@media(max-height:500px)]:px-2 [@media(max-height:500px)]:py-0.5 text-[11px] [@media(max-height:500px)]:text-[10px] font-mono-hud uppercase tracking-wider cursor-pointer bg-[#f59e0b] text-[#07060d] font-bold"
+                onClick={() => setSavePanelOpen(false)}
+                className="cel-btn cut-corner-sm border border-white/20 bg-[#120a1e] hover:bg-[#231438] px-3 py-1.5 font-mono-hud text-[10px] tracking-[0.16em] text-white uppercase cursor-pointer"
               >
-                CUSTOM
+                CLOSE
               </button>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="font-mono-hud text-[10px] [@media(max-height:500px)]:text-[9px] tracking-[0.2em] text-[#a79bb8] uppercase w-[74px] [@media(max-height:500px)]:w-[62px]">
-              MODE
-            </span>
-            <button
-              type="button"
-              data-ui-interactive="true"
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onSetDifficulty('normal');
-              }}
-              className={`cel-btn cut-corner-sm px-3 py-1 [@media(max-height:500px)]:px-2 [@media(max-height:500px)]:py-0.5 text-[11px] [@media(max-height:500px)]:text-[10px] font-mono-hud uppercase tracking-wider cursor-pointer ${
-                difficulty === 'normal'
-                  ? 'bg-[#a855f7] text-white font-bold'
-                  : 'villain-panel text-[#c7bed8] hover:text-white'
-              }`}
-            >
-              NORMAL
-            </button>
-            <button
-              type="button"
-              data-ui-interactive="true"
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onSetDifficulty('insane');
-              }}
-              className={`cel-btn cut-corner-sm px-3 py-1 [@media(max-height:500px)]:px-2 [@media(max-height:500px)]:py-0.5 text-[11px] [@media(max-height:500px)]:text-[10px] font-mono-hud uppercase tracking-wider cursor-pointer ${
-                difficulty === 'insane'
-                  ? 'bg-[#ff244c] text-white font-bold shadow-[0_0_14px_rgba(255,36,76,0.45)]'
-                  : 'villain-panel text-[#fda4af] hover:text-white'
-              }`}
-            >
-              INSANE · 1.75X
-            </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {saveSlots.map((meta) => (
+                <SaveSlotCard
+                  key={meta.id}
+                  meta={meta}
+                  onLoadSlot={(id) => onLoadSlot?.(id)}
+                  onNewSlot={(id) => onNewSlot?.(id)}
+                  onDeleteSlot={(id) => onDeleteSlot?.(id)}
+                />
+              ))}
+            </div>
           </div>
         </div>
-      </div>
+      )}
 
       {/* Single flat borderless inline control hint line reflecting LIVE rebound keys */}
       <div className="relative z-10 mt-2 [@media(max-height:500px)]:mt-1 font-mono-hud text-[11px] [@media(max-height:500px)]:text-[9.5px] leading-snug tracking-[0.12em] text-[#cfc5e3]/90 uppercase hud-stroke">
         {moveKeys} Move · Hold {jumpKey} Super-Jump · Hold {laserKey} Laser · Hold {superLaserKey} Hyper-Beam · {flightKey} Flight · RMB Swing ·{' '}
         {mobileInputActive ? 'ACT Button' : interactKey} Interact/Hijack
+      </div>
+
+      {/* Bottom-right circular quit: icon-only, expands to QUIT on hover. */}
+      <button
+        type="button"
+        data-quit-game="true"
+        data-ui-interactive="true"
+        aria-label="Quit The Celestial Cel"
+        title="Quit the game"
+        onClick={(e) => {
+          e.currentTarget.blur();
+          onQuit();
+        }}
+        className="group fixed bottom-5 right-5 z-[70] flex h-14 w-14 items-center justify-center overflow-hidden rounded-full border border-[#ff5c7c]/55 bg-[#160a16]/92 text-[#ffb3c1] cursor-pointer transition-all duration-300 hover:w-40 hover:border-[#ff244c] hover:bg-[#2a0b18] hover:text-white hover:shadow-[0_0_34px_rgba(255,36,76,0.65)]"
+      >
+        <svg viewBox="0 0 64 64" className="h-7 w-7 shrink-0" fill="none" aria-hidden="true">
+          <circle cx="32" cy="32" r="24" stroke="currentColor" strokeWidth="2.4" strokeOpacity="0.38" />
+          <path d="M32 12 V31" stroke="#ff5c7c" strokeWidth="5.4" strokeLinecap="round" />
+          <path d="M21 19.5 A17 17 0 1 0 43 19.5" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" />
+        </svg>
+        <span className="ml-0 max-w-0 overflow-hidden whitespace-nowrap opacity-0 transition-all duration-300 group-hover:ml-2 group-hover:max-w-[80px] group-hover:opacity-100 font-display font-extrabold italic text-lg tracking-[0.14em]">
+          QUIT
+        </span>
+      </button>
       </div>
     </div>
   );

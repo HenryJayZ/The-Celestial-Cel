@@ -104,6 +104,34 @@ export interface PedestrianUnit {
   hasSnitched: boolean;
   consumed: boolean;
   jacketColor: number;
+  groupId: number; // index into LivingWorld.crowdGroups (-1 = lone pedestrian)
+  groupSlot: number; // loose formation slot inside its crowd group
+  cameraPulse: number; // > 0 = smartphone shutter recoil (0-star photo crews)
+}
+
+export type CrowdActivity = 'photo' | 'hail' | 'panic' | 'walk';
+
+/**
+ * Lightweight social cluster of pedestrians. `walk` groups loosely follow their leader,
+ * `hail`/`photo` groups gather around a fixed anchor to interact with Cel at 0 stars,
+ * and `panic` groups scatter together once notoriety rises or a power event spooks them.
+ * All arrays are pre-allocated once, so advancing a group never allocates.
+ */
+export interface CrowdGroup {
+  id: number;
+  active: boolean;
+  activity: CrowdActivity;
+  leader: number; // pedestrians[] index of the leader (-1 when inactive)
+  members: number[]; // pedestrians[] indices (slot 0 is the leader)
+  slotX: number[]; // pre-computed loose formation offsets around the anchor
+  slotZ: number[];
+  memberCount: number;
+  anchorX: number;
+  anchorZ: number;
+  age: number;
+  flashTimer: number; // seconds until the next staggered camera flash
+  flashCursor: number; // round-robin photographer cursor (staggering)
+  panicTimer: number; // seconds of remaining group panic
 }
 
 interface ParticleSlot {
@@ -127,6 +155,7 @@ export interface LivingWorld {
   vehicles: TrafficVehicle[];
   helicopters: HelicopterUnit[];
   pedestrians: PedestrianUnit[];
+  crowdGroups: CrowdGroup[];
   panickedCount: number;
   spawnBurst: (x: number, y: number, z: number, count: number, colorHex: number, speedScale?: number, sizeScale?: number) => void;
   spawnShockwave: (x: number, y: number, z: number, maxRadius: number, colorHex: number) => void;
@@ -138,6 +167,14 @@ export interface LivingWorld {
   setRainUmbrellas: (raining: boolean) => void;
   setParticleScale: (mult: number) => void;
   setCrowdDensity: (density: number) => void;
+  /**
+   * Earth-gate for the entire living world. The engine must call this from every scene
+   * transition: `true` = Horizon City / Earth is the active scene (crowds & traffic live
+   * here), `false` = space or an alien planet (root hidden, simulation frozen, and all
+   * ambient pedestrian/traffic spawning & respawning suppressed).
+   */
+  setEarthOnlyMode: (enabled: boolean) => void;
+  isEarthOnlyMode: () => boolean;
   spawnPoliceInterceptor: (playerX: number, playerZ: number, onDisembark: (x: number, z: number) => void) => void;
   clearProps: () => void;
   update: (
@@ -821,7 +858,42 @@ function buildPedestrian(rng: () => number, shadowTex: THREE.CanvasTexture): Ped
     hasSnitched: false,
     consumed: false,
     jacketColor: jacketMat.color.getHex(),
+    groupId: -1,
+    groupSlot: 0,
+    cameraPulse: 0,
   };
+}
+
+/**
+ * Soft radial white glow with crisp four-point sparkle streaks, used by the starstruck
+ * photographers' camera flashes. Generated once and shared by the whole pooled sprite set.
+ */
+function makeCameraFlashTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 96;
+  canvas.height = 96;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const grad = ctx.createRadialGradient(48, 48, 2, 48, 48, 46);
+    grad.addColorStop(0, 'rgba(255,255,255,1)');
+    grad.addColorStop(0.22, 'rgba(255,255,246,0.95)');
+    grad.addColorStop(0.52, 'rgba(214,236,255,0.42)');
+    grad.addColorStop(1, 'rgba(180,220,255,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 96, 96);
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(48, 6);
+    ctx.lineTo(48, 90);
+    ctx.moveTo(6, 48);
+    ctx.lineTo(90, 48);
+    ctx.stroke();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
 }
 
 export function createLivingWorld(
@@ -836,6 +908,9 @@ export function createLivingWorld(
   const vehicles: TrafficVehicle[] = [];
   const helicopters: HelicopterUnit[] = [];
   const pedestrians: PedestrianUnit[] = [];
+
+  // Earth-gate: when false (space / alien planet) this world never simulates or respawns anything.
+  let earthActive = true;
 
   // Apply procedural woven fabric texture to all citizen clothing so NPCs never look flat/plastic!
   for (const jm of PED_SHARED.jacketMats) {
@@ -1200,6 +1275,279 @@ export function createLivingWorld(
     root.add(ped.group);
     pedestrians.push(ped);
   }
+
+  // =========================================================================
+  // 3A. STARSTRUCK CROWD GROUPS (photo / hail / panic / walk) + CAMERA FLASHES
+  //     Everything below is pooled & pre-allocated: zero per-frame allocation.
+  // =========================================================================
+  const MAX_CROWD_GROUPS = 14;
+  const MAX_GROUP_MEMBERS = 4;
+  const GROUP_FORM_MIN_DIST_SQ = 6.5 * 6.5;
+  const GROUP_FORM_MAX_DIST_SQ = 21 * 21;
+  const GROUP_RECRUIT_RADIUS_SQ = 8.5 * 8.5;
+  const GROUP_DISBAND_RADIUS_SQ = 42 * 42;
+  const GROUP_MAX_AGE = 34;
+
+  const crowdGroups: CrowdGroup[] = [];
+  for (let gi = 0; gi < MAX_CROWD_GROUPS; gi++) {
+    crowdGroups.push({
+      id: gi,
+      active: false,
+      activity: 'walk',
+      leader: -1,
+      members: [-1, -1, -1, -1],
+      slotX: [0, 0, 0, 0],
+      slotZ: [0, 0, 0, 0],
+      memberCount: 0,
+      anchorX: 0,
+      anchorZ: 0,
+      age: 0,
+      flashTimer: 0,
+      flashCursor: 0,
+      panicTimer: 0,
+    });
+  }
+
+  // Pooled camera-flash sprites (brief white pops near photographers' hands / faces)
+  const cameraFlashTex = makeCameraFlashTexture();
+  const FLASH_POOL_SIZE = 12;
+  interface CameraFlashSlot {
+    sprite: THREE.Sprite;
+    mat: THREE.SpriteMaterial;
+    age: number;
+    life: number;
+    baseScale: number;
+    active: boolean;
+  }
+  const cameraFlashes: CameraFlashSlot[] = [];
+  for (let fi = 0; fi < FLASH_POOL_SIZE; fi++) {
+    const mat = new THREE.SpriteMaterial({
+      map: cameraFlashTex,
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const sprite = new THREE.Sprite(mat);
+    sprite.visible = false;
+    sprite.frustumCulled = false;
+    root.add(sprite);
+    cameraFlashes.push({ sprite, mat, age: 0, life: 0.2, baseScale: 1, active: false });
+  }
+  let cameraFlashCursor = 0;
+
+  const emitCameraFlash = (x: number, y: number, z: number, scale: number) => {
+    const slot = cameraFlashes[cameraFlashCursor];
+    cameraFlashCursor = (cameraFlashCursor + 1) % FLASH_POOL_SIZE;
+    slot.active = true;
+    slot.age = 0;
+    slot.life = 0.14 + Math.random() * 0.09;
+    slot.baseScale = scale;
+    slot.mat.opacity = 1;
+    slot.sprite.position.set(x, y, z);
+    slot.sprite.scale.setScalar(scale);
+    slot.sprite.visible = true;
+  };
+
+  const releaseCrowdGroup = (g: CrowdGroup) => {
+    for (let i = 0; i < g.memberCount; i++) {
+      const pi = g.members[i];
+      if (pi < 0 || pi >= pedestrians.length) continue;
+      const p = pedestrians[pi];
+      if (p.groupId !== g.id) continue;
+      p.groupId = -1;
+      p.groupSlot = 0;
+      p.cameraPulse = 0;
+      p.phoneMesh.visible = false;
+    }
+    g.active = false;
+    g.activity = 'walk';
+    g.leader = -1;
+    g.memberCount = 0;
+    g.flashTimer = 0;
+    g.flashCursor = 0;
+    g.panicTimer = 0;
+  };
+
+  const panicCrowdGroup = (g: CrowdGroup, fleeSec: number) => {
+    if (g.activity === 'panic') return;
+    g.activity = 'panic';
+    g.panicTimer = Math.max(4.5, fleeSec);
+    for (let i = 0; i < g.memberCount; i++) {
+      const pi = g.members[i];
+      if (pi < 0 || pi >= pedestrians.length) continue;
+      const p = pedestrians[pi];
+      if (p.groupId !== g.id || p.aiState === 'dead' || p.knockedDown > 0) continue;
+      p.fleeTimer = Math.max(p.fleeTimer, g.panicTimer);
+      p.cameraPulse = 0;
+      p.phoneMesh.visible = false;
+      if (p.aiState !== 'snitch_call') p.aiState = 'panic_flee';
+    }
+  };
+
+  let crowdGroupFormCooldown = 2.2;
+  let crowdGroupRngCursor = 0;
+
+  /**
+   * Occasionally forms one social cluster of 2-4 citizens instead of having every single
+   * pedestrian react independently. Only ever runs in the Earth/city context at 0 stars.
+   */
+  const tryFormCrowdGroup = (playerX: number, playerZ: number, notoriety: number) => {
+    if (!earthActive || notoriety > 0) return;
+    const pool = Math.min(activePedLimit, pedestrians.length);
+    if (pool < 2) return;
+    let g: CrowdGroup | null = null;
+    for (let gi = 0; gi < crowdGroups.length; gi++) {
+      if (!crowdGroups[gi].active) {
+        g = crowdGroups[gi];
+        break;
+      }
+    }
+    if (!g) return;
+
+    let leader = -1;
+    for (let attempt = 0; attempt < pool; attempt++) {
+      const idx = (crowdGroupRngCursor + attempt) % pool;
+      const p = pedestrians[idx];
+      if (p.groupId >= 0 || p.consumed || p.deadTimer > 0 || p.knockedDown > 0) continue;
+      if (p.aiState === 'dead' || p.aiState === 'knockdown' || p.aiState === 'panic_flee' || p.aiState === 'snitch_call') continue;
+      const dx = p.x - playerX;
+      const dz = p.z - playerZ;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < GROUP_FORM_MIN_DIST_SQ || dSq > GROUP_FORM_MAX_DIST_SQ) continue;
+      leader = idx;
+      break;
+    }
+    if (leader < 0) return;
+    crowdGroupRngCursor = (leader + 1) % pool;
+
+    const lead = pedestrians[leader];
+    g.active = true;
+    g.activity = 'walk';
+    g.leader = leader;
+    g.age = 0;
+    g.anchorX = lead.x;
+    g.anchorZ = lead.z;
+    g.memberCount = 1;
+    g.flashCursor = 0;
+    g.panicTimer = 0;
+    g.members[0] = leader;
+    g.slotX[0] = 0;
+    g.slotZ[0] = 0;
+    lead.groupId = g.id;
+    lead.groupSlot = 0;
+
+    const wantTotal = 2 + Math.floor(Math.random() * 3); // 2..4 people
+    for (let scan = 0; scan < pedestrians.length && g.memberCount < wantTotal; scan++) {
+      const idx = (leader + 1 + scan) % pedestrians.length;
+      if (idx === leader || idx >= pool) continue;
+      const q = pedestrians[idx];
+      if (q.groupId >= 0 || q.consumed || q.deadTimer > 0 || q.knockedDown > 0) continue;
+      if (q.aiState === 'dead' || q.aiState === 'knockdown' || q.aiState === 'panic_flee' || q.aiState === 'snitch_call') continue;
+      const qdx = q.x - lead.x;
+      const qdz = q.z - lead.z;
+      if (qdx * qdx + qdz * qdz > GROUP_RECRUIT_RADIUS_SQ) continue;
+      // Keep every member inside the HD pedestrian ring so clusters truly move as one.
+      const qpx = q.x - playerX;
+      const qpz = q.z - playerZ;
+      if (qpx * qpx + qpz * qpz > GROUP_FORM_MAX_DIST_SQ) continue;
+      const slot = g.memberCount;
+      const ang = (slot / MAX_GROUP_MEMBERS) * Math.PI * 2 + Math.random() * 0.6;
+      const rad = 1.4 + Math.random() * 1.2;
+      g.members[slot] = idx;
+      g.slotX[slot] = Math.cos(ang) * rad;
+      g.slotZ[slot] = Math.sin(ang) * rad;
+      g.memberCount = slot + 1;
+      q.groupId = g.id;
+      q.groupSlot = slot;
+    }
+
+    if (g.memberCount < 2) {
+      releaseCrowdGroup(g);
+      return;
+    }
+
+    const roll = Math.random();
+    g.activity = roll < 0.62 ? 'photo' : roll < 0.92 ? 'hail' : 'walk';
+    g.flashTimer = 0.4 + Math.random() * 0.9;
+  };
+
+  /**
+   * Advances group state, staggered camera flashes and notoriety-driven panic conversion.
+   * O(groupCount) per frame with no allocations inside the loop.
+   */
+  const updateCrowdGroups = (dt: number, playerX: number, playerZ: number, notoriety: number) => {
+    if (!earthActive) return;
+    if (notoriety > 0) {
+      for (let gi = 0; gi < crowdGroups.length; gi++) {
+        const g = crowdGroups[gi];
+        if (g.active && g.activity !== 'panic') panicCrowdGroup(g, 7.5 + Math.random() * 2);
+      }
+    }
+    crowdGroupFormCooldown -= dt;
+    if (crowdGroupFormCooldown <= 0) {
+      crowdGroupFormCooldown = 1.15 + Math.random() * 1.35;
+      tryFormCrowdGroup(playerX, playerZ, notoriety);
+    }
+    for (let gi = 0; gi < crowdGroups.length; gi++) {
+      const g = crowdGroups[gi];
+      if (!g.active) continue;
+      g.age += dt;
+      const lead = g.leader >= 0 && g.leader < pedestrians.length ? pedestrians[g.leader] : null;
+      if (
+        !lead ||
+        lead.groupId !== g.id ||
+        lead.consumed ||
+        lead.deadTimer > 0 ||
+        lead.aiState === 'dead' ||
+        lead.aiState === 'knockdown'
+      ) {
+        releaseCrowdGroup(g);
+        continue;
+      }
+      if (g.activity === 'panic') {
+        g.panicTimer -= dt;
+        g.anchorX = lead.x;
+        g.anchorZ = lead.z;
+        if (g.panicTimer <= 0) releaseCrowdGroup(g);
+        continue;
+      }
+      if (g.activity === 'walk') {
+        g.anchorX = lead.x;
+        g.anchorZ = lead.z;
+      }
+      const adx = playerX - g.anchorX;
+      const adz = playerZ - g.anchorZ;
+      if (adx * adx + adz * adz > GROUP_DISBAND_RADIUS_SQ || g.age > GROUP_MAX_AGE) {
+        releaseCrowdGroup(g);
+        continue;
+      }
+      if (g.activity !== 'photo') continue;
+
+      g.flashTimer -= dt;
+      if (g.flashTimer > 0) continue;
+      // Staggered: exactly one photographer fires per interval, never a synchronized barrage.
+      g.flashTimer = 0.5 + Math.random() * 1.2;
+      for (let tries = 0; tries < g.memberCount; tries++) {
+        const slot = g.flashCursor % g.memberCount;
+        g.flashCursor = (g.flashCursor + 1) % g.memberCount;
+        const pi = g.members[slot];
+        if (pi < 0 || pi >= pedestrians.length) continue;
+        const shooter = pedestrians[pi];
+        if (shooter.groupId !== g.id || shooter.consumed || shooter.aiState === 'dead') continue;
+        const spx = shooter.x - playerX;
+        const spz = shooter.z - playerZ;
+        if (spx * spx + spz * spz > GROUP_DISBAND_RADIUS_SQ) continue;
+        shooter.cameraPulse = 0.26;
+        const fx = shooter.x + Math.sin(shooter.yaw) * 0.4;
+        const fz = shooter.z + Math.cos(shooter.yaw) * 0.4;
+        emitCameraFlash(fx, shooter.y + 1.54, fz, 0.75 + Math.random() * 0.55);
+        spawnBurst(fx, shooter.y + 1.5, fz, 2, 0xffffff, 0.3, 0.4);
+        break;
+      }
+    }
+  };
 
   // =========================================================================
   // 3B. ROCKSTAR 2-TIER GPU-INSTANCED LOD FOR MID-DISTANCE TRAFFIC & CROWDS
@@ -1597,6 +1945,7 @@ export function createLivingWorld(
   const activePowerEvent = { active: false, x: 0, z: 0, radius: 0 };
   let panickedCount = 0;
   let crowdDensity = 0.85;
+  let activePedLimit = pedestrians.length;
 
   const calmPedestriansNear: LivingWorld['calmPedestriansNear'] = (x, z, radius) => {
     let calmed = 0;
@@ -1686,7 +2035,8 @@ export function createLivingWorld(
     // Immediately clean up all destroyed vehicles, dead/knocked-down NPCs, and loose particles!
     for (const v of vehicles) {
       if (v.destroyed || v.thrown) {
-        respawnVehicleClean(v);
+        // Never respawn traffic outside the Earth/city context.
+        if (earthActive) respawnVehicleClean(v);
       }
     }
     for (const p of pedestrians) {
@@ -1720,6 +2070,62 @@ export function createLivingWorld(
     pInst.instanceMatrix.needsUpdate = true;
   };
 
+  /**
+   * Earth-gate for the whole living world. The engine calls this on every scene transition:
+   * `true` = Horizon City is the active scene, `false` = space / alien planet. While disabled
+   * the root is hidden, the simulation is frozen and no ambient pedestrian, crowd group or
+   * traffic entity may spawn, respawn or re-form.
+   */
+  const setEarthOnlyMode: LivingWorld['setEarthOnlyMode'] = (enabled: boolean) => {
+    if (earthActive === enabled) {
+      if (!enabled) root.visible = false;
+      return;
+    }
+    earthActive = enabled;
+    root.visible = enabled;
+    if (!enabled) {
+      // Nothing ambient may survive the jump to space: release crowds, kill flashes,
+      // drop held cameras & power events so no stale spawn/respawn can leak into space.
+      for (let gi = 0; gi < crowdGroups.length; gi++) {
+        if (crowdGroups[gi].active) releaseCrowdGroup(crowdGroups[gi]);
+      }
+      for (let fi = 0; fi < cameraFlashes.length; fi++) {
+        const flash = cameraFlashes[fi];
+        flash.active = false;
+        flash.sprite.visible = false;
+        flash.mat.opacity = 0;
+      }
+      for (let pi = 0; pi < pedestrians.length; pi++) {
+        pedestrians[pi].phoneMesh.visible = false;
+        pedestrians[pi].cameraPulse = 0;
+      }
+      // Purge any in-flight VFX (sparks, shockwaves, falling civilians) so nothing stale
+      // pops back into view when the player later returns to Horizon City.
+      for (let i = 0; i < MAX_PARTICLES; i++) {
+        if (!particles[i].active) continue;
+        particles[i].active = false;
+        dummy.position.set(0, -500, 0);
+        dummy.scale.setScalar(0.001);
+        dummy.updateMatrix();
+        pInst.setMatrixAt(i, dummy.matrix);
+      }
+      pInst.instanceMatrix.needsUpdate = true;
+      for (let i = 0; i < shockwaves.length; i++) {
+        shockwaves[i].mesh.visible = false;
+        (shockwaves[i].mesh.material as THREE.MeshBasicMaterial).opacity = 0;
+      }
+      for (let i = 0; i < fallingCivilians.length; i++) {
+        if (!fallingCivilians[i].active) continue;
+        fallingCivilians[i].active = false;
+        fallingCivilians[i].ped.group.visible = false;
+      }
+      activePowerEvent.active = false;
+      panickedCount = 0;
+    } else {
+      crowdGroupFormCooldown = 1.6;
+    }
+  };
+
   let livingWorldFrameTick = 0;
   const _lwCullSphere = new THREE.Sphere();
   const _lwCullCenter = new THREE.Vector3();
@@ -1741,6 +2147,13 @@ export function createLivingWorld(
     while (pendingExplosions.length > 0) {
       const ex = pendingExplosions.shift()!;
       onVehicleExplode?.(ex.x, ex.y, ex.z, ex.color);
+    }
+
+    // Earth-gate: in space / on an alien planet the city living world must never simulate,
+    // respawn or emit any ambient pedestrian, vehicle or crowd group.
+    if (!earthActive) {
+      panickedCount = 0;
+      return;
     }
 
     // 1. Update Traffic Vehicles (GTA 4s Burning Fuse, Spatial-Gated Physics & 2-Tier Sodium Frustum/Distance LOD!)
@@ -1868,7 +2281,7 @@ export function createLivingWorld(
         }
         if (v.destroyed) {
           v.despawnTimer -= dt;
-          if (v.despawnTimer <= 0) {
+          if (v.despawnTimer <= 0 && earthActive) {
             respawnVehicleClean(v);
           }
         }
@@ -2144,6 +2557,8 @@ export function createLivingWorld(
     const PED_HD_SQ = 24 * 24;
     const PED_LOD_SQ = 82 * 82;
     let fleeingNow = 0;
+    // Starstruck crowd clusters: form occasionally, stagger flashes, panic at higher stars.
+    updateCrowdGroups(dt, playerX, playerZ, notoriety);
     for (let pi = 0; pi < pedestrians.length; pi++) {
       const p = pedestrians[pi];
       if (p.consumed) {
@@ -2161,7 +2576,7 @@ export function createLivingWorld(
         pedLodHeadInst.setMatrixAt(pi, zeroMat);
         if (p.deadTimer > 0) {
           p.deadTimer = Math.max(0, p.deadTimer - dt);
-          if (p.deadTimer <= 0) {
+          if (p.deadTimer <= 0 && earthActive) {
             p.aiState = 'stroll';
             p.x = p.spawnX;
             p.z = p.spawnZ;
@@ -2234,7 +2649,7 @@ export function createLivingWorld(
         p.statusMarker.visible = false;
         p.phoneMesh.visible = false;
         p.umbrella.visible = false;
-        if (p.deadTimer <= 0) {
+        if (p.deadTimer <= 0 && earthActive) {
           p.aiState = 'stroll';
           p.x = p.spawnX;
           p.z = p.spawnZ;
@@ -2299,7 +2714,48 @@ export function createLivingWorld(
       }
       if (ai.state === 'panic_flee' || ai.state === 'snitch_call') fleeingNow++;
 
-      const spd = p.baseSpeed * ai.speedMult;
+      // --- Crowd group behaviour: 0-star photo crews & hailers gather as loose clusters ---
+      p.cameraPulse = Math.max(0, p.cameraPulse - dt);
+      let spd = p.baseSpeed * ai.speedMult;
+      let groupPhoto = false;
+      let groupHail = false;
+      if (p.groupId >= 0) {
+        const g = crowdGroups[p.groupId];
+        if (!g.active) {
+          p.groupId = -1;
+        } else if (
+          p.fleeTimer > 0 ||
+          ai.state === 'panic_flee' ||
+          ai.state === 'snitch_call' ||
+          ai.state === 'dead' ||
+          ai.state === 'knockdown'
+        ) {
+          // Cel's notoriety rose or a shockwave spooked them: the whole cluster panics.
+          panicCrowdGroup(g, Math.max(p.fleeTimer, 6.5));
+        } else if (g.activity === 'photo' || g.activity === 'hail') {
+          const slot = p.groupSlot >= 0 && p.groupSlot < MAX_GROUP_MEMBERS ? p.groupSlot : 0;
+          const tx = g.anchorX + g.slotX[slot];
+          const tz = g.anchorZ + g.slotZ[slot];
+          const tdx = tx - p.x;
+          const tdz = tz - p.z;
+          groupPhoto = g.activity === 'photo';
+          groupHail = !groupPhoto;
+          if (tdx * tdx + tdz * tdz > 0.6) {
+            // Drift into the loose huddle around the group anchor.
+            p.yaw = Math.atan2(tdx, tdz);
+            spd = Math.min(2.1, p.baseSpeed * 0.85);
+          } else {
+            // Framed up: stop and face Cel for the photo / fan moment.
+            p.yaw = Math.atan2(playerX - p.x, playerZ - p.z);
+            spd = 0;
+          }
+        } else if (g.activity === 'walk' && ai.state === 'stroll') {
+          // Loose cohesion: drift back toward the leader when the group stretches out.
+          const cdx = g.anchorX - p.x;
+          const cdz = g.anchorZ - p.z;
+          if (cdx * cdx + cdz * cdz > 49) p.yaw = Math.atan2(cdx, cdz);
+        }
+      }
       if (spd > 0.01) {
         const nextX = p.x + Math.sin(p.yaw) * spd * dt;
         const nextZ = p.z + Math.cos(p.yaw) * spd * dt;
@@ -2331,18 +2787,19 @@ export function createLivingWorld(
       p.group.rotation.set(0, p.yaw, 0);
 
       // Contextual indicator & phone visibility
-      p.phoneMesh.visible = ai.state === 'snitch_call';
-      const showMarker = ai.state === 'panic_flee' || ai.state === 'snitch_call' || ai.state === 'cheer';
+      p.phoneMesh.visible = ai.state === 'snitch_call' || groupPhoto;
+      const showMarker =
+        !groupPhoto && (ai.state === 'panic_flee' || ai.state === 'snitch_call' || ai.state === 'cheer' || groupHail);
       p.statusMarker.visible = showMarker;
       if (showMarker) {
         const mMat = p.statusMarker.material as THREE.MeshBasicMaterial;
         mMat.color.setHex(
-          ai.state === 'cheer' ? 0x34d399 : ai.state === 'snitch_call' ? 0x38bdf8 : 0xff4d6d,
+          ai.state === 'cheer' || groupHail ? 0x34d399 : ai.state === 'snitch_call' ? 0x38bdf8 : 0xff4d6d,
         );
         p.statusMarker.rotation.y = elapsed * (ai.state === 'snitch_call' ? 10 : 5);
         p.statusMarker.position.y = 2.06 + Math.sin(elapsed * 12 + p.walkPhase) * 0.08;
       }
-      if (ai.state === 'panic_flee' || ai.state === 'snitch_call') {
+      if (ai.state === 'panic_flee' || ai.state === 'snitch_call' || groupPhoto) {
         p.umbrella.visible = false;
       }
 
@@ -2362,7 +2819,21 @@ export function createLivingWorld(
         p.leftArm.rotation.x = -0.55;
         p.leftArm.rotation.z = -0.15;
         p.headGroup.rotation.y = Math.sin(elapsed * 4) * 0.22;
-      } else if (ai.state === 'cheer') {
+      } else if (groupPhoto && spd < 0.05) {
+        // 0-Star Photographers: both hands up framing a smartphone shot of Cel (+ shutter recoil!)
+        const recoil = p.cameraPulse * 3.6;
+        p.torsoGroup.position.y = 0.84 + Math.sin(elapsed * 6.2 + p.walkPhase) * 0.012;
+        p.torsoGroup.rotation.x = -0.07 - recoil * 0.06;
+        p.leftLeg.rotation.x = 0.06;
+        p.rightLeg.rotation.x = -0.06;
+        p.leftKnee.rotation.x = 0.1;
+        p.rightKnee.rotation.x = 0.1;
+        p.leftArm.rotation.x = -1.68 + recoil * 0.22;
+        p.rightArm.rotation.x = -1.68 - recoil * 0.22;
+        p.leftArm.rotation.z = -0.42;
+        p.rightArm.rotation.z = 0.42;
+        p.headGroup.rotation.y = Math.sin(elapsed * 2.4 + p.walkPhase) * 0.06;
+      } else if ((ai.state === 'cheer' || groupHail) && spd < 0.05) {
         // 0-Star Fans: joyfully waving both arms overhead & bouncing!
         const bounce = Math.abs(Math.sin(elapsed * 7.5 + p.walkPhase));
         p.torsoGroup.position.y = 0.84 + bounce * 0.07;
@@ -2454,6 +2925,23 @@ export function createLivingWorld(
     }
     if (anyDirty) pInst.instanceMatrix.needsUpdate = true;
 
+    // 4B. Fade the pooled camera flashes from starstruck 0-star photo crowds
+    for (let fi = 0; fi < FLASH_POOL_SIZE; fi++) {
+      const flash = cameraFlashes[fi];
+      if (!flash.active) continue;
+      flash.age += dt;
+      const fu = flash.age / flash.life;
+      if (fu >= 1) {
+        flash.active = false;
+        flash.sprite.visible = false;
+        flash.mat.opacity = 0;
+        continue;
+      }
+      flash.mat.opacity = (1 - fu) * (1 - fu);
+      const fScale = flash.baseScale * (0.6 + fu * 1.25);
+      flash.sprite.scale.set(fScale, fScale, fScale);
+    }
+
     // 5B. Update Falling Civilians ejected from collapsing buildings!
     for (let i = 0; i < fallingCivilians.length; i++) {
       const fc = fallingCivilians[i];
@@ -2518,6 +3006,7 @@ export function createLivingWorld(
     vehicles,
     helicopters,
     pedestrians,
+    crowdGroups,
     get panickedCount() {
       return panickedCount;
     },
@@ -2534,7 +3023,8 @@ export function createLivingWorld(
     },
     setCrowdDensity: (density: number) => {
       crowdDensity = Math.max(0.35, Math.min(1.0, density));
-      const pedLimit = Math.max(12, Math.round(pedestrians.length * crowdDensity));
+      activePedLimit = Math.max(12, Math.round(pedestrians.length * crowdDensity));
+      const pedLimit = activePedLimit;
       for (let i = 0; i < pedestrians.length; i++) {
         const active = i < pedLimit;
         if (!active && !pedestrians[i].consumed) {
@@ -2550,12 +3040,16 @@ export function createLivingWorld(
     },
     spawnPoliceInterceptor,
     clearProps,
+    setEarthOnlyMode,
+    isEarthOnlyMode: () => earthActive,
     update,
     dispose: () => {
       scene.remove(root);
       pGeo.dispose();
       pMat.dispose();
       shockGeo.dispose();
+      for (let fi = 0; fi < cameraFlashes.length; fi++) cameraFlashes[fi].mat.dispose();
+      cameraFlashTex.dispose();
     },
   };
 }

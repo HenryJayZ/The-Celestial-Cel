@@ -731,6 +731,13 @@ test('HENRYJAYZ rolling cheat code detector and progressive cosmic flight speed 
   assert.ok(CELESTIAL_FORM_STATS.dark.hpBonus > CELESTIAL_FORM_STATS.shadow.hpBonus);
   assert.ok(CELESTIAL_FORM_STATS.shadow.flightMult > CELESTIAL_FORM_STATS.base.flightMult);
   assert.ok(CELESTIAL_FORM_STATS.dark.flightMult > CELESTIAL_FORM_STATS.shadow.flightMult);
+  // The Celestial Cel is the earned final identity: stronger than Dark, but a
+  // deliberate choice that can always be cycled back to base Cel.
+  assert.ok(CELESTIAL_FORM_STATS.celestial.damageMult > CELESTIAL_FORM_STATS.dark.damageMult);
+  assert.ok(CELESTIAL_FORM_STATS.celestial.hpBonus > CELESTIAL_FORM_STATS.dark.hpBonus);
+  assert.ok(CELESTIAL_FORM_STATS.celestial.flightMult > CELESTIAL_FORM_STATS.dark.flightMult);
+  assert.equal(CELESTIAL_FORM_STATS.celestial.powersUnlocked, true);
+  assert.equal(CELESTIAL_FORM_STATS.base.powersUnlocked, false);
 
   // Progressive atmospheric flight ramps speed strictly monotonically over hold time
   const f0 = computeProgressiveFlightSpeed({ holdSec: 0, sprinting: false, isDarkCel: false, inSpace: false, thrustLevel: 0 });
@@ -1196,7 +1203,9 @@ test('Warp keybind, Destruction Physics OFF default, declutterSpaceLabels, Space
 
 test('GTA 6 Dynamic Auto-Hide HUD defaults, Always-Show pin persistence, and contextual wake visibility', () => {
   const def = createDefaultSave();
-  assert.equal(def.autoHideHud, true);
+  // Desktop keeps a permanent HUD by default; mobile opts into auto-hide.
+  assert.equal(def.autoHideHud, false);
+  assert.equal(def.autoHideHudPcMigration, false);
   assert.deepEqual(def.hudAlwaysShow, DEFAULT_HUD_ALWAYS_SHOW);
   assert.equal(HUD_WIDGET_IDS.length, 9);
 
@@ -1681,7 +1690,7 @@ test('Endgame: Reality power, Being HP scaling, white-hole forge, ascension labe
   assert.equal(computeBeingMaxHp('insane') / computeBeingMaxHp('normal'), 10);
 
   // Reality is the largest single hit, while laser/super-beam ticks stay small.
-  assert.equal(computeBeingHitDamage('reality'), 40);
+  assert.equal(computeBeingHitDamage('reality'), 20);
   assert.ok(computeBeingHitDamage('super_laser') > computeBeingHitDamage('laser'));
   assert.ok(computeBeingHitDamage('reality') > computeBeingHitDamage('smash'));
 
@@ -1696,12 +1705,12 @@ test('Endgame: Reality power, Being HP scaling, white-hole forge, ascension labe
 
   // Post-ascension speed label must advertise the impossible velocity.
   const ascended = formatAscendedSpeedLabel(48000, true);
-  assert.ok(ascended.includes('googolplex'));
+  assert.ok(ascended.includes('e+') || ascended.includes('E'));
   const normal = formatAscendedSpeedLabel(48000, false);
-  assert.ok(!normal.includes('googolplex'));
+  assert.ok(!normal.toLowerCase().includes('googolplex'));
 
-  // Reality banner carries the googolplex-factorial name.
-  assert.ok(REALITY_POWER_LABEL.includes('10^10^100'));
+  // Reality banner uses the clean GOOGOLPLEX name (no factorial spam).
+  assert.ok(REALITY_POWER_LABEL.includes('1E100'));
   assert.ok(formatRealityResult(37).includes('37'));
 
   // Total Creation wheel cycles through all four god actions.

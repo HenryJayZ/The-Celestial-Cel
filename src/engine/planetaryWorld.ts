@@ -6,6 +6,40 @@ import { CosmicBody } from './cosmicSandbox';
 
 export type PlanetaryRainKind = 'diamond' | 'acid' | 'ash' | 'methane' | 'snow' | 'dust' | 'none';
 
+/** Surface identity of a world. Every ground ramp is derived from one of these. */
+export type PlanetaryBiome =
+  | 'orange_desert'
+  | 'crimson'
+  | 'verdant'
+  | 'icy'
+  | 'toxic'
+  | 'violet'
+  | 'ashen'
+  | 'oceanic';
+
+/** 'surface' = landable ground world, 'gas' = bottomless cloud interior. */
+export type PlanetaryInteriorMode = 'surface' | 'gas';
+
+/**
+ * Deterministic per-body variation knobs. Derived from a hash of the body id so a
+ * planet looks identical across visits but nothing repeats between worlds.
+ */
+export interface PlanetaryVariantConfig {
+  biome: PlanetaryBiome;
+  seed: number;
+  skyVariant: number;
+  fogDensity: number;
+  rockShape: number;
+  rockDensity: number;
+  vegetationDensity: number;
+  crystalDensity: number;
+  auroraIntensity: number;
+  ravineDepth: number;
+  ravineFrequency: number;
+  caveDensity: number;
+  windStrength: number;
+}
+
 export interface PlanetarySurfaceSpec {
   bodyId: string;
   name: string;
@@ -29,6 +63,29 @@ export interface PlanetarySurfaceSpec {
   hasAtmosphere: boolean;
   daylightFactor?: number;
   optics: PlanetaryOpticsSpec;
+  /** Which flavour of planetary window this world opens. */
+  mode: PlanetaryInteriorMode;
+  /** Stable per-body look (biome, fog, rocks, flora, aurora, ravines, caves). */
+  variant: PlanetaryVariantConfig;
+  /** Palette-derived tints so cliffs/shadows never inherit a shared blue default. */
+  cliffTint: number;
+  shadowTint: number;
+  crystalColor: number;
+  floraColor: number;
+  /** Optional world-space spawn height for the planetary window. */
+  entrySpawnY?: number;
+  /** Gas interiors: blinding plasma core, soft boundary, ring-in-the-sky. */
+  coreCenterY: number;
+  coreRadius: number;
+  coreBoundaryRadius: number;
+  coreColor: number;
+  coreAccentColor: number;
+  gasWindStrength: number;
+  ringInside: boolean;
+  ringInnerRadius: number;
+  ringOuterRadius: number;
+  ringTilt: number;
+  ringColor: number;
 }
 
 interface PlanetaryChunk {
@@ -116,6 +173,197 @@ function ridgedFbm(x: number, z: number, seed: number): number {
 function smoothstep01(edge0: number, edge1: number, x: number): number {
   const t = Math.max(0, Math.min(1, (x - edge0) / Math.max(1e-5, edge1 - edge0)));
   return t * t * (3 - 2 * t);
+}
+
+/** Stable pseudo-random stream derived from a body id hash (never Math.random). */
+function varietyHash(seed: number, salt: number): number {
+  return hash2((seed >>> 5) % 100003, salt, 6151);
+}
+
+export interface PlanetaryBiomePalette {
+  groundLow: number;
+  groundMid: number;
+  groundPeak: number;
+  cliffTint: number;
+  shadowTint: number;
+  hemiGround: number;
+  floraColor: number;
+  crystalColor: number;
+  flora: number;
+  crystal: number;
+  aurora: number;
+  ravine: number;
+  cave: number;
+}
+
+/**
+ * Hand-authored biome palettes. Every landable world ramps its ground, cliffs,
+ * crevice shadows, flora and crystal glow from exactly one of these — so a warm
+ * orange world can never inherit a cold blue ground ramp again.
+ */
+const BIOME_PALETTES: Record<PlanetaryBiome, PlanetaryBiomePalette> = {
+  orange_desert: {
+    groundLow: 0x4a1e08,
+    groundMid: 0xd2691e,
+    groundPeak: 0xf7dca4,
+    cliffTint: 0x351405,
+    shadowTint: 0x1c0a03,
+    hemiGround: 0x2a1104,
+    floraColor: 0x8f9a3c,
+    crystalColor: 0xffb347,
+    flora: 0.05,
+    crystal: 0.22,
+    aurora: 0.18,
+    ravine: 52,
+    cave: 0.55,
+  },
+  crimson: {
+    groundLow: 0x33060b,
+    groundMid: 0xa32032,
+    groundPeak: 0xffb3b8,
+    cliffTint: 0x260408,
+    shadowTint: 0x120309,
+    hemiGround: 0x1d040a,
+    floraColor: 0x6b2130,
+    crystalColor: 0xff5470,
+    flora: 0.06,
+    crystal: 0.3,
+    aurora: 0.42,
+    ravine: 64,
+    cave: 0.6,
+  },
+  verdant: {
+    groundLow: 0x123a1c,
+    groundMid: 0x3f8f4a,
+    groundPeak: 0xd8f5b0,
+    cliffTint: 0x0c2a14,
+    shadowTint: 0x05120a,
+    hemiGround: 0x0b2412,
+    floraColor: 0x2fbf6a,
+    crystalColor: 0x9bf6d0,
+    flora: 0.85,
+    crystal: 0.18,
+    aurora: 0.6,
+    ravine: 38,
+    cave: 0.5,
+  },
+  icy: {
+    groundLow: 0x1a3a4d,
+    groundMid: 0x76b0c4,
+    groundPeak: 0xf4fbff,
+    cliffTint: 0x11263a,
+    shadowTint: 0x081524,
+    hemiGround: 0x0f2434,
+    floraColor: 0x9fd8e8,
+    crystalColor: 0xbfe9ff,
+    flora: 0.12,
+    crystal: 0.5,
+    aurora: 0.85,
+    ravine: 46,
+    cave: 0.6,
+  },
+  toxic: {
+    groundLow: 0x15290a,
+    groundMid: 0x76a81c,
+    groundPeak: 0xd8f56a,
+    cliffTint: 0x0d1f04,
+    shadowTint: 0x061003,
+    hemiGround: 0x0b1a05,
+    floraColor: 0x9ef01a,
+    crystalColor: 0xc7f75a,
+    flora: 0.62,
+    crystal: 0.36,
+    aurora: 0.52,
+    ravine: 58,
+    cave: 0.62,
+  },
+  violet: {
+    groundLow: 0x241040,
+    groundMid: 0x7c3aed,
+    groundPeak: 0xe9d5ff,
+    cliffTint: 0x180a2c,
+    shadowTint: 0x0a0518,
+    hemiGround: 0x160a26,
+    floraColor: 0xc084fc,
+    crystalColor: 0xe879f9,
+    flora: 0.3,
+    crystal: 0.76,
+    aurora: 0.72,
+    ravine: 54,
+    cave: 0.66,
+  },
+  ashen: {
+    groundLow: 0x2a2622,
+    groundMid: 0x78716c,
+    groundPeak: 0xe7e2d8,
+    cliffTint: 0x1c1917,
+    shadowTint: 0x0b0a09,
+    hemiGround: 0x1a1815,
+    floraColor: 0x8c8266,
+    crystalColor: 0xffd28a,
+    flora: 0.04,
+    crystal: 0.2,
+    aurora: 0.25,
+    ravine: 44,
+    cave: 0.6,
+  },
+  oceanic: {
+    groundLow: 0x0a2a3c,
+    groundMid: 0x2e7f96,
+    groundPeak: 0xd9f4ff,
+    cliffTint: 0x071f2c,
+    shadowTint: 0x04121a,
+    hemiGround: 0x08222f,
+    floraColor: 0x35c6a8,
+    crystalColor: 0x7dd3fc,
+    flora: 0.4,
+    crystal: 0.34,
+    aurora: 0.66,
+    ravine: 34,
+    cave: 0.5,
+  },
+};
+
+/** Authored solar-system identities (the rest of the galaxy is hue-derived). */
+const BIOME_BY_BODY: Record<string, PlanetaryBiome> = {
+  earth: 'verdant',
+  mercury: 'ashen',
+  moon: 'ashen',
+  phobos: 'ashen',
+  venus: 'orange_desert',
+  mars: 'orange_desert',
+  jupiter: 'orange_desert',
+  io: 'toxic',
+  europa: 'icy',
+  saturn: 'ashen',
+  titan: 'orange_desert',
+  uranus: 'icy',
+  neptune: 'oceanic',
+  triton: 'icy',
+  pluto: 'ashen',
+  valkyrie: 'verdant',
+  pyros: 'crimson',
+  cryo_prime: 'icy',
+  kestrel: 'violet',
+  elysium_9: 'violet',
+};
+
+/**
+ * Biomes for procedurally generated bodies come from their own body colour, so
+ * an orange exoplanet reads as an orange desert instead of a blue-grey moon.
+ */
+export function pickPlanetaryBiome(color: THREE.Color): PlanetaryBiome {
+  const hsl = { h: 0, s: 0, l: 0 };
+  color.getHSL(hsl);
+  const hue = hsl.h * 360;
+  if (hsl.s < 0.16) return hsl.l < 0.42 ? 'ashen' : 'icy';
+  if (hue < 22 || hue >= 330) return 'crimson';
+  if (hue < 56) return hsl.l > 0.66 ? 'orange_desert' : 'orange_desert';
+  if (hue < 96) return hsl.l > 0.5 ? 'toxic' : 'orange_desert';
+  if (hue < 165) return 'verdant';
+  if (hue < 212) return hsl.l > 0.55 ? 'oceanic' : 'oceanic';
+  if (hue < 268) return hsl.l > 0.5 ? 'icy' : 'oceanic';
+  return 'violet';
 }
 
 function createWindMistTexture(): THREE.CanvasTexture {
@@ -524,56 +772,168 @@ function buildPlanetarySpec(body: CosmicBody): PlanetarySurfaceSpec {
 
   const preset = base[id] ?? {};
   const col = body.baseColor ? body.baseColor.clone() : new THREE.Color(0x64748b);
-  const lowFallback = col.clone().multiplyScalar(0.36).getHex();
-  const midFallback = col.getHex();
-  const peakFallback = col.clone().lerp(new THREE.Color(0xffffff), 0.62).getHex();
-  const rainKind = preset.rainKind ?? (body.kind === 'gas' ? 'diamond' : 'dust');
+  const vSeed = hashStr(body.id);
+  const vr = (salt: number) => varietyHash(vSeed, salt);
+  const biome = BIOME_BY_BODY[id] ?? pickPlanetaryBiome(col);
+  const palette = BIOME_PALETTES[biome];
+  const isGas = body.kind === 'gas';
+
+  // Per-body deterministic variation: a world keeps its authored look between
+  // visits while neighbouring worlds diverge in sky, fog, rock silhouettes,
+  // flora/crystal density, aurora strength and how deep their ravines cut.
+  const variant: PlanetaryVariantConfig = {
+    biome,
+    seed: vSeed,
+    skyVariant: vr(1),
+    fogDensity: THREE.MathUtils.clamp(
+      (preset.fogDensity ?? 0.00105) * (0.62 + vr(2) * 0.92),
+      0.00012,
+      0.0042,
+    ),
+    rockShape: vr(3),
+    rockDensity: 0.52 + vr(4) * 0.95,
+    vegetationDensity: THREE.MathUtils.clamp(palette.flora * (0.35 + vr(5) * 1.55), 0, 1.4),
+    crystalDensity: THREE.MathUtils.clamp(palette.crystal * (0.35 + vr(6) * 1.6), 0, 1.5),
+    auroraIntensity: THREE.MathUtils.clamp(palette.aurora * (0.42 + vr(7) * 1.35), 0, 1),
+    ravineDepth: THREE.MathUtils.clamp(palette.ravine * (0.6 + vr(8) * 1.0), 0, 130),
+    ravineFrequency: 0.72 + vr(9) * 0.9,
+    caveDensity: THREE.MathUtils.clamp(palette.cave * (0.45 + vr(10) * 1.2), 0, 0.95),
+    windStrength: THREE.MathUtils.clamp((isGas ? 2.1 : 1.0) * (0.55 + vr(11) * 1.15), 0.2, 3.2),
+  };
+
+  /** Hue/saturation/lightness drift that keeps the authored identity intact. */
+  const jitterColor = (hex: number, hueSpread: number, lightSpread: number, salt: number): number => {
+    const c = new THREE.Color(hex);
+    const hsl = { h: 0, s: 0, l: 0 };
+    c.getHSL(hsl);
+    hsl.h = (hsl.h + (vr(salt) - 0.5) * hueSpread + 1) % 1;
+    hsl.s = THREE.MathUtils.clamp(hsl.s * (0.84 + vr(salt + 1) * 0.3), 0, 1);
+    hsl.l = THREE.MathUtils.clamp(hsl.l + (vr(salt + 2) - 0.5) * lightSpread, 0.012, 0.95);
+    c.setHSL(hsl.h, hsl.s, hsl.l);
+    return c.getHex();
+  };
+
+  // Ground ramps ALWAYS come from this world's own palette (biome / authored
+  // surface), never from a shared fallback colour.
+  const groundLow = preset.groundLow ?? palette.groundLow;
+  const groundMid = preset.groundMid ?? palette.groundMid;
+  const groundPeak = preset.groundPeak ?? palette.groundPeak;
+  const skyTop = jitterColor(preset.skyTop ?? 0x0c192c, 0.05, 0.15, 21);
+  const skyHorizon = jitterColor(preset.skyHorizon ?? groundPeak, 0.035, 0.11, 24);
+  const skyBottom = jitterColor(preset.skyBottom ?? groundLow, 0.035, 0.12, 27);
+  const fogTint = jitterColor(preset.fogColor ?? groundLow, 0.03, 0.1, 30);
+
+  const rainKind = preset.rainKind ?? (isGas ? 'diamond' : 'dust');
   const hasAtmosphere = preset.hasAtmosphere ?? true;
-  const fallbackOptics: PlanetaryOpticsSpec = presetOptics[id] ?? {
-    fisheyeStrength: rainKind === 'acid' || rainKind === 'methane' ? 0.22 : body.kind === 'gas' ? 0.15 : hasAtmosphere ? 0.04 : 0,
-    hazeColorHex: `#${col.getHexString()}`,
-    hazeDensity: !hasAtmosphere ? 0.02 : rainKind === 'acid' || rainKind === 'methane' ? 0.28 : body.kind === 'gas' ? 0.2 : 0.1,
-    heatShimmer: rainKind === 'ash' ? 0.45 : rainKind === 'acid' ? 0.2 : body.kind === 'gas' ? 0.1 : 0,
-    chromaticAberration: body.kind === 'gas' ? 0.24 : rainKind === 'snow' ? 0.14 : hasAtmosphere ? 0.08 : 0,
+
+  const baseOptics: PlanetaryOpticsSpec = presetOptics[id] ?? {
+    fisheyeStrength:
+      rainKind === 'acid' || rainKind === 'methane' ? 0.22 : isGas ? 0.15 : hasAtmosphere ? 0.04 : 0,
+    hazeColorHex: `#${new THREE.Color(groundMid).getHexString()}`,
+    hazeDensity: !hasAtmosphere ? 0.02 : rainKind === 'acid' || rainKind === 'methane' ? 0.28 : isGas ? 0.2 : 0.1,
+    heatShimmer: rainKind === 'ash' ? 0.45 : rainKind === 'acid' ? 0.2 : isGas ? 0.1 : 0,
+    chromaticAberration: isGas ? 0.24 : rainKind === 'snow' ? 0.14 : hasAtmosphere ? 0.08 : 0,
     pulsarStrobeHz: 0,
     sunExposureBoost: 0,
   };
+  // Copy so per-world gas tuning can never mutate the shared preset table.
+  const optics: PlanetaryOpticsSpec = { ...baseOptics };
+  if (isGas) {
+    optics.heatShimmer = 0.72 + vr(41) * 0.2;
+    optics.chromaticAberration = 0.26 + vr(42) * 0.12;
+    optics.hazeDensity = 0.26 + vr(43) * 0.08;
+    optics.fisheyeStrength = 0.18 + vr(44) * 0.08;
+    optics.sunExposureBoost = 0.12;
+  }
+
+  // Gas interiors are a separate presentation scale from the surface radius;
+  // a 900-unit plasma core + 9.2x halo is what makes the descent read as
+  // "blinding core" instead of a distant dot.
+  const coreRadius = 900;
+  const coreCenterY = 0;
+  const ringInside = Boolean(body.ringMesh);
+  const ringOuterRadius = coreRadius * (6.4 + vr(45) * 1.6);
+  const coreColor = new THREE.Color(skyHorizon).lerp(new THREE.Color(0xfff6e2), 0.5).getHex();
+  const coreAccentColor = new THREE.Color(palette.crystalColor)
+    .lerp(new THREE.Color(skyHorizon), 0.45)
+    .getHex();
 
   return {
     bodyId: body.id,
     name: body.name,
     subtitle: body.subtitle,
-    gravityFactor: preset.gravityFactor ?? (body.kind === 'gas' ? 1.15 : 0.72),
-    skyTop: preset.skyTop ?? 0x0c192c,
-    skyHorizon: preset.skyHorizon ?? midFallback,
-    skyBottom: preset.skyBottom ?? lowFallback,
-    fogColor: preset.fogColor ?? lowFallback,
-    fogDensity: preset.fogDensity ?? 0.00105,
+    gravityFactor: preset.gravityFactor ?? (isGas ? 1.15 : 0.72),
+    skyTop,
+    skyHorizon,
+    skyBottom,
+    fogColor: fogTint,
+    fogDensity: variant.fogDensity,
     sunColor: preset.sunColor ?? 0xfff5e0,
-    sunIntensity: preset.sunIntensity ?? 1.75,
-    hemiSky: preset.hemiSky ?? peakFallback,
-    hemiGround: preset.hemiGround ?? lowFallback,
-    groundLow: preset.groundLow ?? lowFallback,
-    groundMid: preset.groundMid ?? midFallback,
-    groundPeak: preset.groundPeak ?? peakFallback,
-    mountainScale: preset.mountainScale ?? 145,
-    craterStrength: preset.craterStrength ?? (body.kind === 'gas' ? 0 : 0.55),
+    sunIntensity: (preset.sunIntensity ?? 1.75) * (0.9 + vr(53) * 0.22),
+    hemiSky: jitterColor(preset.hemiSky ?? groundPeak, 0.03, 0.12, 56),
+    hemiGround: preset.hemiGround ?? palette.hemiGround,
+    groundLow,
+    groundMid,
+    groundPeak,
+    mountainScale: (preset.mountainScale ?? 145) * (0.84 + vr(51) * 0.4),
+    craterStrength: preset.craterStrength ?? (isGas ? 0 : 0.55),
     rainKind,
     hasAtmosphere,
-    optics: fallbackOptics,
+    optics,
+    mode: isGas ? 'gas' : 'surface',
+    variant,
+    cliffTint: palette.cliffTint,
+    shadowTint: palette.shadowTint,
+    crystalColor: palette.crystalColor,
+    floraColor: palette.floraColor,
+    entrySpawnY: isGas ? coreCenterY + coreRadius * 3 : undefined,
+    coreCenterY,
+    coreRadius,
+    coreBoundaryRadius: coreRadius * 1.42,
+    coreColor,
+    coreAccentColor,
+    gasWindStrength: variant.windStrength,
+    ringInside,
+    ringInnerRadius: ringOuterRadius * 0.62,
+    ringOuterRadius,
+    ringTilt: 0.2 + vr(46) * 0.5,
+    ringColor: new THREE.Color(coreColor).lerp(new THREE.Color(0xffffff), 0.25).getHex(),
   };
 }
 
-function createCurvedBladeSpireGeometry(): THREE.BufferGeometry {
+function createCurvedBladeSpireGeometry(shape = 0): THREE.BufferGeometry {
   // Jagged multi-faceted geological boulder/crag outcrop (grounded silhouette, never thin cones)
   const geo = new THREE.DodecahedronGeometry(2.1, 0);
   const pos = geo.attributes.position as THREE.BufferAttribute;
+  const shearK = 0.3 + shape * 0.24;
+  const xK = 1.05 + shape * 0.16;
+  const yK = 0.74 + shape * 0.14;
+  const zK = 0.88 + shape * 0.13;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
     const y = pos.getY(i);
     const z = pos.getZ(i);
-    const shear = Math.max(0, y + 1.2) * 0.42;
-    pos.setXYZ(i, x * 1.15 + shear, y * 0.82 + 0.9, z * 0.92);
+    const shear = Math.max(0, y + 1.2) * shearK;
+    pos.setXYZ(i, x * xK + shear, y * yK + 0.9, z * zK);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Three distinct boulder silhouettes so rock language differs per world. */
+function createRockGeometry(shape = 0): THREE.BufferGeometry {
+  const geo =
+    shape < 0.34
+      ? new THREE.DodecahedronGeometry(1.45, 0)
+      : shape < 0.68
+        ? new THREE.IcosahedronGeometry(1.5, 0)
+        : new THREE.OctahedronGeometry(1.62, 0);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const squash = 0.58 + shape * 0.18;
+  const spread = 1.1 + shape * 0.22;
+  for (let i = 0; i < pos.count; i++) {
+    const wobble = 1 + Math.sin(i * 2.71 + shape * 9.3) * 0.13;
+    pos.setXYZ(i, pos.getX(i) * spread * wobble, pos.getY(i) * squash, pos.getZ(i) * spread);
   }
   geo.computeVertexNormals();
   return geo;
@@ -610,8 +970,14 @@ export function createPlanetaryWorld(scene: THREE.Scene, isSoftwareGl: boolean):
   let gridRadius = Math.max(4, computeChunkGridRadius(960));
 
   const chunks = new Map<string, PlanetaryChunk>();
-  const spireGeo = createCurvedBladeSpireGeometry();
-  const rockGeo = new THREE.DodecahedronGeometry(1.45, 0);
+  const spireGeoVariants = [
+    createCurvedBladeSpireGeometry(0),
+    createCurvedBladeSpireGeometry(1),
+    createCurvedBladeSpireGeometry(2),
+  ];
+  const rockGeoVariants = [createRockGeometry(0.2), createRockGeometry(0.52), createRockGeometry(0.84)];
+  let spireGeo = spireGeoVariants[0];
+  let rockGeo = rockGeoVariants[0];
   const propMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     roughness: 0.78,
@@ -627,6 +993,46 @@ export function createPlanetaryWorld(scene: THREE.Scene, isSoftwareGl: boolean):
       flatShading: false,
     }),
   );
+
+  // Cave / crystal / flora resources shared by every streamed chunk.
+  const caveArchGeo = new THREE.TorusGeometry(1, 0.34, 6, 16, Math.PI);
+  const caveShellGeo = new THREE.CircleGeometry(1, 18);
+  const caveRockMat = new THREE.MeshStandardMaterial({
+    color: 0x0d0f16,
+    roughness: 0.94,
+    metalness: 0.04,
+    flatShading: true,
+    side: THREE.DoubleSide,
+  });
+  const caveMouthMat = new THREE.MeshBasicMaterial({
+    color: 0x02030a,
+    transparent: true,
+    opacity: 0.97,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const cavePoolGeo = new THREE.CircleGeometry(1, 20);
+  cavePoolGeo.rotateX(-Math.PI / 2);
+  const cavePoolMat = new THREE.MeshBasicMaterial({
+    color: 0xff7a22,
+    transparent: true,
+    opacity: 0.78,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const crystalGeo = new THREE.OctahedronGeometry(1, 0);
+  const crystalMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.95 });
+  const floraGeo = new THREE.ConeGeometry(1, 2.2, 5);
+  const floraMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.86,
+    metalness: 0,
+    flatShading: true,
+  });
+  const cCrystal = new THREE.Color(0xb7f05a);
+  const cFlora = new THREE.Color(0x3fbf6a);
+  const cCaveGlow = new THREE.Color(0xff7a22);
 
   // =========================================================================
   // 1. PLANETARY SKY DIORAMA: HIGH ZENITH STARFIELD + ECLIPSED BLACK HOLE CORONA
@@ -945,6 +1351,351 @@ export function createPlanetaryWorld(scene: THREE.Scene, isSoftwareGl: boolean):
     precipOffsets[i * 4 + 3] = 18 + Math.random() * 20;
   }
 
+  // =========================================================================
+  // 2b. GAS GIANT INTERIOR: BLINDING PLASMA CORE, HEAVY WIND BANDS, INNER RING
+  // =========================================================================
+  const gasInteriorGroup = new THREE.Group();
+  gasInteriorGroup.visible = false;
+  root.add(gasInteriorGroup);
+
+  // Dense gas-giant sky dome: no stars, no black void. The player is *inside*
+  // the planet, so a huge back-side gradient sphere wraps the whole view.
+  const gasSkyUniforms = {
+    uTop: { value: new THREE.Color(0x3a1606) },
+    uHorizon: { value: new THREE.Color(0xff9a3c) },
+  };
+  const gasSkyMat = new THREE.ShaderMaterial({
+    uniforms: gasSkyUniforms,
+    transparent: true,
+    depthWrite: false,
+    fog: false,
+    side: THREE.BackSide,
+    vertexShader: `
+      varying vec3 vLocal;
+      void main() {
+        vLocal = position;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uTop;
+      uniform vec3 uHorizon;
+      varying vec3 vLocal;
+      void main() {
+        float h = clamp(vLocal.y * 0.5 + 0.5, 0.0, 1.0);
+        vec3 col = mix(uHorizon, uTop, smoothstep(0.18, 0.92, h));
+        gl_FragColor = vec4(col, 0.94);
+      }
+    `,
+  });
+  const gasSkyDome = new THREE.Mesh(
+    new THREE.SphereGeometry(1, isSoftwareGl ? 28 : 48, isSoftwareGl ? 20 : 32),
+    gasSkyMat,
+  );
+  gasSkyDome.frustumCulled = false;
+  gasSkyDome.renderOrder = -40;
+  gasInteriorGroup.add(gasSkyDome);
+
+  const gasCoreUniforms = {
+    uTime: { value: 0 },
+    uCoreColor: { value: new THREE.Color(0xffd9a0) },
+    uAccentColor: { value: new THREE.Color(0xff8a3d) },
+    uIntensity: { value: 1.1 },
+  };
+  const gasCoreGeo = new THREE.SphereGeometry(1, isSoftwareGl ? 26 : 44, isSoftwareGl ? 18 : 30);
+  const gasCoreMat = new THREE.ShaderMaterial({
+    uniforms: gasCoreUniforms,
+    transparent: true,
+    depthWrite: false,
+    fog: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.FrontSide,
+    vertexShader: `
+      varying vec3 vNormalW;
+      void main() {
+        vNormalW = normalize(mat3(modelMatrix) * normal);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform vec3 uCoreColor;
+      uniform vec3 uAccentColor;
+      uniform float uIntensity;
+      varying vec3 vNormalW;
+      float h31(vec3 p) {
+        p = fract(p * 0.3183099 + vec3(0.11, 0.23, 0.37));
+        p *= 17.0;
+        return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+      }
+      float vnoise(vec3 p) {
+        vec3 i = floor(p);
+        vec3 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        float n000 = h31(i);
+        float n100 = h31(i + vec3(1.0, 0.0, 0.0));
+        float n010 = h31(i + vec3(0.0, 1.0, 0.0));
+        float n110 = h31(i + vec3(1.0, 1.0, 0.0));
+        float n001 = h31(i + vec3(0.0, 0.0, 1.0));
+        float n101 = h31(i + vec3(1.0, 0.0, 1.0));
+        float n011 = h31(i + vec3(0.0, 1.0, 1.0));
+        float n111 = h31(i + vec3(1.0, 1.0, 1.0));
+        return mix(
+          mix(mix(n000, n100, f.x), mix(n010, n110, f.x), f.y),
+          mix(mix(n001, n101, f.x), mix(n011, n111, f.x), f.y),
+          f.z
+        );
+      }
+      void main() {
+        vec3 n = normalize(vNormalW);
+        float flow = vnoise(n * 5.5 + vec3(0.0, uTime * 0.22, uTime * 0.12));
+        float flow2 = vnoise(n * 12.0 - vec3(uTime * 0.16, 0.0, uTime * 0.09));
+        float plasma = flow * 0.68 + flow2 * 0.32;
+        vec3 col = mix(uAccentColor, uCoreColor, plasma);
+        col += uCoreColor * pow(plasma, 3.0) * 1.5;
+        float a = clamp(0.6 + plasma * 0.6, 0.0, 1.0) * uIntensity;
+        gl_FragColor = vec4(col * (0.9 + plasma * 0.9) * uIntensity, a);
+      }
+    `,
+  });
+  const gasCoreMesh = new THREE.Mesh(gasCoreGeo, gasCoreMat);
+  gasCoreMesh.frustumCulled = false;
+  gasCoreMesh.renderOrder = -6;
+  gasInteriorGroup.add(gasCoreMesh);
+
+  const gasHaloUniforms = {
+    uTime: { value: 0 },
+    uColor: { value: new THREE.Color(0xffcf8a) },
+    uIntensity: { value: 1 },
+  };
+  const gasHaloGeo = new THREE.PlaneGeometry(1, 1);
+  const gasHaloMat = new THREE.ShaderMaterial({
+    uniforms: gasHaloUniforms,
+    transparent: true,
+    depthWrite: false,
+    fog: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform vec3 uColor;
+      uniform float uIntensity;
+      varying vec2 vUv;
+      float h21(vec2 p) {
+        p = fract(p * vec2(127.1, 311.7));
+        p += dot(p, p + 34.5);
+        return fract(p.x * p.y);
+      }
+      float n2(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), u.x), mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), u.x), u.y);
+      }
+      void main() {
+        vec2 p = vUv * 2.0 - 1.0;
+        float r = length(p);
+        if (r > 1.0) discard;
+        float ang = atan(p.y, p.x);
+        float shaft = n2(vec2(ang * 6.0, r * 3.0 - uTime * 0.55));
+        float rays = pow(max(0.0, sin(ang * 22.0 + uTime * 0.35)), 6.0);
+        float glow = exp(-r * 4.2);
+        float inner = exp(-r * 12.0);
+        vec3 col = uColor * (glow * (0.7 + shaft * 0.8) + inner * 2.2 + rays * glow * 0.55);
+        float a = clamp(glow * 0.95 + inner * 1.2, 0.0, 1.0) * uIntensity;
+        gl_FragColor = vec4(col, a);
+      }
+    `,
+  });
+  const gasHaloMesh = new THREE.Mesh(gasHaloGeo, gasHaloMat);
+  gasHaloMesh.frustumCulled = false;
+  gasHaloMesh.renderOrder = -20;
+  gasInteriorGroup.add(gasHaloMesh);
+
+  const gasBandUniforms = {
+    uTime: { value: 0 },
+    uColorA: { value: new THREE.Color(0xffe6bd) },
+    uColorB: { value: new THREE.Color(0x5a2c0c) },
+    uOpacity: { value: 0.5 },
+    uSpeed: { value: 1 },
+  };
+  const gasBandGeo = new THREE.CylinderGeometry(1, 1, 1, isSoftwareGl ? 36 : 56, 1, true);
+  const gasBandMat = new THREE.ShaderMaterial({
+    uniforms: gasBandUniforms,
+    transparent: true,
+    depthWrite: false,
+    fog: false,
+    side: THREE.DoubleSide,
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform vec3 uColorA;
+      uniform vec3 uColorB;
+      uniform float uOpacity;
+      uniform float uSpeed;
+      varying vec2 vUv;
+      float h21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+      float n2(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), u.x), mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), u.x), u.y);
+      }
+      void main() {
+        float flow = vUv.x * 9.0 + uTime * 0.55 * uSpeed;
+        float streak = n2(vec2(flow, vUv.y * 26.0 + uTime * 0.9 * uSpeed));
+        float streak2 = n2(vec2(flow * 2.7 - uTime * 0.4 * uSpeed, vUv.y * 58.0));
+        float bands = smoothstep(0.35, 0.85, streak * 0.65 + streak2 * 0.45);
+        vec3 col = mix(uColorB, uColorA, bands);
+        float edge = smoothstep(0.0, 0.16, vUv.y) * (1.0 - smoothstep(0.84, 1.0, vUv.y));
+        float a = bands * 0.92 * edge * uOpacity;
+        if (a < 0.01) discard;
+        gl_FragColor = vec4(col, a);
+      }
+    `,
+  });
+  const GAS_BAND_COUNT = 3;
+  const gasBands: THREE.Mesh[] = [];
+  for (let i = 0; i < GAS_BAND_COUNT; i++) {
+    const band = new THREE.Mesh(gasBandGeo, gasBandMat);
+    band.frustumCulled = false;
+    band.visible = false;
+    gasInteriorGroup.add(band);
+    gasBands.push(band);
+  }
+
+  const GAS_HEAT_COUNT = isSoftwareGl ? 4 : 7;
+  const gasHeatGeo = new THREE.RingGeometry(0.82, 1, 48, 1);
+  gasHeatGeo.rotateX(-Math.PI / 2);
+  const gasHeatUniforms = {
+    uTime: { value: 0 },
+    uColor: { value: new THREE.Color(0xffd6a0) },
+    uOpacity: { value: 0.34 },
+  };
+  const gasHeatMat = new THREE.ShaderMaterial({
+    uniforms: gasHeatUniforms,
+    transparent: true,
+    depthWrite: false,
+    fog: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    vertexShader: `
+      varying vec3 vLocal;
+      void main() {
+        vLocal = position;
+        vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+        gl_Position = projectionMatrix * mvPosition;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      varying vec3 vLocal;
+      void main() {
+        float r = length(vLocal.xz);
+        if (r < 0.815 || r > 1.0) discard;
+        float band = 0.5 + 0.5 * sin(r * 108.0 - uTime * 7.0);
+        float rim = smoothstep(0.82, 0.9, r) * (1.0 - smoothstep(0.94, 1.0, r));
+        float a = rim * (0.25 + band * 0.6) * uOpacity;
+        if (a < 0.01) discard;
+        gl_FragColor = vec4(uColor * (0.8 + band * 0.6), a);
+      }
+    `,
+  });
+  const gasHeatMesh = new THREE.InstancedMesh(gasHeatGeo, gasHeatMat, GAS_HEAT_COUNT);
+  gasHeatMesh.frustumCulled = false;
+  gasHeatMesh.visible = false;
+  gasInteriorGroup.add(gasHeatMesh);
+
+  const createGasRingMaterial = (opacity: number) =>
+    new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uColor: { value: new THREE.Color(0xdfe9f5) },
+        uDeepColor: { value: new THREE.Color(0x2b3448) },
+        uOpacity: { value: opacity },
+      },
+      transparent: true,
+      depthWrite: false,
+      fog: false,
+      side: THREE.DoubleSide,
+      vertexShader: `
+        varying vec2 vLocal;
+        void main() {
+          vLocal = position.xy;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform vec3 uColor;
+        uniform vec3 uDeepColor;
+        uniform float uOpacity;
+        varying vec2 vLocal;
+        float h21(vec2 p) {
+          p = fract(p * vec2(127.1, 311.7));
+          p += dot(p, p + 34.5);
+          return fract(p.x * p.y);
+        }
+        float n2(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), u.x), mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), u.x), u.y);
+        }
+        void main() {
+          float r = length(vLocal);
+          if (r < 0.6195 || r > 1.0) discard;
+          float t = (r - 0.62) / 0.38;
+          float ang = atan(vLocal.y, vLocal.x);
+          float bands = n2(vec2(t * 26.0, ang * 2.2 + uTime * 0.03)) * 0.6
+                      + n2(vec2(t * 78.0, ang * 5.0 - uTime * 0.02)) * 0.4;
+          float gaps = smoothstep(0.36, 0.46, bands) * (1.0 - smoothstep(0.78, 0.9, bands));
+          float feathers = 0.7 + 0.3 * sin(t * 190.0 + ang * 12.0 + uTime * 0.05);
+          vec3 col = mix(uDeepColor, uColor, gaps * feathers + 0.12);
+          float edgeFade = smoothstep(0.0, 0.06, t) * (1.0 - smoothstep(0.9, 1.0, t));
+          float a = clamp(gaps * 0.9 * edgeFade + 0.06 * edgeFade, 0.0, 1.0) * uOpacity;
+          if (a < 0.01) discard;
+          gl_FragColor = vec4(col, a);
+        }
+      `,
+    });
+
+  const gasRingGeo = new THREE.RingGeometry(0.62, 1, isSoftwareGl ? 64 : 120, 4);
+  const gasRingMatA = createGasRingMaterial(0.8);
+  const gasRingMatB = createGasRingMaterial(0.42);
+  const gasRingMaterials = [gasRingMatA, gasRingMatB];
+  const gasRingMesh = new THREE.Mesh(gasRingGeo, gasRingMatA);
+  gasRingMesh.frustumCulled = false;
+  gasRingMesh.renderOrder = -12;
+  gasRingMesh.visible = false;
+  gasInteriorGroup.add(gasRingMesh);
+  const gasRingDomeMesh = new THREE.Mesh(gasRingGeo, gasRingMatB);
+  gasRingDomeMesh.frustumCulled = false;
+  gasRingDomeMesh.renderOrder = -11;
+  gasRingDomeMesh.visible = false;
+  gasInteriorGroup.add(gasRingDomeMesh);
+
+  const dumGas = new THREE.Object3D();
+
   // Deterministic infinite tiled crater field
   const samplePlanetaryCraterDent = (x: number, z: number, strength: number): number => {
     if (strength <= 0.05) return 0;
@@ -977,9 +1728,84 @@ export function createPlanetaryWorld(scene: THREE.Scene, isSoftwareGl: boolean):
     return totalDent;
   };
 
+  // -------------------------------------------------------------------------
+  // RAVINES & CAVE MOUTHS — carved straight into the height field, so they are
+  // physically walkable/explorable rather than decoration bolted on top.
+  // -------------------------------------------------------------------------
+  const CAVE_CELL_SIZE = 300;
+
+  interface PlanetaryCaveCell {
+    cx: number;
+    cz: number;
+    r: number;
+    depth: number;
+    rot: number;
+    tint: number;
+  }
+
+  const caveCellAt = (ix: number, iz: number): PlanetaryCaveCell | null => {
+    const density = currentSpec?.variant.caveDensity ?? 0;
+    if (density <= 0.02) return null;
+    if (hash2(ix, iz, seed + 211) > density * 0.55) return null;
+    const cx = (ix + 0.18 + hash2(ix, iz, seed + 213) * 0.64) * CAVE_CELL_SIZE;
+    const cz = (iz + 0.18 + hash2(ix, iz, seed + 217) * 0.64) * CAVE_CELL_SIZE;
+    if (Math.hypot(cx, cz - 12) < 92) return null;
+    return {
+      cx,
+      cz,
+      r: 15 + hash2(ix, iz, seed + 219) * 17,
+      depth: 9 + hash2(ix, iz, seed + 223) * 21,
+      rot: hash2(ix, iz, seed + 227) * Math.PI * 2,
+      tint: hash2(ix, iz, seed + 229),
+    };
+  };
+
+  /** Branching canyon network: the fbm 0.5-contour lines become ravine floors. */
+  const sampleRavineCut = (x: number, z: number): number => {
+    if (!currentSpec) return 0;
+    const ravineDepth = currentSpec.variant.ravineDepth;
+    if (ravineDepth <= 1.5) return 0;
+    const spawnMask = smoothstep01(46, 104, Math.hypot(x, z - 12));
+    if (spawnMask <= 0.002) return 0;
+    const freq = currentSpec.variant.ravineFrequency;
+    const warp = (fbm2(x * 0.0018 + 9.3, z * 0.0018 - 4.7, seed + 131, 2) - 0.5) * 320;
+    const wx = x + warp;
+    const wz = z - warp * 0.72;
+    const n1 = fbm2(wx * 0.0026 * freq, wz * 0.0026 * freq, seed + 137, 3);
+    const n2v = fbm2(wx * 0.0034 * freq + 5.1, wz * 0.0034 * freq - 2.3, seed + 139, 3);
+    const line1 = 1 - smoothstep01(0.012, 0.085, Math.abs(n1 - 0.5));
+    const line2 = 1 - smoothstep01(0.01, 0.07, Math.abs(n2v - 0.5));
+    const canyon = Math.max(line1, line2);
+    if (canyon <= 0.004) return 0;
+    const depthVar = 0.62 + 0.38 * noise2(x * 0.004, z * 0.004, seed + 149);
+    return -canyon * ravineDepth * depthVar * spawnMask;
+  };
+
+  /** Cave hollows: bowls carved into hillsides so Cel can descend into the dark. */
+  const sampleCaveHollow = (x: number, z: number): number => {
+    if (!currentSpec || currentSpec.variant.caveDensity <= 0.02) return 0;
+    const gx = Math.floor(x / CAVE_CELL_SIZE);
+    const gz = Math.floor(z / CAVE_CELL_SIZE);
+    let cut = 0;
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        const cell = caveCellAt(gx + dx, gz + dz);
+        if (!cell) continue;
+        const d = Math.hypot(x - cell.cx, z - cell.cz);
+        if (d >= cell.r) continue;
+        const u = d / cell.r;
+        cut -= Math.pow(1 - u * u, 1.35) * cell.depth;
+      }
+    }
+    return cut;
+  };
+
   // Rich sculptural macro landforms: monumental sweeping glacier/rock wave horns, deep misty valleys & terraced crags
   const sampleHeight = (x: number, z: number): number => {
     if (!currentSpec) return 0;
+    // Gas giants have no solid surface whatsoever — the core boundary in the
+    // engine owns that push-back, never a heightfield floor.
+    if (currentSpec.mode === 'gas') return -1000000;
     const mScale = currentSpec.mountainScale;
 
     // Domain warp bends macro ridge spines into sweeping sweeping arcs (never choppy dunes)
@@ -1042,6 +1868,8 @@ export function createPlanetaryWorld(scene: THREE.Scene, isSoftwareGl: boolean):
       h += pk * mScale * 1.42;
     }
 
+    h += sampleRavineCut(x, z);
+    h += sampleCaveHollow(x, z);
     h += samplePlanetaryCraterDent(x, z, currentSpec.craterStrength);
     return h;
   };
@@ -1092,6 +1920,8 @@ export function createPlanetaryWorld(scene: THREE.Scene, isSoftwareGl: boolean):
 
     const spires: Array<{ x: number; y: number; z: number; s: number; rot: number; tint: number }> = [];
     const rocks: Array<{ x: number; y: number; z: number; s: number; rot: number; tint: number }> = [];
+    const crystals: Array<{ x: number; y: number; z: number; s: number; rot: number; tint: number }> = [];
+    const flora: Array<{ x: number; y: number; z: number; s: number; rot: number; tint: number }> = [];
 
     // Pass 2: Geological slope, rock strata & crevice-contrast vertex shading
     for (let i = 0; i < posAttr.count; i++) {
@@ -1154,6 +1984,35 @@ export function createPlanetaryWorld(scene: THREE.Scene, isSoftwareGl: boolean):
           }
         }
       }
+
+      // Biome-driven crystal shards & flora clusters (density varies per world).
+      if (!isFarRing && i % 31 === 0 && currentSpec) {
+        const hv = hash2(Math.round(wx * 1.31), Math.round(wz * 1.77), seed + 311);
+        const clearPad = Math.hypot(wx, wz - 12) < 15;
+        if (!clearPad) {
+          const crystalDensity = currentSpec.variant.crystalDensity;
+          const floraDensity = currentSpec.variant.vegetationDensity;
+          if (hv < crystalDensity * 0.24 && steepness > 0.16) {
+            crystals.push({
+              x: wx,
+              y: wy - 0.35,
+              z: wz,
+              s: 0.6 + hv * 4.4,
+              rot: hv * 7.1,
+              tint: hNorm,
+            });
+          } else if (hv > 0.6 && hv < 0.6 + floraDensity * 0.26 && ny > 0.6 && hNorm > 0.14) {
+            flora.push({
+              x: wx,
+              y: wy - 0.3,
+              z: wz,
+              s: 0.8 + (hv - 0.6) * 7.5,
+              rot: hv * 9.3,
+              tint: hNorm,
+            });
+          }
+        }
+      }
     }
 
     geo.setAttribute('color', new THREE.BufferAttribute(colArr, 3));
@@ -1198,6 +2057,111 @@ export function createPlanetaryWorld(scene: THREE.Scene, isSoftwareGl: boolean):
       rockInst.instanceMatrix.needsUpdate = true;
       if (rockInst.instanceColor) rockInst.instanceColor.needsUpdate = true;
       group.add(rockInst);
+    }
+
+    if (crystals.length > 0) {
+      const crystalInst = new THREE.InstancedMesh(crystalGeo, crystalMat, crystals.length);
+      for (let i = 0; i < crystals.length; i++) {
+        const c = crystals[i];
+        dum.position.set(c.x, c.y + c.s * 0.55, c.z);
+        dum.rotation.set(c.rot * 0.32, c.rot, c.rot * 0.21);
+        dum.scale.set(c.s * 0.34, c.s * 1.35, c.s * 0.34);
+        dum.updateMatrix();
+        crystalInst.setMatrixAt(i, dum.matrix);
+        instColor.copy(cCrystal).multiplyScalar(0.72 + c.tint * 0.85);
+        crystalInst.setColorAt(i, instColor);
+      }
+      crystalInst.instanceMatrix.needsUpdate = true;
+      if (crystalInst.instanceColor) crystalInst.instanceColor.needsUpdate = true;
+      group.add(crystalInst);
+    }
+
+    if (flora.length > 0) {
+      const floraInst = new THREE.InstancedMesh(floraGeo, floraMat, flora.length);
+      for (let i = 0; i < flora.length; i++) {
+        const f = flora[i];
+        dum.position.set(f.x, f.y + f.s * 0.9, f.z);
+        dum.rotation.set(0.12 * Math.sin(f.rot), f.rot, 0.1 * Math.cos(f.rot));
+        dum.scale.set(f.s * 0.48, f.s * 1.15, f.s * 0.48);
+        dum.updateMatrix();
+        floraInst.setMatrixAt(i, dum.matrix);
+        instColor.copy(cFlora).lerp(cMid, 0.22 + f.tint * 0.35);
+        floraInst.setColorAt(i, instColor);
+      }
+      floraInst.instanceMatrix.needsUpdate = true;
+      if (floraInst.instanceColor) floraInst.instanceColor.needsUpdate = true;
+      group.add(floraInst);
+    }
+
+    // ---- Cave mouths: dark arch, void-dark interior, molten/crystal heart ----
+    if (!isFarRing && currentSpec && currentSpec.variant.caveDensity > 0.02) {
+      const halfChunk = PLANET_CHUNK_SIZE * 0.5;
+      const ixMin = Math.floor((centerX - halfChunk) / CAVE_CELL_SIZE);
+      const ixMax = Math.floor((centerX + halfChunk) / CAVE_CELL_SIZE);
+      const izMin = Math.floor((centerZ - halfChunk) / CAVE_CELL_SIZE);
+      const izMax = Math.floor((centerZ + halfChunk) / CAVE_CELL_SIZE);
+      for (let ix = ixMin; ix <= ixMax; ix++) {
+        for (let iz = izMin; iz <= izMax; iz++) {
+          const cell = caveCellAt(ix, iz);
+          if (!cell) continue;
+          if (Math.abs(cell.cx - centerX) > halfChunk || Math.abs(cell.cz - centerZ) > halfChunk) {
+            continue;
+          }
+          const floorY = sampleHeight(cell.cx, cell.cz);
+          const archScale = cell.r * (0.6 + cell.tint * 0.32);
+          // Anchor the arch on the hollow's rim, facing outward, so the dark
+          // mouth reads as a real cave entrance cut into the hillside.
+          const rimX = cell.cx + Math.cos(cell.rot) * cell.r * 0.88;
+          const rimZ = cell.cz + Math.sin(cell.rot) * cell.r * 0.88;
+          const rimGroundY = sampleHeight(rimX, rimZ);
+          const faceYaw = Math.PI / 2 - cell.rot;
+          const nxFace = Math.cos(cell.rot);
+          const nzFace = Math.sin(cell.rot);
+
+          const arch = new THREE.Mesh(caveArchGeo, caveRockMat);
+          arch.position.set(rimX, rimGroundY - 0.4, rimZ);
+          arch.scale.set(archScale, archScale * 1.2, archScale * 0.9);
+          arch.rotation.y = faceYaw;
+          group.add(arch);
+
+          const mouth = new THREE.Mesh(caveShellGeo, caveMouthMat);
+          mouth.position.set(
+            rimX + nxFace * archScale * 0.12,
+            rimGroundY + archScale * 0.56,
+            rimZ + nzFace * archScale * 0.12,
+          );
+          mouth.scale.setScalar(archScale * 0.92);
+          mouth.rotation.y = faceYaw;
+          group.add(mouth);
+
+          const pool = new THREE.Mesh(cavePoolGeo, cavePoolMat);
+          pool.position.set(cell.cx, floorY + 0.55, cell.cz);
+          pool.rotation.y = cell.rot;
+          pool.scale.set(cell.r * 0.8, 1, cell.r * 0.8);
+          group.add(pool);
+
+          const shardCount = isSoftwareGl ? 3 : 6;
+          const shards = new THREE.InstancedMesh(crystalGeo, crystalMat, shardCount);
+          for (let s = 0; s < shardCount; s++) {
+            const a = cell.rot + (s / shardCount) * Math.PI * 2 + cell.tint * 2.0;
+            const rad = cell.r * (0.72 + hash2(ix + s, iz, seed + 233) * 0.5);
+            const sx = cell.cx + Math.cos(a) * rad;
+            const sz = cell.cz + Math.sin(a) * rad;
+            const sy = sampleHeight(sx, sz);
+            const shardH = 0.8 + hash2(ix, iz + s, seed + 239) * 2.2;
+            dum.position.set(sx, sy + shardH * 0.45, sz);
+            dum.rotation.set(0.22 * Math.sin(a), a, 0.18 * Math.cos(a));
+            dum.scale.set(shardH * 0.34, shardH, shardH * 0.34);
+            dum.updateMatrix();
+            shards.setMatrixAt(s, dum.matrix);
+            instColor.copy(cCrystal).lerp(cPeak, 0.25 + hash2(ix, iz + s, seed + 241) * 0.45);
+            shards.setColorAt(s, instColor);
+          }
+          shards.instanceMatrix.needsUpdate = true;
+          if (shards.instanceColor) shards.instanceColor.needsUpdate = true;
+          group.add(shards);
+        }
+      }
     }
 
     root.add(group);
@@ -1270,6 +2234,7 @@ export function createPlanetaryWorld(scene: THREE.Scene, isSoftwareGl: boolean):
       hemiGround: hemiGndCol.getHex(),
       daylightFactor: day,
     };
+    const isGasMode = currentSpec.mode === 'gas';
 
     seed = hashStr(body.id);
     const waveAngle = 0.42 + (((seed % 180) / 180) - 0.5) * 0.72;
@@ -1280,13 +2245,25 @@ export function createPlanetaryWorld(scene: THREE.Scene, isSoftwareGl: boolean):
     cLow.setHex(currentSpec.groundLow);
     cMid.setHex(currentSpec.groundMid);
     cPeak.setHex(currentSpec.groundPeak);
-    cCliff.copy(cLow).multiplyScalar(0.62).lerp(new THREE.Color(0x092430), 0.35);
+    // Cliff + crevice tints are palette-derived (this world's own biome ramp).
+    cCliff.setHex(currentSpec.cliffTint);
+    cShadowTint.setHex(currentSpec.shadowTint);
+    cCrystal.setHex(currentSpec.crystalColor);
+    cFlora.setHex(currentSpec.floraColor);
+    cCaveGlow.setHex(currentSpec.crystalColor).lerp(new THREE.Color(0xff6a14), 0.42);
+    cavePoolMat.color.copy(cCaveGlow);
+    cavePoolMat.opacity = currentSpec.variant.biome === 'icy' ? 0.58 : 0.8;
+
+    // Rock silhouettes vary per world via the deterministic body seed.
+    const shapeIdx = Math.min(2, Math.max(0, Math.floor(currentSpec.variant.rockShape * 3)));
+    spireGeo = spireGeoVariants[shapeIdx];
+    rockGeo = rockGeoVariants[shapeIdx];
 
     propMat.color.setHex(0xffffff);
     propMat.roughness = currentSpec.rainKind === 'diamond' || currentSpec.bodyId === 'europa' || currentSpec.bodyId === 'cryo_prime' ? 0.42 : 0.78;
 
     // Sky diorama configuration (bright overhead starfield when landing on night side)
-    skyDioramaGroup.visible = true;
+    skyDioramaGroup.visible = !isGasMode;
     const isWarmWorld = currentSpec.rainKind === 'ash' || currentSpec.rainKind === 'dust' || currentSpec.rainKind === 'acid' || currentSpec.rainKind === 'methane';
     eclipseUniforms.uRingColor.value.setHex(isWarmWorld ? 0xffb347 : 0xffc66d);
     eclipseUniforms.uHaloColor.value.setHex(currentSpec.skyHorizon);
@@ -1297,8 +2274,8 @@ export function createPlanetaryWorld(scene: THREE.Scene, isSoftwareGl: boolean):
 
     // Valley mist sheet configuration (dims gracefully with surface daylight)
     const mistActive = currentSpec.hasAtmosphere || currentSpec.rainKind === 'snow' || currentSpec.rainKind === 'ash';
-    valleyMistLow.visible = mistActive;
-    valleyMistHigh.visible = mistActive && currentSpec.mountainScale >= 38;
+    valleyMistLow.visible = mistActive && !isGasMode;
+    valleyMistHigh.visible = mistActive && !isGasMode && currentSpec.mountainScale >= 38;
     const mistScale = 0.08 + 0.92 * day;
     valleyMistUniforms.uMistColor.value.setHex(currentSpec.skyHorizon).lerp(cPeak, 0.42).multiplyScalar(mistScale);
     valleyMistUniforms.uShadowColor.value.copy(cCliff).lerp(new THREE.Color(currentSpec.skyTop), 0.35).multiplyScalar(mistScale);
@@ -1312,8 +2289,15 @@ export function createPlanetaryWorld(scene: THREE.Scene, isSoftwareGl: boolean):
     windRibbonMat.uniforms.uOpacity.value = (currentSpec.hasAtmosphere ? 0.46 : 0.28) * (0.28 + 0.72 * day);
     windWispMat.color.setHex(currentSpec.skyHorizon).lerp(cPeak, 0.45).multiplyScalar(0.16 + 0.84 * day);
     windWispMat.opacity = (currentSpec.hasAtmosphere ? 0.38 : 0.22) * (0.28 + 0.72 * day);
+    if (isGasMode) {
+      // EXTREME gas-giant winds: dense streaking layers screaming past Cel.
+      windRibbonMat.uniforms.uOpacity.value = Math.min(0.94, 0.5 + currentSpec.gasWindStrength * 0.17);
+      windWispMat.opacity = Math.min(0.8, 0.28 + currentSpec.gasWindStrength * 0.12);
+    }
 
-    if (currentSpec.rainKind === 'diamond') {
+    if (isGasMode) {
+      precipMesh.visible = false;
+    } else if (currentSpec.rainKind === 'diamond') {
       precipMesh.visible = true;
       precipMat.color.setHex(0xd8f8ff);
       precipMat.opacity = 0.94;
@@ -1344,9 +2328,51 @@ export function createPlanetaryWorld(scene: THREE.Scene, isSoftwareGl: boolean):
     terrainMat.roughness = currentSpec.rainKind === 'diamond' || currentSpec.bodyId === 'europa' || currentSpec.bodyId === 'cryo_prime' ? 0.42 : 0.82;
     terrainMat.metalness = currentSpec.rainKind === 'diamond' ? 0.22 : 0.1;
 
+    // Gas-giant interiors: blinding core, convection shimmer, heavy wind bands
+    // and the ring arcing overhead from the inside (when the body owns one).
+    gasInteriorGroup.visible = isGasMode;
+    gasHeatMesh.visible = isGasMode;
+    if (isGasMode) {
+      const coreR = Math.max(200, currentSpec.coreRadius);
+      const coreY = currentSpec.coreCenterY;
+      gasSkyDome.position.set(0, coreY, 0);
+      gasSkyDome.scale.setScalar(coreR * 14);
+      // Force a hot, dense interior palette instead of the dark upper-sky tint.
+      gasSkyUniforms.uTop.value.setHex(currentSpec.coreAccentColor);
+      gasSkyUniforms.uHorizon.value.setHex(currentSpec.coreColor);
+      gasCoreMesh.position.set(0, coreY, 0);
+      gasCoreMesh.scale.setScalar(coreR);
+      gasCoreUniforms.uCoreColor.value.setHex(currentSpec.coreColor);
+      gasCoreUniforms.uAccentColor.value.setHex(currentSpec.coreAccentColor);
+      gasCoreUniforms.uIntensity.value = 1.7;
+      gasHaloMesh.position.set(0, coreY, 0);
+      gasHaloMesh.scale.setScalar(coreR * 9.2);
+      gasHaloUniforms.uColor.value.setHex(currentSpec.coreColor);
+      gasHaloUniforms.uIntensity.value = 1.45;
+      gasBandUniforms.uColorA.value.setHex(currentSpec.skyHorizon);
+      gasBandUniforms.uColorB.value.setHex(currentSpec.skyTop);
+      gasBandUniforms.uOpacity.value = 0.62 + currentSpec.gasWindStrength * 0.18;
+      gasHeatUniforms.uColor.value.setHex(currentSpec.coreAccentColor);
+      gasHeatUniforms.uOpacity.value = 0.5 + currentSpec.gasWindStrength * 0.08;
+
+      const ringOn = currentSpec.ringInside;
+      gasRingMesh.visible = ringOn;
+      gasRingDomeMesh.visible = ringOn;
+      gasRingMesh.position.set(0, coreY, 0);
+      gasRingDomeMesh.position.set(0, coreY, 0);
+      gasRingMesh.scale.setScalar(currentSpec.ringOuterRadius);
+      gasRingDomeMesh.scale.setScalar(currentSpec.ringOuterRadius * 1.2);
+      gasRingMesh.rotation.set(-Math.PI / 2 + currentSpec.ringTilt * 0.75, 0, 0);
+      gasRingDomeMesh.rotation.set(-Math.PI / 2 + 0.95, 0.4, 0);
+      for (const ringMat of gasRingMaterials) {
+        ringMat.uniforms.uColor.value.setHex(currentSpec.ringColor);
+        ringMat.uniforms.uDeepColor.value.setHex(currentSpec.skyTop);
+      }
+    }
+
     active = true;
     root.visible = true;
-    streamChunksAround(0, 0);
+    if (!isGasMode) streamChunksAround(0, 0);
     return currentSpec;
   };
 
@@ -1359,32 +2385,84 @@ export function createPlanetaryWorld(scene: THREE.Scene, isSoftwareGl: boolean):
     skyDioramaGroup.visible = false;
     valleyMistLow.visible = false;
     valleyMistHigh.visible = false;
+    gasInteriorGroup.visible = false;
+    gasHeatMesh.visible = false;
+    for (const band of gasBands) band.visible = false;
     currentSpec = null;
     clearChunks();
+  };
+
+  const updateGasInterior = (_dt: number, elapsed: number, px: number, py: number, pz: number) => {
+    if (!currentSpec) return;
+    const coreY = currentSpec.coreCenterY;
+    const coreR = Math.max(200, currentSpec.coreRadius);
+    gasCoreUniforms.uTime.value = elapsed;
+    gasHaloUniforms.uTime.value = elapsed;
+    gasBandUniforms.uTime.value = elapsed;
+    gasBandUniforms.uSpeed.value = 0.7 + currentSpec.gasWindStrength * 0.95;
+    gasHeatUniforms.uTime.value = elapsed;
+
+    const pulse = 1 + Math.sin(elapsed * 0.9) * 0.03;
+    gasCoreMesh.scale.setScalar(coreR * pulse);
+    gasCoreMesh.rotation.y = elapsed * 0.045;
+    gasHaloMesh.lookAt(px, py, pz);
+    gasHaloMesh.scale.setScalar(coreR * 9.2 * (1 + Math.sin(elapsed * 0.45) * 0.03));
+
+    for (let i = 0; i < gasBands.length; i++) {
+      const band = gasBands[i];
+      const radius = coreR * (3.4 + i * 1.9);
+      band.visible = true;
+      band.position.set(0, coreY, 0);
+      band.scale.set(radius, coreR * 7.2, radius);
+      band.rotation.y = elapsed * (i % 2 === 0 ? 0.05 : -0.034) + i * 1.7;
+    }
+
+    for (let i = 0; i < GAS_HEAT_COUNT; i++) {
+      const t = (elapsed * 0.1 + i / GAS_HEAT_COUNT) % 1;
+      dumGas.position.set(0, coreY + coreR * (0.9 + t * 4.8), 0);
+      dumGas.scale.setScalar(coreR * (1.5 + t * 5.6));
+      dumGas.rotation.set(0, elapsed * 0.2 + i, 0);
+      dumGas.updateMatrix();
+      gasHeatMesh.setMatrixAt(i, dumGas.matrix);
+    }
+    gasHeatMesh.instanceMatrix.needsUpdate = true;
+
+    if (currentSpec.ringInside) {
+      for (const ringMat of gasRingMaterials) ringMat.uniforms.uTime.value = elapsed;
+      gasRingMesh.rotation.y = elapsed * 0.012;
+      gasRingDomeMesh.rotation.y = -elapsed * 0.009;
+    }
   };
 
   const dummy = new THREE.Object3D();
   const update = (dt: number, elapsed: number, px: number, py: number, pz: number) => {
     if (!active || !currentSpec) return;
+    const isGasMode = currentSpec.mode === 'gas';
 
-    streamChunksAround(px, pz);
+    if (isGasMode) {
+      updateGasInterior(dt, elapsed, px, py, pz);
+    } else {
+      streamChunksAround(px, pz);
 
-    // Keep sky dome & eclipsed singularity corona anchored to observer
-    skyDioramaGroup.position.set(px, py, pz);
-    eclipseUniforms.uTime.value = elapsed;
-    eclipseMesh.lookAt(px, py, pz);
-    companionMesh.lookAt(px, py, pz);
+      // Keep sky dome & eclipsed singularity corona anchored to observer
+      skyDioramaGroup.position.set(px, py, pz);
+      eclipseUniforms.uTime.value = elapsed;
+      eclipseMesh.lookAt(px, py, pz);
+      companionMesh.lookAt(px, py, pz);
 
-    // Update low-lying valley mist sheets
-    if (valleyMistLow.visible) {
-      valleyMistLow.position.set(px, 14.0 + Math.sin(elapsed * 0.28) * 1.6, pz);
-      valleyMistHigh.position.set(px, 46.0 + Math.cos(elapsed * 0.22) * 2.4, pz);
-      valleyMistUniforms.uTime.value = elapsed;
-      valleyMistUniforms.uFocusOffset.value.set(px, pz);
+      // Update low-lying valley mist sheets
+      if (valleyMistLow.visible) {
+        valleyMistLow.position.set(px, 14.0 + Math.sin(elapsed * 0.28) * 1.6, pz);
+        valleyMistHigh.position.set(px, 46.0 + Math.cos(elapsed * 0.22) * 2.4, pz);
+        valleyMistUniforms.uTime.value = elapsed;
+        valleyMistUniforms.uFocusOffset.value.set(px, pz);
+      }
     }
 
     // Animate sweeping visible wind ribbons & skimming ground wisps
-    const gustStrength = (currentSpec.hasAtmosphere ? 1.0 : 0.55) * (0.78 + 0.35 * Math.sin(elapsed * 0.42));
+    const gustStrength =
+      (isGasMode ? 2.1 : currentSpec.hasAtmosphere ? 1.0 : 0.55) *
+      (0.78 + 0.35 * Math.sin(elapsed * 0.42));
     const dirX = Math.cos(windAngle);
     const dirZ = Math.sin(windAngle);
 
@@ -1410,7 +2488,7 @@ export function createPlanetaryWorld(scene: THREE.Scene, isSoftwareGl: boolean):
         const yBase = Math.max(6, py - 6) + windRibbonData[idx4 + 1] + Math.sin(elapsed * 2.2 + i) * 1.2;
         dummy.position.set(px + ox, yBase, pz + oz);
         dummy.rotation.set(0.08 * Math.sin(i), -windAngle, 0.06 * Math.cos(elapsed + i));
-        const lenScale = 0.82 + gustStrength * 0.65;
+        const lenScale = (0.82 + gustStrength * 0.65) * (isGasMode ? 1.9 : 1);
         dummy.scale.set(lenScale, 1, 1);
         dummy.updateMatrix();
         windRibbonMesh.setMatrixAt(i, dummy.matrix);
@@ -1496,8 +2574,28 @@ export function createPlanetaryWorld(scene: THREE.Scene, isSoftwareGl: boolean):
       scene.remove(root);
       terrainMat.dispose();
       propMat.dispose();
-      spireGeo.dispose();
-      rockGeo.dispose();
+      for (const g of spireGeoVariants) g.dispose();
+      for (const g of rockGeoVariants) g.dispose();
+      caveArchGeo.dispose();
+      caveShellGeo.dispose();
+      caveRockMat.dispose();
+      caveMouthMat.dispose();
+      cavePoolGeo.dispose();
+      cavePoolMat.dispose();
+      crystalGeo.dispose();
+      crystalMat.dispose();
+      floraGeo.dispose();
+      floraMat.dispose();
+      gasCoreGeo.dispose();
+      gasCoreMat.dispose();
+      gasHaloGeo.dispose();
+      gasHaloMat.dispose();
+      gasBandGeo.dispose();
+      gasBandMat.dispose();
+      gasHeatGeo.dispose();
+      gasHeatMat.dispose();
+      gasRingGeo.dispose();
+      for (const ringMat of gasRingMaterials) ringMat.dispose();
       diamondGeo.dispose();
       precipMat.dispose();
       starGeo.dispose();

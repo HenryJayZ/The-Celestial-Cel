@@ -33,6 +33,8 @@ export interface RendererContext {
   applyAdaptiveTuning: (resFactor: number, shadowCadence: number) => void;
   setBlackHoleLensing: (holes: BlackHoleLensScreenHole[]) => void;
   setCosmicOptics: (optics: PlanetaryOpticsSpec | null, elapsed?: number) => void;
+  /** 0..1 ragged reality tear rendered as a real hole in the frame. */
+  setUniverseTear: (amount: number) => void;
   setStarBloomBoost: (bloomBoost: number, exposureBoost: number) => void;
   resize: (w: number, h: number) => void;
   renderFrame: () => void;
@@ -58,6 +60,8 @@ const CosmicOpticsShader = {
     uChromatic: { value: 0.0 },
     uPulsarStrobe: { value: 0.0 },
     uTime: { value: 0.0 },
+    uTear: { value: 0.0 },
+    uTearTime: { value: 0.0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -81,6 +85,8 @@ const CosmicOpticsShader = {
     uniform float uChromatic;
     uniform float uPulsarStrobe;
     uniform float uTime;
+    uniform float uTear;
+    uniform float uTearTime;
     varying vec2 vUv;
 
     vec2 applyHoleWarp(vec2 uv, vec4 hole, inout float haloGlow) {
@@ -159,6 +165,34 @@ const CosmicOpticsShader = {
       // Millisecond pulsar UV lighthouse pulse
       if (uPulsarStrobe > 0.01) {
         col.rgb += vec3(0.45, 0.82, 1.0) * (uPulsarStrobe * 0.32);
+      }
+
+      // Reality tear: a ragged seam in the frame itself. The render is
+      // displaced around the seam and the hole is pure white, so this reads
+      // as torn fabric instead of a white rectangle pasted over the screen.
+      if (uTear > 0.002) {
+        float jag = sin(vUv.y * 19.0 + uTearTime * 1.3) * 0.012
+                  + sin(vUv.y * 43.0 - uTearTime * 2.1) * 0.006
+                  + sin(vUv.y * 7.0 + uTearTime * 0.6) * 0.018;
+        float seamCenter = 0.5 + jag;
+        float seam = abs(vUv.x - seamCenter);
+        float tearW = uTear * 0.062;
+        float peel = 1.0 - smoothstep(tearW, tearW * 4.2, seam);
+        vec2 peelUv = clamp(
+          vUv + vec2((vUv.x < seamCenter ? -1.0 : 1.0) * peel * 0.030, 0.0),
+          vec2(0.001),
+          vec2(0.999)
+        );
+        vec4 peeled = texture2D(tDiffuse, peelUv);
+        col.rgb = mix(col.rgb, peeled.rgb, peel * 0.9);
+        if (seam < tearW) {
+          float core = smoothstep(tearW, tearW * 0.3, seam);
+          col.rgb = mix(vec3(1.0, 0.982, 0.935), vec3(1.0), core);
+        } else if (seam < tearW * 4.2) {
+          float glow = 1.0 - smoothstep(tearW, tearW * 4.2, seam);
+          float sparks = pow(max(0.0, sin(vUv.y * 92.0 + uTearTime * 6.0)), 18.0);
+          col.rgb += vec3(1.0, 0.62, 0.22) * glow * (0.38 + sparks * 1.4) * uTear;
+        }
       }
 
       col.rgb += vec3(1.0, 0.52, 0.22) * haloGlow;
@@ -267,6 +301,9 @@ export function createRendererContext(
   let useComposer = false;
   let blackHolesActive = false;
   let cosmicOpticsActive = false;
+  let tearActive = false;
+  let tearAmount = 0;
+  let tearTime = 0;
   let starBloomBoost = 0;
 
   const ensureGtaoPass = (): GTAOPass | null => {
@@ -437,7 +474,7 @@ export function createRendererContext(
     }
     const wantGtao = activeSettings.ambientOcclusion !== 'off' && Boolean(gtaoPass);
     const wantBloom = activeSettings.bloomIntensity > 0.01 && Boolean(bloomPass);
-    const wantOptics = (blackHolesActive || cosmicOpticsActive) && Boolean(lensingPass);
+    const wantOptics = (blackHolesActive || cosmicOpticsActive || tearActive) && Boolean(lensingPass);
     if (lensingPass) lensingPass.enabled = wantOptics;
     useComposer = Boolean(composer) && (wantGtao || wantBloom || wantOptics);
   };
@@ -545,6 +582,17 @@ export function createRendererContext(
     syncComposerEnabled();
   };
 
+  const setUniverseTear = (amount: number) => {
+    const next = Number.isFinite(amount) ? Math.max(0, Math.min(1, amount)) : 0;
+    if (Math.abs(next - tearAmount) < 0.002) return;
+    tearAmount = next;
+    tearActive = tearAmount > 0.002;
+    if (lensingPass) {
+      lensingPass.uniforms.uTear.value = tearAmount;
+    }
+    syncComposerEnabled();
+  };
+
   const setStarBloomBoost = (bloomBoost: number, exposureBoost: number) => {
     const bloomEnabled = activeSettings.bloomIntensity > 0.01;
     if (!bloomEnabled) {
@@ -636,6 +684,10 @@ export function createRendererContext(
   const renderFrame = () => {
     // One dynamic matrix update per displayed frame, shared by every render pass.
     scene.updateMatrixWorld();
+    if (lensingPass) {
+      tearTime += 0.016;
+      lensingPass.uniforms.uTearTime.value = tearTime;
+    }
     if (!isSoftwareGl && renderer.shadowMap.enabled && !renderer.shadowMap.autoUpdate) {
       shadowFrameCounter = (shadowFrameCounter + 1) % Math.max(1, adaptiveShadowCadence);
       if (shadowFrameCounter === 0) {
@@ -711,6 +763,7 @@ export function createRendererContext(
     applyAdaptiveTuning,
     setBlackHoleLensing,
     setCosmicOptics,
+    setUniverseTear,
     setStarBloomBoost,
     resize,
     renderFrame,

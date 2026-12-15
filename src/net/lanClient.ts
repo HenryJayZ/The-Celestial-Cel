@@ -12,6 +12,7 @@ import {
   DEFAULT_ROOM_CONFIG,
   ErrorTextMessage,
   LAN_PROTOCOL_VERSION,
+  LAN_SERVER_PORT,
   LAN_TICK_MS,
   LAN_TICK_HZ,
   MatchPhase,
@@ -164,6 +165,7 @@ export interface LanDebugState {
 
 const LOCAL_TOKEN_PREFIX = 'cel_lan_token_';
 const NAME_KEY = 'cel_lan_name';
+const SERVER_KEY = 'cel_lan_server';
 
 export function loadLanPlayerName(): string {
   try {
@@ -182,19 +184,98 @@ export function saveLanPlayerName(name: string): void {
 }
 
 export function normalizeServerBase(raw: string): string {
-  const text = raw.trim().replace(/\/+$/, '');
+  let text = (raw ?? '').trim().replace(/\s+/g, '');
   if (!text) return '';
-  if (/^wss?:\/\//i.test(text)) return text.replace(/\/ws$/i, '').replace(/^ws/i, 'http');
-  return text;
+  // A pasted socket URL is the same host: downgrade ws→http so the health probe
+  // and the transport both accept it.
+  text = text.replace(/^wss?:\/\//i, (match) => (match.toLowerCase() === 'wss://' ? 'https://' : 'http://'));
+  if (!/^https?:\/\//i.test(text)) text = `http://${text}`;
+  text = text.replace(/\/ws\/?$/i, '');
+  text = text.replace(/[?#].*$/, '');
+  return text.replace(/\/+$/, '');
+}
+
+/**
+ * True when the page is running inside the Capacitor Android/iOS WebView.
+ * The shell serves the bundle from `http(s)://localhost`, which is the phone
+ * itself — so loopback must never be treated as the LAN host there.
+ */
+export function isNativeShell(): boolean {
+  if (typeof window === 'undefined') return false;
+  const cap = (
+    window as unknown as {
+      Capacitor?: { isNativePlatform?: () => boolean; getPlatform?: () => string; platform?: string };
+    }
+  ).Capacitor;
+  if (cap) {
+    try {
+      if (typeof cap.isNativePlatform === 'function') {
+        if (cap.isNativePlatform()) return true;
+      } else if (typeof cap.getPlatform === 'function') {
+        if (cap.getPlatform() !== 'web') return true;
+      } else if (typeof cap.platform === 'string' && cap.platform !== 'web') {
+        return true;
+      }
+    } catch {
+      /* treat a throwing bridge as web */
+    }
+  }
+  const protocol = window.location.protocol;
+  return protocol === 'capacitor:' || protocol === 'file:' || protocol === 'ionic:';
+}
+
+export function loadSavedLanServer(): string {
+  try {
+    return normalizeServerBase(localStorage.getItem(SERVER_KEY) || '');
+  } catch {
+    return '';
+  }
+}
+
+/** Persist the host PC address so the next app launch skips the typing step. */
+export function rememberLanServer(url: string): void {
+  const base = normalizeServerBase(url);
+  try {
+    if (base) localStorage.setItem(SERVER_KEY, base);
+    else localStorage.removeItem(SERVER_KEY);
+  } catch {
+    /* private mode / storage disabled */
+  }
+}
+
+function isLoopbackHost(host: string): boolean {
+  const value = host.replace(/^\[|\]$/g, '').toLowerCase();
+  return (
+    !value ||
+    value === 'localhost' ||
+    value === '127.0.0.1' ||
+    value === '0.0.0.0' ||
+    value === '::1' ||
+    value.endsWith('.localhost')
+  );
 }
 
 export function getDefaultLanServerBase(): string {
-  if (typeof window === 'undefined') return 'http://127.0.0.1:3199';
+  if (typeof window === 'undefined') return `http://127.0.0.1:${LAN_SERVER_PORT}`;
+
+  // 1. Explicit ?server= always wins (QR deep links, manual sharing).
   const params = new URLSearchParams(window.location.search);
-  const fromQuery = params.get('server');
-  if (fromQuery) return normalizeServerBase(fromQuery);
-  const host = window.location.hostname || '127.0.0.1';
-  return `http://${host}:3199`;
+  const fromQuery = normalizeServerBase(params.get('server') ?? '');
+  if (fromQuery) return fromQuery;
+
+  const saved = loadSavedLanServer();
+  const host = window.location.hostname || '';
+
+  // 2. Native shell: the origin is localhost = this phone. Only a remembered PC
+  //    address is meaningful; returning '' makes the lobby ask for the host IP
+  //    instead of silently connecting to the phone itself.
+  if (isNativeShell()) return saved;
+
+  // 3. Browser served from a real LAN address: that address is the host PC.
+  if (!isLoopbackHost(host)) return `http://${host}:${LAN_SERVER_PORT}`;
+
+  // 4. Desktop browser on localhost: the PC showing this page hosts the game.
+  return `http://127.0.0.1:${LAN_SERVER_PORT}`;
 }
 
 function clampPitch(v: number): number {

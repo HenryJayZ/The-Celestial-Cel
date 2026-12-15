@@ -922,6 +922,7 @@ export function getGraphicsPresetDefaults(preset: Exclude<QualityPreset, 'custom
       showOrbitLines: true,
       showBodyLabels: true,
       adaptivePerformance: true,
+      hapticsIntensity: 0.7,
     };
   }
   if (preset === 'medium') {
@@ -939,6 +940,7 @@ export function getGraphicsPresetDefaults(preset: Exclude<QualityPreset, 'custom
       showOrbitLines: true,
       showBodyLabels: true,
       adaptivePerformance: true,
+      hapticsIntensity: 0.8,
     };
   }
   if (preset === 'ultra') {
@@ -956,6 +958,7 @@ export function getGraphicsPresetDefaults(preset: Exclude<QualityPreset, 'custom
       showOrbitLines: true,
       showBodyLabels: true,
       adaptivePerformance: true,
+      hapticsIntensity: 0.9,
     };
   }
   if (preset === 'max') {
@@ -973,6 +976,7 @@ export function getGraphicsPresetDefaults(preset: Exclude<QualityPreset, 'custom
       showOrbitLines: true,
       showBodyLabels: true,
       adaptivePerformance: true,
+      hapticsIntensity: 1.0,
     };
   }
   return {
@@ -989,6 +993,7 @@ export function getGraphicsPresetDefaults(preset: Exclude<QualityPreset, 'custom
     showOrbitLines: true,
       showBodyLabels: true,
     adaptivePerformance: true,
+    hapticsIntensity: 0.85,
   };
 }
 
@@ -1037,6 +1042,7 @@ export function sanitizeGraphicsSettings(
       typeof partial?.showBodyLabels === 'boolean' ? partial.showBodyLabels : fallback.showBodyLabels,
     adaptivePerformance:
       typeof partial?.adaptivePerformance === 'boolean' ? partial.adaptivePerformance : fallback.adaptivePerformance,
+    hapticsIntensity: Math.round(clamp(partial?.hapticsIntensity, 0, 1, fallback.hapticsIntensity) * 100) / 100,
   };
 }
 
@@ -1144,6 +1150,8 @@ export function computeProgressiveFlightSpeed(params: {
   sprinting: boolean;
   isDarkCel: boolean;
   isShadowCel?: boolean;
+  /** The Celestial Cel form: the fastest, most stable cosmic flight. */
+  isCelestial?: boolean;
   inSpace: boolean;
   thrustLevel: number;
   superSpeedCheat?: boolean;
@@ -1155,8 +1163,10 @@ export function computeProgressiveFlightSpeed(params: {
     : 0;
   const thrustMult = 1 + Math.max(0, params.thrustLevel) * 0.2;
   const cheatMult = params.superSpeedCheat ? 1.85 : 1.0;
-  const isDark = params.isDarkCel;
+  const isCelestial = Boolean(params.isCelestial);
+  const isDark = params.isDarkCel || isCelestial;
   const isShadow = !isDark && Boolean(params.isShadowCel);
+  const cosmicTierMul = isCelestial ? 1.35 : 1;
 
   if (params.inSpace) {
     // Space cosmic flight: sustained sprint continuously ramps speed for interstellar & galactic traversal
@@ -1174,7 +1184,7 @@ export function computeProgressiveFlightSpeed(params: {
       : isShadow
         ? (params.sprinting ? 28000 : 4600)
         : (params.sprinting ? 18500 : 2600);
-    const speed = Math.min(maxCap, base * ramp * thrustMult * cheatMult);
+    const speed = Math.min(maxCap * cosmicTierMul, base * ramp * thrustMult * cheatMult * cosmicTierMul);
     const tier = Math.max(hold, sprintHold) > 5.0 ? 3 : Math.max(hold, sprintHold) > 2.0 ? 2 : hold > 0.6 ? 1 : 0;
     return { speed, tier };
   }
@@ -1187,7 +1197,7 @@ export function computeProgressiveFlightSpeed(params: {
       : params.sprinting ? 44 : 26;
   const ramp = 1 + Math.pow(hold / 4.8, 1.28) * (isDark ? 3.5 : isShadow ? 2.65 : 1.9);
   const maxCap = isDark ? 410 : isShadow ? 290 : 165;
-  const speed = Math.min(maxCap, base * ramp * thrustMult * cheatMult);
+  const speed = Math.min(maxCap * cosmicTierMul, base * ramp * thrustMult * cheatMult * cosmicTierMul);
   const tier = hold > 5.0 ? 3 : hold > 2.2 ? 2 : hold > 0.8 ? 1 : 0;
   return { speed, tier };
 }
@@ -1201,23 +1211,25 @@ export function computeFlightBuildingSmash(
   isBoosting: boolean,
   isDarkCel: boolean,
   isShadowCel = false,
+  isCelestial = false,
 ): { canSmash: boolean; damage: number; speedRetain: number; shockwaveRadius: number } {
   const safeSpd = Number.isFinite(speed) ? Math.max(0, speed) : 0;
-  const threshold = isDarkCel ? 26 : isShadowCel ? 31 : 36;
+  const ascendedDark = isDarkCel || isCelestial;
+  const threshold = ascendedDark ? 26 : isShadowCel ? 31 : 36;
   if (!isBoosting || safeSpd < threshold) {
     return { canSmash: false, damage: 0, speedRetain: 0, shockwaveRadius: 0 };
   }
   const excess = safeSpd - threshold;
   const damage = Math.round(
-    (isDarkCel ? 340 : isShadowCel ? 252 : 190) + excess * (isDarkCel ? 14 : isShadowCel ? 11.5 : 9),
+    (ascendedDark ? 340 : isShadowCel ? 252 : 190) + excess * (ascendedDark ? 14 : isShadowCel ? 11.5 : 9),
   );
   const speedRetain = Math.max(
     0.42,
-    Math.min(0.94, (isDarkCel ? 0.78 : isShadowCel ? 0.68 : 0.56) + excess * 0.0045),
+    Math.min(0.94, (ascendedDark ? 0.78 : isShadowCel ? 0.68 : 0.56) + excess * 0.0045),
   );
   const shockwaveRadius = Math.min(
     28,
-    8.5 + excess * 0.18 + (isDarkCel ? 4.5 : isShadowCel ? 2.4 : 0),
+    8.5 + excess * 0.18 + (ascendedDark ? 4.5 : isShadowCel ? 2.4 : 0),
   );
   return { canSmash: true, damage, speedRetain, shockwaveRadius };
 }
@@ -1282,6 +1294,20 @@ export const CELESTIAL_FORM_STATS: Record<CelestialForm, CelestialFormStats> = {
     beamChargeMult: 1.75,
     laserHeatMult: 0.2,
     smashMult: 2.3,
+    hazardImmune: true,
+    powersUnlocked: true,
+  },
+  celestial: {
+    // The earned final identity. It is deliberately a choice, never forced:
+    // pressing the form key returns to base Cel at any time.
+    label: 'THE CELESTIAL CEL',
+    damageMult: 4.4,
+    hpBonus: 1400,
+    flightMult: 3.1,
+    beamMult: 3.2,
+    beamChargeMult: 2.3,
+    laserHeatMult: 0.08,
+    smashMult: 3.1,
     hazardImmune: true,
     powersUnlocked: true,
   },
@@ -1716,11 +1742,13 @@ export function createDefaultSave(dateKey: string = getDailyBountyDateKey()): Sa
     celestialForm: 'base',
     shadowCelUnlocked: false,
     shadowCelActive: false,
+    celestialUnlocked: false,
     cosmicAscended: false,
     beingEndUnlocked: false,
     totalCreationUnlocked: false,
     allowInfiniteTerrain: false,
-    autoHideHud: true,
+    autoHideHud: false,
+    autoHideHudPcMigration: false,
     hudAlwaysShow: { ...DEFAULT_HUD_ALWAYS_SHOW },
     villainArcChapter: 1,
     villainArcProgress: 0,
@@ -1780,11 +1808,14 @@ export function sanitizeLoadedSave(parsed?: Partial<SaveData> | null): SaveData 
       darkUnlocked ||
       parsed.celestialForm === 'shadow',
   );
+  // The Celestial Cel is only earned by defeating The Being of the End.
+  const celestialUnlocked = Boolean(parsed.celestialUnlocked || parsed.totalCreationUnlocked);
   let celestialForm: CelestialForm = 'base';
   if (
     parsed.celestialForm === 'base' ||
     parsed.celestialForm === 'shadow' ||
-    parsed.celestialForm === 'dark'
+    parsed.celestialForm === 'dark' ||
+    parsed.celestialForm === 'celestial'
   ) {
     celestialForm = parsed.celestialForm;
   } else if (legacyDarkUnlocked && parsed.darkCelActive) {
@@ -1792,7 +1823,9 @@ export function sanitizeLoadedSave(parsed?: Partial<SaveData> | null): SaveData 
   } else if (legacyShadowUnlocked && parsed.shadowCelActive) {
     celestialForm = 'shadow';
   }
-  if (celestialForm === 'dark' && !darkUnlocked) {
+  if (celestialForm === 'celestial' && !celestialUnlocked) {
+    celestialForm = darkUnlocked ? 'dark' : shadowUnlocked ? 'shadow' : 'base';
+  } else if (celestialForm === 'dark' && !darkUnlocked) {
     celestialForm = shadowUnlocked ? 'shadow' : 'base';
   } else if (celestialForm === 'shadow' && !shadowUnlocked) {
     celestialForm = darkUnlocked ? 'dark' : 'base';
@@ -1811,6 +1844,7 @@ export function sanitizeLoadedSave(parsed?: Partial<SaveData> | null): SaveData 
       warp: typeof parsed.keybinds?.warp === 'string' && parsed.keybinds.warp.length > 0 ? parsed.keybinds.warp : DEFAULT_KEYBINDS.warp,
       reality: typeof parsed.keybinds?.reality === 'string' && parsed.keybinds.reality.length > 0 ? parsed.keybinds.reality : DEFAULT_KEYBINDS.reality,
       creation: typeof parsed.keybinds?.creation === 'string' && parsed.keybinds.creation.length > 0 ? parsed.keybinds.creation : DEFAULT_KEYBINDS.creation,
+      formCycle: typeof parsed.keybinds?.formCycle === 'string' && parsed.keybinds.formCycle.length > 0 ? parsed.keybinds.formCycle : DEFAULT_KEYBINDS.formCycle,
       lookBehind: typeof parsed.keybinds?.lookBehind === 'string' && parsed.keybinds.lookBehind.length > 0 ? parsed.keybinds.lookBehind : DEFAULT_KEYBINDS.lookBehind,
       vehLookLeft: typeof parsed.keybinds?.vehLookLeft === 'string' && parsed.keybinds.vehLookLeft.length > 0 ? parsed.keybinds.vehLookLeft : DEFAULT_KEYBINDS.vehLookLeft,
       vehLookRight: typeof parsed.keybinds?.vehLookRight === 'string' && parsed.keybinds.vehLookRight.length > 0 ? parsed.keybinds.vehLookRight : DEFAULT_KEYBINDS.vehLookRight,
@@ -1833,11 +1867,13 @@ export function sanitizeLoadedSave(parsed?: Partial<SaveData> | null): SaveData 
     celestialForm,
     shadowCelUnlocked: shadowUnlocked,
     shadowCelActive,
+    celestialUnlocked,
     cosmicAscended: Boolean(parsed.cosmicAscended),
     beingEndUnlocked: Boolean(parsed.beingEndUnlocked),
     totalCreationUnlocked: Boolean(parsed.totalCreationUnlocked),
     allowInfiniteTerrain: Boolean(parsed.allowInfiniteTerrain),
-    autoHideHud: typeof parsed.autoHideHud === 'boolean' ? parsed.autoHideHud : true,
+    autoHideHud: typeof parsed.autoHideHud === 'boolean' ? parsed.autoHideHud : false,
+    autoHideHudPcMigration: Boolean(parsed.autoHideHudPcMigration),
     hudAlwaysShow: sanitizeHudAlwaysShow(parsed.hudAlwaysShow),
     villainArcChapter: vChap,
     villainArcProgress: vProg,
@@ -2433,7 +2469,9 @@ export function computeStarProximityGlare(
   };
 }
 
-export const COSMIC_SECTOR_SIZE = 32000;
+// Stretched solar systems (NASA_VISUAL_ORBIT_SCALE 5.4) need a wider cell so
+// the largest authored orbit stays inside one streamed sector.
+export const COSMIC_SECTOR_SIZE = 48000;
 
 export type CosmicSystemArchetype =
   | 'binary_tatooine'
@@ -3036,6 +3074,8 @@ export interface CosmicHazardDrainInput {
   isDarkCel: boolean;
   /** True for the Shadow Cel form (same cosmic survival, lower power). */
   isShadowCel?: boolean;
+  /** True for the final Celestial Cel form. */
+  isCelestial?: boolean;
   godMode: boolean;
 }
 
@@ -3046,7 +3086,7 @@ export interface CosmicHazardDrainInput {
  */
 export function computeCosmicHazardDrainPerSec(input: CosmicHazardDrainInput): number {
   if (input.godMode) return 0;
-  const ascended = input.isDarkCel || Boolean(input.isShadowCel);
+  const ascended = input.isDarkCel || Boolean(input.isShadowCel) || Boolean(input.isCelestial);
   if (input.isInsideSun || input.isInsideBlackHole) {
     return ascended ? 0.1 : 3.0;
   }

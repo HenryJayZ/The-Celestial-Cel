@@ -91,7 +91,7 @@ server_url() { printf 'http://127.0.0.1:%s/' "$1"; }
 reuse_running_server() {
   local p
   for p in $(seq "$PORT_BASE" $((PORT_BASE + 20))); do
-    if curl -fsS --max-time 2 "$(server_url "$p")" 2>/dev/null \
+    if curl --noproxy '*' -fsS --max-time 2 "$(server_url "$p")" 2>/dev/null \
         | grep -q '<title>The Celestial Cel</title>'; then
       PORT="$p"
       say "Reusing the dev server already running on port ${p}. 🎀"
@@ -126,7 +126,7 @@ start_server() {
       tail -n 40 "$VITE_LOG"
       die "Dev server failed to start."
     fi
-    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "http://127.0.0.1:${PORT}/" 2>/dev/null || true)"
+    code="$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' --max-time 3 "http://127.0.0.1:${PORT}/" 2>/dev/null || true)"
     if [[ "$code" == "200" ]]; then
       ready=1
       break

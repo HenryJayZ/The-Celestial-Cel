@@ -1030,7 +1030,7 @@ export function createAtmosphere(
     skyUniforms.uFogColor.value.copy(baseFogColor);
     auroraUniforms.uColorA.value.setHex(spec.skyHorizon);
     auroraUniforms.uColorB.value.setHex(spec.sunColor);
-    auroraUniforms.uOpacity.value = 0.46;
+    auroraUniforms.uOpacity.value = 0.18 + spec.variant.auroraIntensity * 0.5;
     sunLight.color.setHex(spec.sunColor);
     sunLight.intensity = spec.sunIntensity;
     hemiLight.color.setHex(spec.hemiSky);

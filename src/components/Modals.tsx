@@ -31,6 +31,8 @@ import {
   SHADOW_CEL_MISSIONS,
   UPGRADE_CAP_STEP,
 } from '../game/worldMath';
+import { SaveSlotId, SaveSlotMeta } from '../game/saveSlots';
+import { SaveSlotRow } from './SaveSlotCards';
 
 interface PauseOutcomeModalProps {
   hud: HudSnapshot;
@@ -988,6 +990,13 @@ interface ControlsModalProps {
   autoHideHud: boolean;
   hudAlwaysShow: HudAlwaysShowMap;
   hardwareSummary?: string;
+  /** Chronicle metadata for the SAVE tab (3 slots, empty included). */
+  saveSlots?: SaveSlotMeta[];
+  /** Slot the engine autosaves into (highlighted in the SAVE tab). */
+  activeSaveSlotId?: SaveSlotId | null;
+  onLoadSaveSlot?: (id: SaveSlotId) => void;
+  onNewSaveSlot?: (id: SaveSlotId) => void;
+  onDeleteSaveSlot?: (id: SaveSlotId) => void;
   onSetQuality: (quality: QualityPreset) => void;
   onUpdateGraphics: (partial: Partial<GraphicsSettings>) => void;
   onSetAtmosphere: (preset: AtmospherePreset) => void;
@@ -1053,8 +1062,9 @@ const KEY_LABELS: Array<{ key: keyof KeyBindings; label: string; group?: 'vehicl
   { key: 'flight', label: 'Toggle Superman Flight' },
   { key: 'laserEyes', label: 'Twin Laser Eyes (Hold)' },
   { key: 'superLaser', label: 'Super Beam (Hold Alt — -77 CC/177ms)' },
-  { key: 'reality', label: 'REALITY (10^10^100)! — Unmake Every Celestial Body (Space / Edge)' },
-  { key: 'creation', label: 'TOTAL CREATION Wheel (After The Being of the End)' },
+  { key: 'reality', label: 'REALITY 1E100 — Unmake Everything (After the Being of the End)' },
+  { key: 'formCycle', label: 'CYCLE CELESTIAL FORM (Cel → Shadow → Dark → Celestial)' },
+  { key: 'creation', label: 'TOTAL CREATION Wheel (Celestial Cel only)' },
   { key: 'tendrils', label: 'Whip Lash (Long-Range)' },
   { key: 'bioSlam', label: 'Smash Shockwave (Homing Leap)' },
   { key: 'devastator', label: 'Thorns Eruption (Targeted)' },
@@ -1089,6 +1099,11 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
   autoHideHud,
   hudAlwaysShow,
   hardwareSummary,
+  saveSlots = [],
+  activeSaveSlotId = null,
+  onLoadSaveSlot,
+  onNewSaveSlot,
+  onDeleteSaveSlot,
   onSetQuality,
   onUpdateGraphics,
   onSetAtmosphere,
@@ -1113,7 +1128,7 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
   onResetAllKeybinds,
   onClose,
 }) => {
-  const [tab, setTab] = useState<'graphics' | 'display' | 'world' | 'mobile' | 'keybinds'>('graphics');
+  const [tab, setTab] = useState<'graphics' | 'display' | 'save' | 'world' | 'mobile' | 'keybinds'>('graphics');
   const [listening, setListening] = useState<keyof KeyBindings | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const [renderDistDraft, setRenderDistDraft] = useState(String(Math.round(graphics.renderDistance)));
@@ -1277,6 +1292,20 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
               }`}
             >
               DISPLAY &amp; HUD
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'save'}
+              data-ui-interactive="true"
+              onClick={() => setTab('save')}
+              className={`cel-btn cut-corner-sm px-3 py-2 font-mono-hud text-[11px] font-bold tracking-wider text-left whitespace-nowrap sm:whitespace-normal cursor-pointer shrink-0 ${
+                tab === 'save'
+                  ? 'bg-[#38bdf8] text-[#07060d]'
+                  : 'bg-[#171229] text-[#c7bddb] hover:text-white border border-white/10'
+              }`}
+            >
+              SAVE SLOTS
             </button>
             <button
               type="button"
@@ -1482,6 +1511,54 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                       {r.label}
                     </button>
                   ))}
+                </div>
+                <div className="mt-3 pt-2.5 border-t border-white/10">
+                  <div className="font-mono-hud text-[10px] font-bold tracking-[0.16em] text-[#7dd3fc] uppercase mb-1.5">
+                    QUICK RESOLUTION (TARGET HEIGHT)
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {[
+                      { label: '720P', height: 720 },
+                      { label: '900P', height: 900 },
+                      { label: '1080P', height: 1080 },
+                      { label: 'NATIVE', height: null },
+                    ].map((preset) => {
+                      const viewportH = typeof window !== 'undefined' ? window.innerHeight : 900;
+                      const dpr =
+                        typeof window !== 'undefined'
+                          ? Math.min(window.devicePixelRatio || 1, 1.5)
+                          : 1;
+                      const targetScale =
+                        preset.height === null
+                          ? 1
+                          : Math.max(
+                              0.5,
+                              Math.min(1.25, preset.height / Math.max(1, viewportH * dpr)),
+                            );
+                      const active = Math.abs(graphics.resolutionScale - targetScale) < 0.03;
+                      return (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          data-ui-interactive="true"
+                          data-resolution-preset={preset.label}
+                          onClick={() =>
+                            onUpdateGraphics({
+                              resolutionScale: Math.round(targetScale * 100) / 100,
+                            })
+                          }
+                          className={`cut-corner-sm py-1.5 font-mono-hud text-[10px] font-bold cursor-pointer ${
+                            active
+                              ? 'bg-[#fde68a] text-[#1b1204]'
+                              : 'bg-[#21193a] text-[#cfc5e3] hover:bg-[#312454]'
+                          }`}
+                          title={`Approx. ${preset.height ? `${preset.height}p` : 'native'} internal render height`}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
               )}
@@ -2067,6 +2144,33 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
                 </div>
               </div>
 
+              {/* Mobile Haptic Vibration */}
+              <div className="bg-[#120e21] border border-[#34d399]/35 cut-corner-sm p-3.5">
+                <div className="flex items-center justify-between mb-1">
+                  <span className="font-mono-hud text-xs font-bold tracking-[0.16em] text-[#6ee7b7] uppercase">
+                    HAPTIC VIBRATION
+                  </span>
+                  <span className="font-mono-hud text-xs font-bold text-white">
+                    {Math.round((graphics.hapticsIntensity ?? 0.8) * 100)}%
+                  </span>
+                </div>
+                <p className="text-[11px] text-[#b5aac9] mb-2">
+                  Vibrates the phone on jump, punch, swing, laser, parry and flight actions. 0% disables it.
+                </p>
+                <input
+                  type="range"
+                  data-haptics-range="true"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={Math.round((graphics.hapticsIntensity ?? 0.8) * 100)}
+                  onChange={(e) =>
+                    onUpdateGraphics({ hapticsIntensity: Number(e.target.value) / 100 })
+                  }
+                  className="w-full accent-[#34d399]"
+                />
+              </div>
+
               {/* Mobile Touch Controls */}
               <div className="bg-[#120e21] border border-white/10 cut-corner-sm p-3.5 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2283,6 +2387,114 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
               </div>
                 </>
               )}
+            </>
+          )}
+
+          {/* ==================== TAB 3: SAVE SLOTS / CHRONICLES ==================== */}
+          {tab === 'save' && (
+            <>
+              <div className="bg-[#0b1826] border border-[#38bdf8]/35 cut-corner-sm p-3.5 space-y-1.5">
+                <div className="font-mono-hud text-xs font-bold tracking-[0.16em] text-[#7dd3fc] uppercase">
+                  CHRONICLES &amp; AUTOSAVE
+                </div>
+                <p className="text-[11px] leading-relaxed text-[#bfb5d4]">
+                  This session autosaves into the slot wearing the cyan{' '}
+                  <span className="text-[#7dd3fc] font-bold">AUTOSAVE</span> badge
+                  {activeSaveSlotId ? ` (SLOT 0${activeSaveSlotId})` : ''}. LOAD rebuilds the entire world from
+                  that chronicle — the page reloads on purpose. Keybinds, graphics, HUD and the touch layout are
+                  global, so they follow you between slots; progress, CC, upgrades and form stay per-slot.
+                </p>
+              </div>
+
+              <div className="grid gap-2" data-save-slots="settings">
+                {saveSlots.length > 0 ? (
+                  saveSlots.map((meta) => (
+                    <SaveSlotRow
+                      key={meta.id}
+                      meta={meta}
+                      onLoadSlot={(id) => onLoadSaveSlot?.(id)}
+                      onNewSlot={(id) => onNewSaveSlot?.(id)}
+                      onDeleteSlot={(id) => onDeleteSaveSlot?.(id)}
+                    />
+                  ))
+                ) : (
+                  <div className="font-mono-hud text-[10px] tracking-[0.14em] text-[#6f6588] uppercase">
+                    NO SLOT STORAGE AVAILABLE IN THIS BROWSER CONTEXT
+                  </div>
+                )}
+              </div>
+
+              <div className="bg-[#120e21] border border-white/10 cut-corner-sm p-3.5 space-y-1">
+                <div className="font-mono-hud text-[10px] font-bold tracking-[0.16em] text-[#c4b5fd] uppercase">
+                  SLOT RULES
+                </div>
+                <div className="text-[11px] text-[#a79bb8]">
+                  NEW — replaces that slot with a fresh chronicle while keeping your controls.
+                </div>
+                <div className="text-[11px] text-[#a79bb8]">
+                  DELETE — asks once, then permanently wipes that chronicle (progress, CC and form).
+                </div>
+              </div>
+
+              {/* Danger zone mirror: the full wipe also clears every slot. */}
+              <div className="bg-[#210912] border border-[#ff244c]/60 cut-corner-sm p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="font-mono-hud text-xs font-bold tracking-[0.16em] text-[#ff5c7c] uppercase">
+                      DANGER ZONE · CLEAR ALL DATA
+                    </div>
+                    <div className="text-[11px] text-[#fbcfe8] mt-0.5">
+                      Wipes every save slot, all story progress, Cel Chaos, upgrades, keybinds, mobile layout &amp;
+                      cheats (PC + Mobile).
+                    </div>
+                  </div>
+                  {!confirmReset && (
+                    <button
+                      type="button"
+                      data-clear-all-data-slots="true"
+                      data-ui-interactive="true"
+                      onClick={() => setConfirmReset(true)}
+                      className="cel-btn cut-corner-sm bg-[#ff244c] hover:bg-[#ff3d61] text-white font-mono-hud text-xs font-bold tracking-wider px-4 py-2 cursor-pointer shrink-0"
+                    >
+                      CLEAR ALL DATA
+                    </button>
+                  )}
+                </div>
+                {confirmReset && (
+                  <div
+                    data-clear-data-confirm-box="slots"
+                    className="bg-black/65 border border-[#ff244c] p-3 flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <span className="font-mono-hud text-[10.5px] font-bold tracking-wider text-[#fda4af] uppercase">
+                      CONFIRM PERMANENT WIPE OF EVERY SLOT? THIS CANNOT BE UNDONE.
+                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        data-cancel-clear-data="slots"
+                        data-ui-interactive="true"
+                        onClick={() => setConfirmReset(false)}
+                        className="cut-corner-sm bg-[#23183d] hover:bg-[#332258] text-white font-mono-hud text-[11px] font-bold px-3 py-1.5 cursor-pointer"
+                      >
+                        CANCEL
+                      </button>
+                      <button
+                        type="button"
+                        data-confirm-clear-data="slots"
+                        data-ui-interactive="true"
+                        onClick={() => {
+                          setConfirmReset(false);
+                          onClose();
+                          onClearAllData();
+                        }}
+                        className="cut-corner-sm bg-[#dc2626] hover:bg-[#ef4444] text-white font-mono-hud text-[11px] font-bold px-3.5 py-1.5 cursor-pointer"
+                      >
+                        CONFIRM PERMANENT RESET
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
             </>
           )}
 

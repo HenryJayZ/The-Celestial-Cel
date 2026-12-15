@@ -71,12 +71,70 @@ interface RubbleChunk {
   settled: boolean;
 }
 
+/** Pooled laser scorch decal record (soot body + molten rim share the matrix). */
+interface LaserBurnRecord {
+  active: boolean;
+  age: number;
+  life: number;
+  x: number;
+  y: number;
+  z: number;
+  qx: number;
+  qy: number;
+  qz: number;
+  qw: number;
+  radius: number;
+  heat: number;
+  seed: number;
+  huge: boolean;
+  /** Set once rubble has been spilled so sustained beams never spam new chunks. */
+  spilled: boolean;
+}
+
+/** Rising heat-haze billboard that lingers over a super-laser burn. */
+interface HeatHazeRecord {
+  active: boolean;
+  age: number;
+  life: number;
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  seed: number;
+  alpha: number;
+}
+
+export interface LaserBurnOptions {
+  /** Approx soot radius in metres (defaults: 1.9 small / 8.5 super). */
+  radius?: number;
+  /** Super / ALT laser burn: wider soot, molten rim, rubble spill + lingering heat haze. */
+  huge?: boolean;
+  /** Surface normal of the struck face (defaults to world up = flat ground). */
+  normal?: THREE.Vector3 | null;
+  /** Override fade lifetime (seconds). */
+  life?: number;
+  /** 0..1 initial rim heat (default 1). */
+  intensity?: number;
+}
+
+/** One instanced decal layer (soot body or molten rim) + its instance buffers. */
+interface BurnDecal {
+  geo: THREE.PlaneGeometry;
+  mesh: THREE.InstancedMesh;
+  alpha: Float32Array;
+  heat: Float32Array;
+  seed: Float32Array;
+  alphaAttr: THREE.InstancedBufferAttribute;
+  heatAttr: THREE.InstancedBufferAttribute;
+}
+
 export interface DestructionFxSystem {
   trauma: number;
   hitstopTimer: number;
   addTrauma: (amount: number, hitstopSec?: number) => void;
   setPhysicsMode: (mode: DestructionPhysicsMode) => void;
   setGroundHeightSampler: (fn: (x: number, z: number) => number) => void;
+  setSoftwareGl: (software: boolean) => void;
   spawnExplosion: (x: number, y: number, z: number, power?: number, accentHex?: number) => void;
   spawnDebrisBurst: (x: number, y: number, z: number, count: number, colorHex: number, speedMult?: number) => void;
   spawnBuildingCollapseRubble: (
@@ -89,10 +147,121 @@ export interface DestructionFxSystem {
     colorHex: number,
   ) => void;
   spawnCarExplosionParts: (x: number, y: number, z: number, bodyColorHex: number) => void;
+  /** Scorches any surface the laser touches: soot body + hot orange/red rim that fades. */
+  spawnLaserBurn: (x: number, y: number, z: number, opts?: LaserBurnOptions) => void;
+  /** Drops every pooled burn / haze instance (world reset). */
+  clearLaserBurns: () => void;
   sampleCameraShake: (elapsed: number) => { ox: number; oy: number; oz: number; roll: number };
   update: (dt: number, frustum?: THREE.Frustum | null, playerPos?: THREE.Vector3) => void;
   dispose: () => void;
 }
+
+/** Burn decal pool caps — small laser eyes vs super/ALT laser. */
+export const LASER_BURN_CAPS = { small: 64, large: 24, haze: 8, smallSoftware: 24, largeSoftware: 8, hazeSoftware: 3 };
+const SMALL_BURN_LIFE = 9.5;
+const LARGE_BURN_LIFE = 19.0;
+
+const BURN_VERTEX_SHADER = `
+  attribute float aAlpha;
+  attribute float aHeat;
+  attribute float aSeed;
+  varying vec2 vUv;
+  varying float vAlpha;
+  varying float vHeat;
+  varying float vSeed;
+  void main() {
+    vUv = uv;
+    vAlpha = aAlpha;
+    vHeat = aHeat;
+    vSeed = aSeed;
+    gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+  }
+`;
+
+const BURN_NOISE_GLSL = `
+  float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+  float vnoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = hash21(i);
+    float b = hash21(i + vec2(1.0, 0.0));
+    float c = hash21(i + vec2(0.0, 1.0));
+    float d = hash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+  }
+`;
+
+const BURN_SCORCH_FRAGMENT = `
+  varying vec2 vUv;
+  varying float vAlpha;
+  varying float vHeat;
+  varying float vSeed;
+  ${BURN_NOISE_GLSL}
+  void main() {
+    vec2 p = vUv * 2.0 - 1.0;
+    float r = length(p);
+    if (r > 1.0) discard;
+    float n = vnoise(p * 3.4 + vSeed * 11.3) * 0.62 + vnoise(p * 9.1 - vSeed * 6.7) * 0.38;
+    float edge = 0.74 + (n - 0.5) * 0.34;
+    float body = 1.0 - smoothstep(edge * 0.26, edge, r);
+    float fleck = smoothstep(0.35, 0.95, vnoise(p * 22.0 + vSeed * 31.0));
+    float a = body * (0.68 + fleck * 0.32) * vAlpha;
+    if (a < 0.004) discard;
+    vec3 soot = mix(vec3(0.02, 0.017, 0.019), vec3(0.088, 0.07, 0.058), n);
+    soot = mix(soot, vec3(0.17, 0.06, 0.022), vHeat * 0.38);
+    gl_FragColor = vec4(soot, a * 0.94);
+  }
+`;
+
+const BURN_RIM_FRAGMENT = `
+  uniform float uTime;
+  varying vec2 vUv;
+  varying float vAlpha;
+  varying float vHeat;
+  varying float vSeed;
+  ${BURN_NOISE_GLSL}
+  void main() {
+    vec2 p = vUv * 2.0 - 1.0;
+    float r = length(p);
+    if (r > 1.0) discard;
+    float n = vnoise(p * 4.2 + vSeed * 8.9) * 0.6 + vnoise(p * 11.0 - vSeed * 4.1) * 0.4;
+    float ringR = 0.66 + (n - 0.5) * 0.24;
+    float ring = 1.0 - smoothstep(0.0, 0.19, abs(r - ringR));
+    float inner = 1.0 - smoothstep(0.0, ringR, r);
+    float flick = 0.82 + 0.18 * sin(uTime * 6.1 + vSeed * 27.0);
+    float mask = max(ring, inner * inner * 0.55) * vAlpha * flick;
+    if (mask < 0.004) discard;
+    vec3 hot = mix(vec3(1.0, 0.16, 0.03), vec3(1.0, 0.66, 0.2), vHeat);
+    vec3 col = hot * (0.35 + vHeat * 2.6) + vec3(1.0, 0.92, 0.72) * ring * vHeat * 1.9;
+    gl_FragColor = vec4(col * mask, mask);
+  }
+`;
+
+const HEAT_HAZE_FRAGMENT = `
+  uniform float uTime;
+  varying vec2 vUv;
+  varying float vAlpha;
+  varying float vHeat;
+  varying float vSeed;
+  void main() {
+    vec2 p = vUv * 2.0 - 1.0;
+    float r = length(p);
+    if (r > 1.0) discard;
+    float rise = sin(p.y * 7.5 - uTime * 4.2 + vSeed * 12.0) * 0.5 + 0.5;
+    float crossWave = sin(p.x * 9.0 + uTime * 3.1 + vSeed * 5.0) * 0.5 + 0.5;
+    float wisp = pow(rise * crossWave, 1.8);
+    float body = 1.0 - smoothstep(0.22, 1.0, r);
+    float a = wisp * body * vAlpha * 0.2 * vHeat;
+    if (a < 0.003) discard;
+    vec3 col = vec3(1.0, 0.52, 0.18) * (0.9 + wisp);
+    gl_FragColor = vec4(col * a * 2.4, a);
+  }
+`;
 
 /**
  * Visceral multi-stage destruction engine:
@@ -102,7 +271,8 @@ export interface DestructionFxSystem {
  * - 160-pool physical tumbling concrete/steel/ember debris chunks with gravity & bounce
  * - Multi-frequency trauma^2 directional camera shake + roll + tactile hitstop
  */
-export function createDestructionFx(scene: THREE.Scene): DestructionFxSystem {
+export function createDestructionFx(scene: THREE.Scene, isSoftwareGl = false): DestructionFxSystem {
+  let softwareGl = Boolean(isSoftwareGl);
   const MAX_CORES = 18;
   const MAX_FIRES = 64;
   const MAX_SMOKES = 36;
@@ -336,8 +506,412 @@ export function createDestructionFx(scene: THREE.Scene): DestructionFxSystem {
   if (rubbleBoxInst.instanceColor) rubbleBoxInst.instanceColor.needsUpdate = true;
   carWheelInst.instanceMatrix.needsUpdate = true;
 
+  // =====================================================================
+  // 4b. POOLED LASER BURN DECALS (soot + molten rim + super-laser rubble)
+  //     Four instanced draws total. Zero per-frame allocation: the pools,
+  //     attribute arrays, quaternions and dummy transforms all live here.
+  // =====================================================================
+  const MAX_BURNS_SMALL = softwareGl ? LASER_BURN_CAPS.smallSoftware : LASER_BURN_CAPS.small;
+  const MAX_BURNS_LARGE = softwareGl ? LASER_BURN_CAPS.largeSoftware : LASER_BURN_CAPS.large;
+  const MAX_BURN_HAZE = softwareGl ? LASER_BURN_CAPS.hazeSoftware : LASER_BURN_CAPS.haze;
+  const BURN_CULL_DIST = softwareGl ? 190 : 320;
+
+  const makeBurnRecord = (huge: boolean): LaserBurnRecord => ({
+    active: false,
+    age: 0,
+    life: huge ? LARGE_BURN_LIFE : SMALL_BURN_LIFE,
+    x: 0,
+    y: -9999,
+    z: 0,
+    qx: 0,
+    qy: 0,
+    qz: 0,
+    qw: 1,
+    radius: huge ? 8.5 : 1.9,
+    heat: 0,
+    seed: Math.random() * 10,
+    huge,
+    spilled: false,
+  });
+
+  const burnsSmall: LaserBurnRecord[] = Array.from({ length: MAX_BURNS_SMALL }, () => makeBurnRecord(false));
+  const burnsLarge: LaserBurnRecord[] = Array.from({ length: MAX_BURNS_LARGE }, () => makeBurnRecord(true));
+  const burnHaze: HeatHazeRecord[] = Array.from({ length: MAX_BURN_HAZE }, () => ({
+    active: false,
+    age: 0,
+    life: 6,
+    x: 0,
+    y: -9999,
+    z: 0,
+    radius: 1,
+    seed: Math.random() * 10,
+    alpha: 0,
+  }));
+  let burnSmallCursor = 0;
+  let burnLargeCursor = 0;
+  let burnHazeCursor = 0;
+
+  const makeBurnDecal = (count: number, rim: boolean): BurnDecal => {
+    const geo = new THREE.PlaneGeometry(1, 1);
+    const alpha = new Float32Array(count);
+    const heat = new Float32Array(count);
+    const seed = new Float32Array(count);
+    const alphaAttr = new THREE.InstancedBufferAttribute(alpha, 1);
+    const heatAttr = new THREE.InstancedBufferAttribute(heat, 1);
+    const seedAttr = new THREE.InstancedBufferAttribute(seed, 1);
+    alphaAttr.setUsage(THREE.DynamicDrawUsage);
+    heatAttr.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('aAlpha', alphaAttr);
+    geo.setAttribute('aHeat', heatAttr);
+    geo.setAttribute('aSeed', seedAttr);
+    const mat = new THREE.ShaderMaterial({
+      uniforms: rim ? { uTime: { value: 0 } } : {},
+      vertexShader: BURN_VERTEX_SHADER,
+      fragmentShader: rim ? BURN_RIM_FRAGMENT : BURN_SCORCH_FRAGMENT,
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      side: THREE.DoubleSide,
+      blending: rim ? THREE.AdditiveBlending : THREE.NormalBlending,
+      polygonOffset: true,
+      polygonOffsetFactor: rim ? -8 : -6,
+      polygonOffsetUnits: rim ? -14 : -10,
+    });
+    const mesh = new THREE.InstancedMesh(geo, mat, count);
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.frustumCulled = false;
+    mesh.renderOrder = rim ? 4 : 3;
+    for (let i = 0; i < count; i++) {
+      mesh.setMatrixAt(i, hiddenMat);
+      seed[i] = Math.random() * 10;
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    scene.add(mesh);
+    return { geo, mesh, alpha, heat, seed, alphaAttr, heatAttr };
+  };
+
+  const smallScorch = makeBurnDecal(MAX_BURNS_SMALL, false);
+  const smallRim = makeBurnDecal(MAX_BURNS_SMALL, true);
+  const largeScorch = makeBurnDecal(MAX_BURNS_LARGE, false);
+  const largeRim = makeBurnDecal(MAX_BURNS_LARGE, true);
+
+  const hazeGeo = new THREE.PlaneGeometry(1, 1);
+  const hazeAlpha = new Float32Array(MAX_BURN_HAZE);
+  const hazeHeat = new Float32Array(MAX_BURN_HAZE).fill(1);
+  const hazeSeed = new Float32Array(MAX_BURN_HAZE);
+  const hazeAlphaAttr = new THREE.InstancedBufferAttribute(hazeAlpha, 1);
+  const hazeHeatAttr = new THREE.InstancedBufferAttribute(hazeHeat, 1);
+  const hazeSeedAttr = new THREE.InstancedBufferAttribute(hazeSeed, 1);
+  hazeAlphaAttr.setUsage(THREE.DynamicDrawUsage);
+  hazeGeo.setAttribute('aAlpha', hazeAlphaAttr);
+  hazeGeo.setAttribute('aHeat', hazeHeatAttr);
+  hazeGeo.setAttribute('aSeed', hazeSeedAttr);
+  const hazeMat = new THREE.ShaderMaterial({
+    uniforms: { uTime: { value: 0 } },
+    vertexShader: BURN_VERTEX_SHADER,
+    fragmentShader: HEAT_HAZE_FRAGMENT,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+  });
+  const hazeInst = new THREE.InstancedMesh(hazeGeo, hazeMat, MAX_BURN_HAZE);
+  hazeInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  hazeInst.frustumCulled = false;
+  hazeInst.renderOrder = 5;
+  for (let i = 0; i < MAX_BURN_HAZE; i++) {
+    hazeInst.setMatrixAt(i, hiddenMat);
+    hazeSeed[i] = Math.random() * 10;
+  }
+  hazeInst.instanceMatrix.needsUpdate = true;
+  scene.add(hazeInst);
+
+  const _burnNormal = new THREE.Vector3(0, 1, 0);
+  const _burnZ = new THREE.Vector3(0, 0, 1);
+  const _burnOffset = new THREE.Vector3();
+  const _burnQuat = new THREE.Quaternion();
+
+  const spawnBurnHaze = (x: number, y: number, z: number, radius: number, life: number) => {
+    const idx = burnHazeCursor;
+    burnHazeCursor = (burnHazeCursor + 1) % MAX_BURN_HAZE;
+    const h = burnHaze[idx];
+    h.active = true;
+    h.age = 0;
+    h.life = life;
+    h.x = x;
+    h.y = y;
+    h.z = z;
+    h.radius = radius * 1.25;
+    h.seed = Math.random() * 10;
+    h.alpha = 1;
+    hazeSeed[idx] = h.seed;
+    hazeSeedAttr.needsUpdate = true;
+  };
+
+  const spillBurnRubble = (x: number, y: number, z: number, radius: number) => {
+    const chunks = physicsMode === 'physics' ? (softwareGl ? 12 : 22) : softwareGl ? 5 : 12;
+    const sootCols = [0x241f1c, 0x322a24, 0x1a1716, 0x3f342a];
+    for (let i = 0; i < chunks; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const dist = radius * (0.16 + Math.random() * 0.62);
+      const px = x + Math.cos(a) * dist;
+      const pz = z + Math.sin(a) * dist;
+      const push = 2.4 + Math.random() * 7.2;
+      const big = i % 6 === 0;
+      const slabW = big ? 1.6 + Math.random() * 2.2 : 0.45 + Math.random() * 1.15;
+      const slabH = big ? 0.28 + Math.random() * 0.3 : 0.3 + Math.random() * 0.62;
+      const slabD = big ? 1.3 + Math.random() * 1.9 : 0.45 + Math.random() * 1.25;
+      spawnRubbleBox(
+        px,
+        y + 0.5 + Math.random() * 1.2,
+        pz,
+        Math.cos(a) * push,
+        3.4 + Math.random() * 6.4,
+        Math.sin(a) * push,
+        slabW,
+        slabH,
+        slabD,
+        sootCols[i % sootCols.length],
+        13 + Math.random() * 6,
+        0.3,
+      );
+    }
+    if (rubbleBoxInst.instanceColor) rubbleBoxInst.instanceColor.needsUpdate = true;
+  };
+
+  const spawnLaserBurn = (x: number, y: number, z: number, opts: LaserBurnOptions = {}) => {
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return;
+    const huge = opts.huge === true;
+    const pool = huge ? burnsLarge : burnsSmall;
+    const count = pool.length;
+    const wantR = Math.max(
+      huge ? 3.0 : 0.55,
+      Math.min(huge ? 15.0 : 3.4, Number.isFinite(opts.radius as number) ? (opts.radius as number) : huge ? 8.5 : 1.9),
+    );
+    const intensity = Math.max(0.15, Math.min(1, Number.isFinite(opts.intensity as number) ? (opts.intensity as number) : 1));
+
+    // Merge with the closest live burn so a sustained beam deepens one scorch
+    // instead of filling the pool with a hundred stacked quads.
+    let mergeIdx = -1;
+    let mergeBest = Infinity;
+    for (let i = 0; i < count; i++) {
+      const b = pool[i];
+      if (!b.active) continue;
+      const dx = b.x - x;
+      const dy = b.y - y;
+      const dz = b.z - z;
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 < mergeBest) {
+        mergeBest = d2;
+        mergeIdx = i;
+      }
+    }
+    const mergeR = wantR * (huge ? 1.05 : 0.8);
+    if (mergeIdx >= 0 && mergeBest < mergeR * mergeR) {
+      const b = pool[mergeIdx];
+      b.age = Math.min(b.age, 0.35);
+      b.radius = Math.min(huge ? 16 : 3.8, Math.max(b.radius, wantR * 0.94));
+      b.heat = Math.max(b.heat, intensity);
+      b.life = opts.life ?? b.life;
+      if (huge && !b.spilled) {
+        b.spilled = true;
+        spillBurnRubble(b.x, b.y, b.z, b.radius);
+        const groundY = sampleGroundHeight(b.x, b.z);
+        if (Math.abs(b.y - groundY) < 2.4) {
+          spawnDebrisBurst(b.x, b.y + 0.35, b.z, softwareGl ? 5 : 10, 0x3a2f28, 0.7);
+        }
+      }
+      return;
+    }
+
+    const idx = huge ? burnLargeCursor : burnSmallCursor;
+    if (huge) burnLargeCursor = (burnLargeCursor + 1) % MAX_BURNS_LARGE;
+    else burnSmallCursor = (burnSmallCursor + 1) % MAX_BURNS_SMALL;
+
+    const b = pool[idx];
+    b.active = true;
+    b.age = 0;
+    b.life = opts.life ?? (huge ? LARGE_BURN_LIFE : SMALL_BURN_LIFE);
+    b.x = x;
+    b.y = y;
+    b.z = z;
+    b.radius = wantR;
+    b.heat = intensity;
+    b.seed = Math.random() * 10;
+    b.spilled = false;
+
+    const n = opts.normal;
+    if (n && Number.isFinite(n.x) && Number.isFinite(n.y) && Number.isFinite(n.z)) {
+      _burnNormal.set(n.x, n.y, n.z);
+    } else {
+      _burnNormal.set(0, 1, 0);
+    }
+    if (_burnNormal.lengthSq() < 1e-6) _burnNormal.set(0, 1, 0);
+    _burnNormal.normalize();
+    _burnQuat.setFromUnitVectors(_burnZ, _burnNormal);
+    b.qx = _burnQuat.x;
+    b.qy = _burnQuat.y;
+    b.qz = _burnQuat.z;
+    b.qw = _burnQuat.w;
+
+    if (huge) {
+      b.spilled = true;
+      if (_burnNormal.y > 0.7) spillBurnRubble(x, y, z, wantR);
+      spawnBurnHaze(x, y + wantR * 0.25, z, wantR, 7.5);
+    }
+  };
+
+  const clearLaserBurns = () => {
+    for (const pool of [burnsSmall, burnsLarge]) {
+      for (let i = 0; i < pool.length; i++) {
+        pool[i].active = false;
+        pool[i].age = 0;
+      }
+    }
+    for (let i = 0; i < MAX_BURNS_SMALL; i++) {
+      smallScorch.mesh.setMatrixAt(i, hiddenMat);
+      smallRim.mesh.setMatrixAt(i, hiddenMat);
+      smallScorch.alpha[i] = 0;
+      smallScorch.heat[i] = 0;
+    }
+    for (let i = 0; i < MAX_BURNS_LARGE; i++) {
+      largeScorch.mesh.setMatrixAt(i, hiddenMat);
+      largeRim.mesh.setMatrixAt(i, hiddenMat);
+      largeScorch.alpha[i] = 0;
+      largeScorch.heat[i] = 0;
+    }
+    for (let i = 0; i < MAX_BURN_HAZE; i++) {
+      burnHaze[i].active = false;
+      hazeInst.setMatrixAt(i, hiddenMat);
+      hazeAlpha[i] = 0;
+    }
+    smallScorch.mesh.instanceMatrix.needsUpdate = true;
+    smallRim.mesh.instanceMatrix.needsUpdate = true;
+    largeScorch.mesh.instanceMatrix.needsUpdate = true;
+    largeRim.mesh.instanceMatrix.needsUpdate = true;
+    hazeInst.instanceMatrix.needsUpdate = true;
+    smallScorch.alphaAttr.needsUpdate = true;
+    smallScorch.heatAttr.needsUpdate = true;
+    smallRim.alphaAttr.needsUpdate = true;
+    smallRim.heatAttr.needsUpdate = true;
+    largeScorch.alphaAttr.needsUpdate = true;
+    largeScorch.heatAttr.needsUpdate = true;
+    largeRim.alphaAttr.needsUpdate = true;
+    largeRim.heatAttr.needsUpdate = true;
+    hazeAlphaAttr.needsUpdate = true;
+  };
+
   let trauma = 0;
   let hitstopTimer = 0;
+
+  const setSoftwareGl = (soft: boolean) => {
+    softwareGl = Boolean(soft);
+  };
+
+  /**
+   * Advances one burn pool. Purely in-place: matrices, alpha and heat are
+   * written straight into the preallocated instance buffers.
+   */
+  const stepBurnDecal = (
+    poolArray: LaserBurnRecord[],
+    scorch: BurnDecal,
+    rim: BurnDecal,
+    dt: number,
+    playerPos?: THREE.Vector3,
+  ) => {
+    let dirty = false;
+    const cullSq = BURN_CULL_DIST * BURN_CULL_DIST;
+    for (let i = 0; i < poolArray.length; i++) {
+      const b = poolArray[i];
+      if (!b.active) continue;
+      b.age += dt;
+      if (b.age >= b.life) {
+        b.active = false;
+        scorch.mesh.setMatrixAt(i, hiddenMat);
+        rim.mesh.setMatrixAt(i, hiddenMat);
+        scorch.alpha[i] = 0;
+        scorch.heat[i] = 0;
+        rim.alpha[i] = 0;
+        rim.heat[i] = 0;
+        dirty = true;
+        continue;
+      }
+      const u = b.age / b.life;
+      const fade = u < 0.55 ? 1 : 1 - (u - 0.55) / 0.45;
+      const heat = b.heat * Math.exp(-b.age * (b.huge ? 0.4 : 0.95));
+      const alpha = fade * (b.huge ? 1 : 0.92);
+      if (playerPos) {
+        const dx = b.x - playerPos.x;
+        const dz = b.z - playerPos.z;
+        if (dx * dx + dz * dz > cullSq) {
+          scorch.mesh.setMatrixAt(i, hiddenMat);
+          rim.mesh.setMatrixAt(i, hiddenMat);
+          scorch.alpha[i] = 0;
+          rim.alpha[i] = 0;
+          dirty = true;
+          continue;
+        }
+      }
+      if (!b.active) continue;
+      const lift = 0.035 + b.radius * 0.012;
+      dummy.quaternion.set(b.qx, b.qy, b.qz, b.qw);
+      // Offset along the recorded surface normal so decals never z-fight.
+      _burnOffset.set(0, 0, 1).applyQuaternion(dummy.quaternion).multiplyScalar(lift);
+      dummy.position.set(b.x + _burnOffset.x, b.y + _burnOffset.y, b.z + _burnOffset.z);
+      dummy.scale.set(b.radius * 2, b.radius * 2, 1);
+      dummy.updateMatrix();
+      scorch.mesh.setMatrixAt(i, dummy.matrix);
+      rim.mesh.setMatrixAt(i, dummy.matrix);
+      scorch.alpha[i] = alpha;
+      rim.alpha[i] = alpha;
+      scorch.heat[i] = heat;
+      rim.heat[i] = heat;
+      dirty = true;
+    }
+    if (dirty) {
+      scorch.mesh.instanceMatrix.needsUpdate = true;
+      rim.mesh.instanceMatrix.needsUpdate = true;
+      scorch.alphaAttr.needsUpdate = true;
+      scorch.heatAttr.needsUpdate = true;
+      rim.alphaAttr.needsUpdate = true;
+      rim.heatAttr.needsUpdate = true;
+    }
+  };
+
+  const stepBurnHaze = (dt: number, playerPos?: THREE.Vector3) => {
+    let dirty = false;
+    for (let i = 0; i < MAX_BURN_HAZE; i++) {
+      const h = burnHaze[i];
+      if (!h.active) continue;
+      h.age += dt;
+      if (h.age >= h.life) {
+        h.active = false;
+        hazeInst.setMatrixAt(i, hiddenMat);
+        hazeAlpha[i] = 0;
+        dirty = true;
+        continue;
+      }
+      const u = h.age / h.life;
+      if (!playerPos) {
+        hazeInst.setMatrixAt(i, hiddenMat);
+        hazeAlpha[i] = 0;
+        dirty = true;
+        continue;
+      }
+      const grow = 1 + u * 0.55;
+      dummy.position.set(h.x, h.y + h.radius * 0.42 + u * h.radius * 0.3, h.z);
+      dummy.lookAt(playerPos.x, dummy.position.y, playerPos.z);
+      dummy.scale.set(h.radius * 2 * grow, h.radius * 1.7 * grow, 1);
+      dummy.updateMatrix();
+      hazeInst.setMatrixAt(i, dummy.matrix);
+      hazeAlpha[i] = Math.max(0, 1 - u) * (u < 0.18 ? u / 0.18 : 1) * 0.95;
+      dirty = true;
+    }
+    if (dirty) {
+      hazeInst.instanceMatrix.needsUpdate = true;
+      hazeAlphaAttr.needsUpdate = true;
+    }
+  };
 
   const setPhysicsMode = (mode: DestructionPhysicsMode) => {
     physicsMode = mode;
@@ -896,6 +1470,16 @@ export function createDestructionFx(scene: THREE.Scene): DestructionFxSystem {
     };
     stepRubblePool(rubbleBoxes, rubbleBoxInst);
     stepRubblePool(carWheels, carWheelInst);
+
+    // Laser burn decals + lingering super-laser heat haze (fully pooled).
+    const rimSmallMat = smallRim.mesh.material as THREE.ShaderMaterial;
+    const rimLargeMat = largeRim.mesh.material as THREE.ShaderMaterial;
+    rimSmallMat.uniforms.uTime.value += dt;
+    rimLargeMat.uniforms.uTime.value += dt;
+    hazeMat.uniforms.uTime.value += dt;
+    stepBurnDecal(burnsSmall, smallScorch, smallRim, dt, playerPos);
+    stepBurnDecal(burnsLarge, largeScorch, largeRim, dt, playerPos);
+    stepBurnHaze(dt, playerPos);
   };
 
   return {
@@ -908,14 +1492,31 @@ export function createDestructionFx(scene: THREE.Scene): DestructionFxSystem {
     addTrauma,
     setPhysicsMode,
     setGroundHeightSampler,
+    setSoftwareGl,
     spawnExplosion,
     spawnDebrisBurst,
     spawnBuildingCollapseRubble,
     spawnCarExplosionParts,
+    spawnLaserBurn,
+    clearLaserBurns,
     sampleCameraShake,
     update: updateDfx,
     dispose: () => {
-      scene.remove(coreInst, fireInst, smokeInst, swInst, debInst, rubbleBoxInst, carWheelInst, flashLight);
+      scene.remove(
+        coreInst,
+        fireInst,
+        smokeInst,
+        swInst,
+        debInst,
+        rubbleBoxInst,
+        carWheelInst,
+        flashLight,
+        smallScorch.mesh,
+        smallRim.mesh,
+        largeScorch.mesh,
+        largeRim.mesh,
+        hazeInst,
+      );
       sphereGeo.dispose();
       coreMat.dispose();
       fireMat.dispose();
@@ -928,6 +1529,14 @@ export function createDestructionFx(scene: THREE.Scene): DestructionFxSystem {
       rubbleBoxMat.dispose();
       carWheelGeo.dispose();
       carWheelMat.dispose();
+      for (const decal of [smallScorch, smallRim, largeScorch, largeRim]) {
+        decal.geo.dispose();
+        (decal.mesh.material as THREE.Material).dispose();
+        decal.mesh.dispose();
+      }
+      hazeGeo.dispose();
+      hazeMat.dispose();
+      hazeInst.dispose();
     },
   };
 }

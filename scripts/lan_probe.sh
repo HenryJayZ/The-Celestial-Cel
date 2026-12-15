@@ -35,18 +35,18 @@ VITE_PID=$!
 
 echo "Waiting for LAN server :3199 and Vite :3200…"
 for _ in $(seq 1 120); do
-  if curl -sf "http://127.0.0.1:3199/health" >/dev/null 2>&1 && curl -sf "$BASE/" >/dev/null 2>&1; then
+  if curl --noproxy '*' -sf "http://127.0.0.1:3199/health" >/dev/null 2>&1 && curl --noproxy '*' -sf "$BASE/" >/dev/null 2>&1; then
     break
   fi
   sleep 0.5
 done
 
-if ! curl -sf "http://127.0.0.1:3199/health" >/dev/null 2>&1; then
+if ! curl --noproxy '*' -sf "http://127.0.0.1:3199/health" >/dev/null 2>&1; then
   echo "ERROR: LAN server did not start. See $OUT/server.log" >&2
   tail -30 "$OUT/server.log" >&2 || true
   exit 1
 fi
-if ! curl -sf "$BASE/" >/dev/null 2>&1; then
+if ! curl --noproxy '*' -sf "$BASE/" >/dev/null 2>&1; then
   echo "ERROR: Vite did not start. See $OUT/vite.log" >&2
   tail -30 "$OUT/vite.log" >&2 || true
   exit 1
