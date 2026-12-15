@@ -25,3 +25,7 @@ release-win/
 /android/app/src/main/assets/public/
 
 
+
+# AI Studio scratch / generated listings
+.aistudio/
+ls -R.txt
