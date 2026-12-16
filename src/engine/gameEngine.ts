@@ -169,6 +169,7 @@ export interface GameEngineAPI {
   toggleMute: () => void;
   toggleFirstPerson: () => void;
   togglePhotoMode: () => void;
+  captureScreenshot: () => boolean;
   selectMission: (missionId: string, teleport?: boolean) => void;
   selectVillainMission: (chapter: number) => void;
   warpToSingularityBoss: () => void;
@@ -433,7 +434,9 @@ export function createGameEngine(
   const applyCustomGraphics = (g: GraphicsSettings) => {
     const cosmicSpaceView = inSpace && !planetaryWorld.isActive() && !combat.singularityArenaActive;
     rctx.applyGraphicsSettings(g, cosmicSpaceView);
-    cosmic.setMaxViewDistance(computeSpaceRenderDistance(g.renderDistance));
+    cosmic.setMaxViewDistance(
+      Math.min(2_000_000, Math.max(900_000, Math.round(g.renderDistance * 400))),
+    );
     cosmic.setShowOrbitLines(g.showOrbitLines);
     const atmoQ: QualityPreset =
       g.shadowQuality === 'off'
@@ -1570,7 +1573,6 @@ export function createGameEngine(
     }
     destructionFx.spawnExplosion(pos.x, pos.y, pos.z, 7.5, 0xffffff);
     realityFlash = 1;
-    universeTear = Math.max(universeTear, 1);
     trauma = 1;
     sound.playExplosion();
     sound.playSonicBoom();
@@ -1996,6 +1998,9 @@ export function createGameEngine(
   ): BuildingDamageResult => {
     if (buildingId.startsWith('pe_b_')) {
       const collapsedPe = proceduralEarth.damageBuilding(buildingId, amount, (bx, by, bz) => {
+        // Scorches are world-space decals: detach them the instant the wall
+        // they were painted on is gone, otherwise they hang in mid-air.
+        destructionFx.clearBurnsForBuilding(buildingId);
         player.buildingsToppled++;
         advanceVillainProgress('destroy_buildings', 1);
         sound.playBuildingCollapse();
@@ -2031,6 +2036,7 @@ export function createGameEngine(
       rapier.removeColliderById(res.removedColliderIds[i]);
     }
     if (res.collapsed) {
+      destructionFx.clearBurnsForBuilding(buildingId);
       rapier.removeBuilding(buildingId);
       player.buildingsToppled++;
       advanceVillainProgress('destroy_buildings', 1);
@@ -3072,7 +3078,6 @@ export function createGameEngine(
     realityCooldown = cheats.noCooldowns ? 0 : REALITY_COOLDOWN_SEC;
     realityFlash = 1;
     realityTearHold = 2.6;
-    universeTear = 1;
     sound.playDevastator();
     sound.playExplosion();
     trauma = Math.min(1, trauma + 1);
@@ -3664,6 +3669,15 @@ export function createGameEngine(
 
     if (phase !== 'playing') return;
 
+    // Photo mode is intentionally handled outside stepSimulation: the sim is
+    // paused while orbiting the camera, so a U press inside the loop could
+    // never reach the toggle again. This makes U open AND close the studio.
+    if (code === save.keybinds.photoMode && !e.repeat) {
+      e.preventDefault();
+      api.togglePhotoMode();
+      return;
+    }
+
     // Prevent focused HUD/menu buttons from intercepting Space/Enter or held movement keys during live gameplay
     const activeEl = document.activeElement as HTMLElement | null;
     if (
@@ -3992,14 +4006,9 @@ export function createGameEngine(
     if (creationCooldown > 0) creationCooldown = Math.max(0, creationCooldown - dt);
     if (realityFlash > 0) realityFlash = Math.max(0, realityFlash - dt * 1.6);
     if (realityTearHold > 0) realityTearHold = Math.max(0, realityTearHold - dt);
-    const tearTarget =
-      realityTearHold > 0 ||
-      (celestialForm === 'celestial' &&
-        totalCreationUnlocked &&
-        (player.superLaserCharging || superLaserFiring || player.superLaserFireTimer > 0))
-        ? 1
-        : 0;
-    universeTear += (tearTarget - universeTear) * Math.min(1, dt * 4.5);
+    // Reality no longer draws a white tear/crack overlay: the shockwave, camera
+    // trauma and banner carry the moment without a permanent middle-screen slab.
+    universeTear = 0;
     if (player.comboTimer > 0) {
       player.comboTimer -= dt;
       if (player.comboTimer <= 0) player.combo = 0;
@@ -4107,7 +4116,10 @@ export function createGameEngine(
       warpBoostTimer = Math.max(0, warpBoostTimer - dt);
     }
     if (keysJustPressed.has(save.keybinds.hijack)) triggerHijackOrConsume();
-    if (keysJustPressed.has(save.keybinds.lockOn)) {
+    if (keysJustPressed.has(save.keybinds.lockOn) && !save.keybinds.lockOn.startsWith('Mouse')) {
+      // Mouse lock-on is already edge-triggered in onMouseDown. Letting the
+      // same press through here toggled the lock twice (lock then instant
+      // release), which is why middle-click looked broken.
       cycleTargetLockOn();
     }
     if (keysJustPressed.has(save.keybinds.cameraView)) {
@@ -4117,9 +4129,6 @@ export function createGameEngine(
     if (cosmicBlackout > 0) cosmicBlackout = Math.max(0, cosmicBlackout - dt * 0.22);
     if (keysJustPressed.has(save.keybinds.warp)) {
       api.warpToTargetStar();
-    }
-    if (keysJustPressed.has(save.keybinds.photoMode)) {
-      api.togglePhotoMode();
     }
     if (keysJustPressed.has('KeyT')) {
       api.cycleWeather();
@@ -6005,6 +6014,7 @@ export function createGameEngine(
             destructionFx.spawnLaserBurn(superAim.point.x, superAim.point.y, superAim.point.z, {
               huge: true,
               radius: darkCelActive ? 11 : shadowCelActive ? 9 : 7.5,
+              buildingId: superAim.buildingId ?? undefined,
             });
             living.panicPedestriansNear(superAim.point.x, superAim.point.z, 34, true);
           }
@@ -6202,6 +6212,7 @@ export function createGameEngine(
           }
           destructionFx.spawnLaserBurn(aimHit.point.x, aimHit.point.y, aimHit.point.z, {
             radius: 1.3 + beamPower * 0.45,
+            buildingId: aimHit.buildingId ?? undefined,
             normal: aimHit.buildingId
               ? Scratch.v6.set(0, 0, -1).applyQuaternion(camera.quaternion)
               : undefined,
@@ -8293,6 +8304,23 @@ export function createGameEngine(
         clearInputs();
       }
       emitHud();
+    },
+    captureScreenshot: () => {
+      // Canvas-only capture: the React HUD lives in DOM, so the PNG is always
+      // a clean GUI-free shot even while the HUD is visible.
+      const data = rctx.captureFrame();
+      if (!data) {
+        setBanner('SCREENSHOT FAILED — WEBGL BUFFER UNAVAILABLE', 1.8);
+        return false;
+      }
+      const a = document.createElement('a');
+      a.href = data;
+      a.download = `celestial-cel-${new Date().toISOString().replace(/[:.]/g, '-')}.png`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setBanner('SCREENSHOT SAVED TO DOWNLOADS', 1.8);
+      return true;
     },
     selectMission: (missionId, teleport = false) => {
       const m = combat.startMission(missionId, teleport);

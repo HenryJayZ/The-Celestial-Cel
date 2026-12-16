@@ -46,6 +46,8 @@ interface GameHUDProps {
       | 'lockOn',
   ) => void;
   onTogglePhoto: () => void;
+  onScreenshot: () => void;
+  onHideHud: () => void;
   onToggleCamera: () => void;
   onOpenMissions: () => void;
   onOpenSettings: () => void;
@@ -170,6 +172,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onCycleMinimapZoom,
   onTriggerPower,
   onTogglePhoto,
+  onScreenshot,
+  onHideHud,
   onToggleCamera,
   onOpenMissions,
   onOpenSettings,
@@ -1086,19 +1090,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           })}
         </div>
       )}
-      {/* The tear itself is a real post-process hole in renderer.ts. Only a
-          faint reality-burn vignette remains in the DOM. */}
-      {hud.universeTear > 0.01 && (
-        <div
-          data-universe-tear="true"
-          className="fixed inset-0 z-10 pointer-events-none overflow-hidden"
-          style={{ opacity: Math.min(1, 0.18 + hud.universeTear * 0.42) }}
-        >
-          <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_50%,transparent_38%,rgba(8,3,14,0.55)_100%)]" />
-        </div>
-      )}
-      {/* Reality flash is handled inside the renderer's torn-hole shader;
-          no full-screen white DOM sheet here. */}
+      {/* The old white reality-crack overlay is intentionally gone: the tear
+          shader feed is forced to 0 and no DOM sheet is drawn here. */}
       {hud.edgeArenaActive && (
         <div
           data-edge-arena="true"
@@ -2031,6 +2024,46 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2">
               <path d="M4 8H7L9 5H15L17 8H20V19H4V8Z" />
               <circle cx="12" cy="13" r="3.4" />
+            </svg>
+          </button>
+
+          <button
+            type="button"
+            tabIndex={-1}
+            title="Save a clean screenshot (no GUI) to Downloads"
+            aria-label="Save Screenshot"
+            data-screenshot-btn="true"
+            data-ui-interactive="true"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onScreenshot();
+            }}
+            className="villain-panel cut-corner-sm w-9 h-9 flex items-center justify-center text-[#a7f3d0] hover:border-[#34d399] cursor-pointer"
+          >
+            <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M4 8H7L9 5H15L17 8H20V19H4V8Z" />
+              <circle cx="12" cy="13" r="3.4" />
+              <path d="M17 2.5V6M15.2 4.2H18.8" strokeLinecap="round" />
+            </svg>
+          </button>
+
+          <button
+            type="button"
+            tabIndex={-1}
+            title="Temporarily hide the entire GUI"
+            aria-label="Hide GUI"
+            data-hide-hud-btn="true"
+            data-ui-interactive="true"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onHideHud();
+            }}
+            className="villain-panel cut-corner-sm w-9 h-9 flex items-center justify-center text-[#c4b5fd] hover:border-[#a78bfa] cursor-pointer"
+          >
+            <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" />
+              <circle cx="12" cy="12" r="3" />
+              <path d="M4 20L20 4" strokeLinecap="round" />
             </svg>
           </button>
 

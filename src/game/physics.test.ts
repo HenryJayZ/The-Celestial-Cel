@@ -832,10 +832,10 @@ test('Shift-flight building smash-through, cumulative deep crater digging, Alt S
 
 test('NASA Space 100x render distance, relativistic black hole gravity, planet cut resistance, Procedural Earth biomes, and Orbit Lines sanitization', () => {
   // 1. Space render distance scales 100x up to 10,000,000m when maxed at 100,000m
-  assert.equal(computeSpaceRenderDistance(960), 250000);
+  assert.equal(computeSpaceRenderDistance(960), 2500000);
   assert.equal(computeSpaceRenderDistance(25000), 2500000);
   assert.equal(computeSpaceRenderDistance(100000), 10000000);
-  assert.equal(computeSpaceRenderDistance(Number.NaN), 250000);
+  assert.equal(computeSpaceRenderDistance(Number.NaN), 2500000);
 
   // 2. Sanitize renderDistance up to 100,000m and showOrbitLines toggle
   const maxGfx = sanitizeGraphicsSettings({

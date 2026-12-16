@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { CelestialForm, CheatState, EarthZoneMode, HudSnapshot, MissionDef, UpgradeState } from '../game/types';
 
 interface CheatMenuProps {
@@ -44,6 +44,17 @@ export const CheatMenu: React.FC<CheatMenuProps> = ({
 }) => {
   const [expanded, setExpanded] = useState(false);
   const [maxUpgradePreview, setMaxUpgradePreview] = useState(false);
+  // The CHEATS chip doubles as a drag handle so the whole console can be moved
+  // anywhere on screen (and stays where the player parked it).
+  const [dragPos, setDragPos] = useState({ x: 0, y: 0 });
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    baseX: number;
+    baseY: number;
+    moved: boolean;
+  } | null>(null);
   const maxChapter = Math.max(1, missions.length || hud.totalMissions || 55);
   const [selectedChapter, setSelectedChapter] = useState<number>(hud.activeMissionChapter || 1);
   const [ccDraft, setCcDraft] = useState<string>(String(Math.round(hud.chaosPoints)));
@@ -85,18 +96,67 @@ export const CheatMenu: React.FC<CheatMenuProps> = ({
     { key: 'unlimitedCc', label: 'UNLIMITED CEL CHAOS' },
   ];
 
+  const beginDrag = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0) return;
+    dragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      baseX: dragPos.x,
+      baseY: dragPos.y,
+      moved: false,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const moveDrag = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const d = dragRef.current;
+    if (!d || d.pointerId !== e.pointerId) return;
+    const dx = e.clientX - d.startX;
+    const dy = e.clientY - d.startY;
+    if (!d.moved && Math.hypot(dx, dy) > 3) d.moved = true;
+    if (!d.moved) return;
+    const maxX = Math.max(80, window.innerWidth * 0.42);
+    const maxY = Math.max(80, window.innerHeight * 0.42);
+    setDragPos({
+      x: Math.max(-maxX, Math.min(maxX, d.baseX + dx)),
+      y: Math.max(-maxY, Math.min(maxY, d.baseY + dy)),
+    });
+  };
+
+  const endDrag = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const d = dragRef.current;
+    if (!d || d.pointerId !== e.pointerId) return;
+    dragRef.current = null;
+    if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    e.currentTarget.blur();
+    if (!d.moved) setExpanded((v) => !v);
+  };
+
   return (
-    <div className={`${anchorClass} pointer-events-auto select-none`} data-cheat-menu="true">
+    <div
+      className={`${anchorClass} pointer-events-auto select-none will-change-transform`}
+      data-cheat-menu="true"
+      style={{ transform: `translate(${dragPos.x}px, ${dragPos.y}px)` }}
+    >
       <button
         type="button"
         tabIndex={-1}
         data-cheat-toggle="true"
         data-ui-interactive="true"
-        onClick={(e) => {
-          e.currentTarget.blur();
-          setExpanded((v) => !v);
+        onPointerDown={beginDrag}
+        onPointerMove={moveDrag}
+        onPointerUp={endDrag}
+        onPointerCancel={endDrag}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setExpanded((v) => !v);
+          }
         }}
-        className={`cut-corner-sm px-3 py-1.5 font-mono-hud text-[10px] sm:text-[11px] font-bold tracking-[0.16em] uppercase flex items-center gap-2 cursor-pointer transition-colors shadow-[0_0_22px_rgba(255,36,76,0.35)] ${
+        className={`cut-corner-sm px-3 py-1.5 font-mono-hud text-[10px] sm:text-[11px] font-bold tracking-[0.16em] uppercase flex items-center gap-2 cursor-grab active:cursor-grabbing touch-none transition-colors shadow-[0_0_22px_rgba(255,36,76,0.35)] ${
           expanded
             ? 'bg-[#ff244c] text-white border border-white/60'
             : 'bg-[#120820]/94 text-[#fde68a] border border-[#ff244c]/75 hover:border-[#fde68a]'

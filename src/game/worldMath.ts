@@ -2093,7 +2093,10 @@ export async function clearAllPersistentSave(): Promise<SaveData> {
  */
 export function computeSpaceRenderDistance(renderDistance: number): number {
   const safe = Number.isFinite(renderDistance) ? Math.max(320, Math.min(100000, renderDistance)) : 960;
-  return Math.max(250000, Math.round(safe * 100));
+  // Deep space now spans millions of units (real-system orbit spacing). The
+  // floor is deliberately huge so the default view can still see the rest of
+  // the solar system instead of clipping it at 250 km.
+  return Math.max(2500000, Math.round(safe * 100));
 }
 
 /**
@@ -2469,9 +2472,10 @@ export function computeStarProximityGlare(
   };
 }
 
-// Stretched solar systems (NASA_VISUAL_ORBIT_SCALE 5.4) need a wider cell so
-// the largest authored orbit stays inside one streamed sector.
-export const COSMIC_SECTOR_SIZE = 48000;
+// Stretched solar systems (NASA_VISUAL_ORBIT_SCALE 54) need a much wider cell
+// so the largest authored orbit stays inside one streamed sector and planets
+// never pop out while the player is still flying toward them.
+export const COSMIC_SECTOR_SIZE = 320000;
 
 export type CosmicSystemArchetype =
   | 'binary_tatooine'

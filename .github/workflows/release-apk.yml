@@ -38,7 +38,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: TheCelestialCel-APK-${{ github.ref_name }}
-          path: apk/TheCelestialCel-2612.14.0.apk
+          path: apk/TheCelestialCel-2612.15.2.apk
           retention-days: 90
 
       - name: Attach APK to GitHub Release
@@ -47,6 +47,6 @@ jobs:
         with:
           tag_name: ${{ github.ref_name }}
           files: |
-            apk/TheCelestialCel-2612.14.0.apk
-            apk/TheCelestialCel-offline.apk
+            apk/TheCelestialCel-2612.15.2.apk
+            apk/TheCelestialCel-2612.15.2-offline.apk
           generate_release_notes: true

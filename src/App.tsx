@@ -53,6 +53,7 @@ export default function App() {
   const [controlsOpen, setControlsOpen] = useState(false);
   const [waypointsOpen, setWaypointsOpen] = useState(false);
   const [hudLayoutEditorOpen, setHudLayoutEditorOpen] = useState(false);
+  const [hudHidden, setHudHidden] = useState(false);
   const [uiVersion, setUiVersion] = useState(0);
   // Save-slot cards are read on demand (localStorage parse) — never per HUD tick.
   const [saveSlots, setSaveSlots] = useState<SaveSlotMeta[]>(() => listSaveSlots());
@@ -536,13 +537,15 @@ export default function App() {
         />
       )}
 
-      {hud && (hud.phase === 'playing' || hud.phase === 'dying' || hud.phase === 'cutscene') && (
+      {hud && !hudHidden && (hud.phase === 'playing' || hud.phase === 'dying' || hud.phase === 'cutscene') && (
         <GameHUD
           hud={hud}
           onAttachMinimap={handleAttachMinimap}
           onCycleMinimapZoom={() => engineRef.current?.cycleMinimapZoom()}
           onTriggerPower={handleTriggerPower}
           onTogglePhoto={() => engineRef.current?.togglePhotoMode()}
+          onScreenshot={() => engineRef.current?.captureScreenshot()}
+          onHideHud={() => setHudHidden(true)}
           onToggleCamera={() => engineRef.current?.toggleFirstPerson()}
           onOpenMissions={() => setMissionsOpen(true)}
           onOpenSettings={() => setControlsOpen(true)}
@@ -577,6 +580,21 @@ export default function App() {
             setUiVersion((v) => v + 1);
           }}
         />
+      )}
+
+      {hud && hudHidden && (hud.phase === 'playing' || hud.phase === 'dying' || hud.phase === 'cutscene') && (
+        <button
+          type="button"
+          data-show-hud-btn="true"
+          data-ui-interactive="true"
+          onClick={(e) => {
+            e.currentTarget.blur();
+            setHudHidden(false);
+          }}
+          className="fixed top-3 right-3 sm:top-4 sm:right-4 z-40 cut-corner-sm bg-[#120820]/90 border border-[#a78bfa]/70 px-3 py-2 font-mono-hud text-[10px] font-bold tracking-[0.16em] text-[#ddd6fe] hover:text-white hover:border-[#c4b5fd] cursor-pointer shadow-[0_0_22px_rgba(167,139,250,0.35)]"
+        >
+          SHOW UI
+        </button>
       )}
 
       {hud && hud.cheatUnlocked && saveData && (

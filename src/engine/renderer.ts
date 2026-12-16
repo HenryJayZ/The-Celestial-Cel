@@ -38,6 +38,8 @@ export interface RendererContext {
   setStarBloomBoost: (bloomBoost: number, exposureBoost: number) => void;
   resize: (w: number, h: number) => void;
   renderFrame: () => void;
+  /** Renders one fresh frame and returns a PNG data URL of the WebGL canvas (no DOM HUD). */
+  captureFrame: () => string | null;
   prewarmShaders: () => Promise<void>;
   afterDraw: (fn: () => void) => void;
   cancelPendingFrame: () => void;
@@ -701,8 +703,18 @@ export function createRendererContext(
     }
   };
 
-  const prewarmShaders = async () => {
-    if (isSoftwareGl) return;
+  const captureFrame = () => {
+    try {
+      // Draw synchronously, then read the still-valid drawing buffer in the
+      // same task (preserveDrawingBuffer stays off for performance).
+      renderFrame();
+      return renderer.domElement.toDataURL('image/png');
+    } catch {
+      return null;
+    }
+  };
+
+  const prewarmShaders = async () => {    if (isSoftwareGl) return;
     try {
       const anyRenderer = renderer as unknown as {
         compileAsync?: (s: THREE.Scene, c: THREE.Camera) => Promise<void>;
@@ -767,6 +779,7 @@ export function createRendererContext(
     setStarBloomBoost,
     resize,
     renderFrame,
+    captureFrame,
     prewarmShaders,
     afterDraw,
     cancelPendingFrame,

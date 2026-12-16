@@ -53,6 +53,55 @@ export const PauseOutcomeModal: React.FC<PauseOutcomeModalProps> = ({
   onOpenLan,
   onTitle,
 }) => {
+  // Draggable pause panel: players can slide it aside instead of having the
+  // modal cover the planet or skyline they paused to look at.
+  const [dragPos, setDragPos] = useState({ x: 0, y: 0 });
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    baseX: number;
+    baseY: number;
+    moved: boolean;
+  } | null>(null);
+
+  const beginPanelDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    dragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      baseX: dragPos.x,
+      baseY: dragPos.y,
+      moved: false,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const movePanelDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = dragRef.current;
+    if (!d || d.pointerId !== e.pointerId) return;
+    const dx = e.clientX - d.startX;
+    const dy = e.clientY - d.startY;
+    if (!d.moved && Math.hypot(dx, dy) > 3) d.moved = true;
+    if (!d.moved) return;
+    const maxX = Math.max(60, window.innerWidth * 0.42);
+    const maxY = Math.max(60, window.innerHeight * 0.42);
+    setDragPos({
+      x: Math.max(-maxX, Math.min(maxX, d.baseX + dx)),
+      y: Math.max(-maxY, Math.min(maxY, d.baseY + dy)),
+    });
+  };
+
+  const endPanelDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = dragRef.current;
+    if (!d || d.pointerId !== e.pointerId) return;
+    dragRef.current = null;
+    if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+  };
+
   if (hud.phase !== 'paused' && hud.phase !== 'gameover' && hud.phase !== 'victory') {
     return null;
   }
@@ -60,39 +109,79 @@ export const PauseOutcomeModal: React.FC<PauseOutcomeModalProps> = ({
   const isVictory = hud.phase === 'victory';
   const isPaused = hud.phase === 'paused';
   const isGameOver = hud.phase === 'gameover';
+  // Huge CC piles (cheats / long careers) were overflowing the 1/3 tile. Use
+  // compact notation past a billion and shrink the font progressively so the
+  // number always fits its row no matter how absurd it gets.
+  const rawCc = Number.isFinite(hud.chaosPoints) ? Math.max(0, hud.chaosPoints) : 0;
+  const ccText =
+    rawCc >= 1e9
+      ? new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 2 }).format(rawCc)
+      : Math.round(rawCc).toLocaleString();
+  const ccTitle = Math.round(rawCc).toLocaleString();
+  const ccSizeClass =
+    ccText.length > 12
+      ? 'text-base'
+      : ccText.length > 9
+        ? 'text-lg'
+        : ccText.length > 6
+          ? 'text-xl'
+          : 'text-2xl';
 
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/78 p-4 animate-[fadeIn_220ms_ease-out]">
-      <div className="villain-panel-crimson cut-corner w-full max-w-md p-7 text-center shadow-[0_0_60px_rgba(255,36,76,0.28)]">
-        <div className="font-mono-hud text-[11px] tracking-[0.24em] text-[#ff8fa3] uppercase mb-1">
-          {isPaused
-            ? 'SIMULATION PAUSED'
-            : isVictory
-              ? 'ALL 5 ISLANDS CONQUERED'
-              : 'ACTIVE MISSION RESETTING'}
+      <div
+        data-pause-panel="true"
+        className="villain-panel-crimson cut-corner w-full max-w-md p-7 text-center shadow-[0_0_60px_rgba(255,36,76,0.28)]"
+        style={{ transform: `translate(${dragPos.x}px, ${dragPos.y}px)` }}
+      >
+        <div
+          data-pause-drag-handle="true"
+          onPointerDown={beginPanelDrag}
+          onPointerMove={movePanelDrag}
+          onPointerUp={endPanelDrag}
+          onPointerCancel={endPanelDrag}
+          title="Drag to move this panel"
+          className="cursor-grab active:cursor-grabbing touch-none select-none -mt-1 pb-3"
+        >
+          <div className="font-mono-hud text-[11px] tracking-[0.24em] text-[#ff8fa3] uppercase">
+            {isPaused
+              ? 'SIMULATION PAUSED'
+              : isVictory
+                ? 'ALL 5 ISLANDS CONQUERED'
+                : 'ACTIVE MISSION RESETTING'}
+          </div>
         </div>
         <h2 className="font-display font-extrabold italic text-5xl tracking-[0.1em] text-white mb-5">
           {isPaused ? 'PAUSED' : isVictory ? 'APEX VICTORY' : 'FALLEN'}
         </h2>
 
-        {/* 3 Tabular Stat Tiles */}
-        <div className="grid grid-cols-3 gap-2.5 mb-6">
-          <div className="villain-panel cut-corner-sm p-3">
-            <div className="font-mono-hud text-[10px] text-[#b8a9d1]">CEL CHAOS (CC)</div>
-            <div className="font-display font-extrabold text-2xl text-white font-mono-hud">
-              {hud.chaosPoints.toLocaleString()}
+        {/* CC owns a full-width expanding row; CONQUESTS + TOPPLED share the
+            second row so a long CC total can never collide or clip. */}
+        <div className="flex flex-col gap-2.5 mb-6">
+          <div className="villain-panel cut-corner-sm px-3 py-2.5 flex items-center justify-between gap-3 min-w-0">
+            <div className="font-mono-hud text-[10px] text-[#b8a9d1] whitespace-nowrap shrink-0">
+              CEL CHAOS (CC)
+            </div>
+            <div
+              data-pause-cc-value="true"
+              title={ccTitle}
+              className={`font-extrabold text-white font-mono-hud tabular-nums leading-none min-w-0 flex-1 text-right break-all ${ccSizeClass}`}
+            >
+              {ccText}
             </div>
           </div>
-          <div className="villain-panel cut-corner-sm p-3">
-            <div className="font-mono-hud text-[10px] text-[#b8a9d1]">CONQUESTS</div>
-            <div className="font-display font-extrabold text-2xl text-[#ff5c7c] font-mono-hud">
-              {hud.missionsCompleted}/{hud.totalMissions}
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="villain-panel cut-corner-sm p-3 min-w-0">
+              <div className="font-mono-hud text-[10px] text-[#b8a9d1]">CONQUESTS</div>
+              <div className="font-display font-extrabold text-2xl text-[#ff5c7c] font-mono-hud tabular-nums">
+                {hud.missionsCompleted}/{hud.totalMissions}
+              </div>
             </div>
-          </div>
-          <div className="villain-panel cut-corner-sm p-3">
-            <div className="font-mono-hud text-[10px] text-[#b8a9d1]">TOPPLED</div>
-            <div className="font-display font-extrabold text-2xl text-[#c084fc] font-mono-hud">
-              {hud.buildingsToppled}
+            <div className="villain-panel cut-corner-sm p-3 min-w-0">
+              <div className="font-mono-hud text-[10px] text-[#b8a9d1]">TOPPLED</div>
+              <div className="font-display font-extrabold text-2xl text-[#c084fc] font-mono-hud tabular-nums">
+                {hud.buildingsToppled}
+              </div>
             </div>
           </div>
         </div>

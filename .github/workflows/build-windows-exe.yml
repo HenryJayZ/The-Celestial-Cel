@@ -8,7 +8,7 @@ on:
 
 jobs:
   build-windows-exe:
-    name: Build Portable Windows .exe (TheCelestialCel-Portable.exe)
+    name: Build Portable Windows .exe (TheCelestialCel-2612.15.2-Portable.exe)
     runs-on: windows-latest
 
     steps:
@@ -43,5 +43,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: TheCelestialCel-Portable-Windows-EXE
-          path: release-win/TheCelestialCel-Portable.exe
+          path: release-win/TheCelestialCel-2612.15.2-Portable.exe
           retention-days: 90

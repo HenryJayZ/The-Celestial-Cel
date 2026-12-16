@@ -87,6 +87,10 @@ interface LaserBurnRecord {
   heat: number;
   seed: number;
   huge: boolean;
+  /** Building whose facade carries this scorch (removed when it collapses). */
+  buildingId?: string;
+  /** 0..1 accumulated charring from repeated hits on the same patch. */
+  char: number;
   /** Set once rubble has been spilled so sustained beams never spam new chunks. */
   spilled: boolean;
 }
@@ -115,6 +119,10 @@ export interface LaserBurnOptions {
   life?: number;
   /** 0..1 initial rim heat (default 1). */
   intensity?: number;
+  /** Attach the scorch to a building so it is cleared when that building falls. */
+  buildingId?: string;
+  /** 0..1 pre-charred amount (sustained beams build this up automatically). */
+  char?: number;
 }
 
 /** One instanced decal layer (soot body or molten rim) + its instance buffers. */
@@ -124,8 +132,10 @@ interface BurnDecal {
   alpha: Float32Array;
   heat: Float32Array;
   seed: Float32Array;
+  char: Float32Array;
   alphaAttr: THREE.InstancedBufferAttribute;
   heatAttr: THREE.InstancedBufferAttribute;
+  charAttr: THREE.InstancedBufferAttribute;
 }
 
 export interface DestructionFxSystem {
@@ -151,6 +161,8 @@ export interface DestructionFxSystem {
   spawnLaserBurn: (x: number, y: number, z: number, opts?: LaserBurnOptions) => void;
   /** Drops every pooled burn / haze instance (world reset). */
   clearLaserBurns: () => void;
+  /** Drops only the scorches attached to a building that just collapsed. */
+  clearBurnsForBuilding: (buildingId: string) => void;
   sampleCameraShake: (elapsed: number) => { ox: number; oy: number; oz: number; roll: number };
   update: (dt: number, frustum?: THREE.Frustum | null, playerPos?: THREE.Vector3) => void;
   dispose: () => void;
@@ -165,15 +177,18 @@ const BURN_VERTEX_SHADER = `
   attribute float aAlpha;
   attribute float aHeat;
   attribute float aSeed;
+  attribute float aChar;
   varying vec2 vUv;
   varying float vAlpha;
   varying float vHeat;
   varying float vSeed;
+  varying float vChar;
   void main() {
     vUv = uv;
     vAlpha = aAlpha;
     vHeat = aHeat;
     vSeed = aSeed;
+    vChar = aChar;
     gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
   }
 `;
@@ -201,20 +216,26 @@ const BURN_SCORCH_FRAGMENT = `
   varying float vAlpha;
   varying float vHeat;
   varying float vSeed;
+  varying float vChar;
   ${BURN_NOISE_GLSL}
   void main() {
     vec2 p = vUv * 2.0 - 1.0;
     float r = length(p);
     if (r > 1.0) discard;
-    float n = vnoise(p * 3.4 + vSeed * 11.3) * 0.62 + vnoise(p * 9.1 - vSeed * 6.7) * 0.38;
-    float edge = 0.74 + (n - 0.5) * 0.34;
-    float body = 1.0 - smoothstep(edge * 0.26, edge, r);
-    float fleck = smoothstep(0.35, 0.95, vnoise(p * 22.0 + vSeed * 31.0));
-    float a = body * (0.68 + fleck * 0.32) * vAlpha;
+    // Anisotropic streaking: a beam sweep leaves a dragged, cracked scar, not
+    // a perfect meteor circle.
+    vec2 q = vec2(p.x * 1.15 + p.y * 0.32, p.y * 3.9);
+    float n = vnoise(q * 2.6 + vSeed * 11.3) * 0.6 + vnoise(q * 7.4 - vSeed * 6.7) * 0.4;
+    float edge = 0.68 + (n - 0.5) * 0.52;
+    float body = 1.0 - smoothstep(edge * 0.18, edge, r * (0.86 + 0.22 * n));
+    float fleck = smoothstep(0.38, 0.96, vnoise(q * 17.0 + vSeed * 31.0));
+    float a = body * (0.7 + fleck * 0.3) * vAlpha;
     if (a < 0.004) discard;
-    vec3 soot = mix(vec3(0.02, 0.017, 0.019), vec3(0.088, 0.07, 0.058), n);
+    vec3 soot = mix(vec3(0.02, 0.017, 0.019), vec3(0.075, 0.06, 0.05), n);
     soot = mix(soot, vec3(0.17, 0.06, 0.022), vHeat * 0.38);
-    gl_FragColor = vec4(soot, a * 0.94);
+    // Repeated lasering chars the same patch toward pure black and raises opacity.
+    soot = mix(soot, vec3(0.0035, 0.003, 0.004), vChar * 0.9);
+    gl_FragColor = vec4(soot, a * (0.82 + vChar * 0.18));
   }
 `;
 
@@ -224,6 +245,7 @@ const BURN_RIM_FRAGMENT = `
   varying float vAlpha;
   varying float vHeat;
   varying float vSeed;
+  varying float vChar;
   ${BURN_NOISE_GLSL}
   void main() {
     vec2 p = vUv * 2.0 - 1.0;
@@ -232,9 +254,11 @@ const BURN_RIM_FRAGMENT = `
     float n = vnoise(p * 4.2 + vSeed * 8.9) * 0.6 + vnoise(p * 11.0 - vSeed * 4.1) * 0.4;
     float ringR = 0.66 + (n - 0.5) * 0.24;
     float ring = 1.0 - smoothstep(0.0, 0.19, abs(r - ringR));
+    // Break the molten ring into uneven embers instead of a clean donut.
+    ring *= smoothstep(0.2, 0.72, vnoise(p * 6.4 + vSeed * 9.1));
     float inner = 1.0 - smoothstep(0.0, ringR, r);
     float flick = 0.82 + 0.18 * sin(uTime * 6.1 + vSeed * 27.0);
-    float mask = max(ring, inner * inner * 0.55) * vAlpha * flick;
+    float mask = max(ring, inner * inner * 0.55) * vAlpha * flick * (1.0 - vChar * 0.72);
     if (mask < 0.004) discard;
     vec3 hot = mix(vec3(1.0, 0.16, 0.03), vec3(1.0, 0.66, 0.2), vHeat);
     vec3 col = hot * (0.35 + vHeat * 2.6) + vec3(1.0, 0.92, 0.72) * ring * vHeat * 1.9;
@@ -531,6 +555,8 @@ export function createDestructionFx(scene: THREE.Scene, isSoftwareGl = false): D
     heat: 0,
     seed: Math.random() * 10,
     huge,
+    buildingId: undefined,
+    char: 0,
     spilled: false,
   });
 
@@ -556,14 +582,18 @@ export function createDestructionFx(scene: THREE.Scene, isSoftwareGl = false): D
     const alpha = new Float32Array(count);
     const heat = new Float32Array(count);
     const seed = new Float32Array(count);
+    const char = new Float32Array(count);
     const alphaAttr = new THREE.InstancedBufferAttribute(alpha, 1);
     const heatAttr = new THREE.InstancedBufferAttribute(heat, 1);
     const seedAttr = new THREE.InstancedBufferAttribute(seed, 1);
+    const charAttr = new THREE.InstancedBufferAttribute(char, 1);
     alphaAttr.setUsage(THREE.DynamicDrawUsage);
     heatAttr.setUsage(THREE.DynamicDrawUsage);
+    charAttr.setUsage(THREE.DynamicDrawUsage);
     geo.setAttribute('aAlpha', alphaAttr);
     geo.setAttribute('aHeat', heatAttr);
     geo.setAttribute('aSeed', seedAttr);
+    geo.setAttribute('aChar', charAttr);
     const mat = new THREE.ShaderMaterial({
       uniforms: rim ? { uTime: { value: 0 } } : {},
       vertexShader: BURN_VERTEX_SHADER,
@@ -587,7 +617,7 @@ export function createDestructionFx(scene: THREE.Scene, isSoftwareGl = false): D
     }
     mesh.instanceMatrix.needsUpdate = true;
     scene.add(mesh);
-    return { geo, mesh, alpha, heat, seed, alphaAttr, heatAttr };
+    return { geo, mesh, alpha, heat, seed, char, alphaAttr, heatAttr, charAttr };
   };
 
   const smallScorch = makeBurnDecal(MAX_BURNS_SMALL, false);
@@ -599,13 +629,18 @@ export function createDestructionFx(scene: THREE.Scene, isSoftwareGl = false): D
   const hazeAlpha = new Float32Array(MAX_BURN_HAZE);
   const hazeHeat = new Float32Array(MAX_BURN_HAZE).fill(1);
   const hazeSeed = new Float32Array(MAX_BURN_HAZE);
+  const hazeChar = new Float32Array(MAX_BURN_HAZE);
   const hazeAlphaAttr = new THREE.InstancedBufferAttribute(hazeAlpha, 1);
   const hazeHeatAttr = new THREE.InstancedBufferAttribute(hazeHeat, 1);
   const hazeSeedAttr = new THREE.InstancedBufferAttribute(hazeSeed, 1);
+  const hazeCharAttr = new THREE.InstancedBufferAttribute(hazeChar, 1);
   hazeAlphaAttr.setUsage(THREE.DynamicDrawUsage);
+  hazeHeatAttr.setUsage(THREE.DynamicDrawUsage);
+  hazeCharAttr.setUsage(THREE.DynamicDrawUsage);
   hazeGeo.setAttribute('aAlpha', hazeAlphaAttr);
   hazeGeo.setAttribute('aHeat', hazeHeatAttr);
   hazeGeo.setAttribute('aSeed', hazeSeedAttr);
+  hazeGeo.setAttribute('aChar', hazeCharAttr);
   const hazeMat = new THREE.ShaderMaterial({
     uniforms: { uTime: { value: 0 } },
     vertexShader: BURN_VERTEX_SHADER,
@@ -697,6 +732,7 @@ export function createDestructionFx(scene: THREE.Scene, isSoftwareGl = false): D
     for (let i = 0; i < count; i++) {
       const b = pool[i];
       if (!b.active) continue;
+      if (opts.buildingId && b.buildingId && b.buildingId !== opts.buildingId) continue;
       const dx = b.x - x;
       const dy = b.y - y;
       const dz = b.z - z;
@@ -712,6 +748,11 @@ export function createDestructionFx(scene: THREE.Scene, isSoftwareGl = false): D
       b.age = Math.min(b.age, 0.35);
       b.radius = Math.min(huge ? 16 : 3.8, Math.max(b.radius, wantR * 0.94));
       b.heat = Math.max(b.heat, intensity);
+      // Every repeat hit chars the patch darker and widens the soot slightly,
+      // so a held beam visibly burns through instead of stamping one circle.
+      b.char = Math.min(1, b.char + 0.16 + intensity * 0.14);
+      b.radius = Math.min(huge ? 16 : 3.8, b.radius * 1.035);
+      if (opts.buildingId) b.buildingId = opts.buildingId;
       b.life = opts.life ?? b.life;
       if (huge && !b.spilled) {
         b.spilled = true;
@@ -738,6 +779,8 @@ export function createDestructionFx(scene: THREE.Scene, isSoftwareGl = false): D
     b.radius = wantR;
     b.heat = intensity;
     b.seed = Math.random() * 10;
+    b.buildingId = opts.buildingId;
+    b.char = THREE.MathUtils.clamp(opts.char ?? 0, 0, 1);
     b.spilled = false;
 
     const n = opts.normal;
@@ -773,12 +816,14 @@ export function createDestructionFx(scene: THREE.Scene, isSoftwareGl = false): D
       smallRim.mesh.setMatrixAt(i, hiddenMat);
       smallScorch.alpha[i] = 0;
       smallScorch.heat[i] = 0;
+      smallScorch.char[i] = 0;
     }
     for (let i = 0; i < MAX_BURNS_LARGE; i++) {
       largeScorch.mesh.setMatrixAt(i, hiddenMat);
       largeRim.mesh.setMatrixAt(i, hiddenMat);
       largeScorch.alpha[i] = 0;
       largeScorch.heat[i] = 0;
+      largeScorch.char[i] = 0;
     }
     for (let i = 0; i < MAX_BURN_HAZE; i++) {
       burnHaze[i].active = false;
@@ -792,13 +837,64 @@ export function createDestructionFx(scene: THREE.Scene, isSoftwareGl = false): D
     hazeInst.instanceMatrix.needsUpdate = true;
     smallScorch.alphaAttr.needsUpdate = true;
     smallScorch.heatAttr.needsUpdate = true;
+    smallScorch.charAttr.needsUpdate = true;
     smallRim.alphaAttr.needsUpdate = true;
     smallRim.heatAttr.needsUpdate = true;
+    smallRim.charAttr.needsUpdate = true;
     largeScorch.alphaAttr.needsUpdate = true;
     largeScorch.heatAttr.needsUpdate = true;
+    largeScorch.charAttr.needsUpdate = true;
     largeRim.alphaAttr.needsUpdate = true;
     largeRim.heatAttr.needsUpdate = true;
+    largeRim.charAttr.needsUpdate = true;
     hazeAlphaAttr.needsUpdate = true;
+  };
+
+  /**
+   * Detach every scorch painted on a building the instant it collapses. The
+   * decals live in world space, so without this they hang in mid-air exactly
+   * where the facade used to be.
+   */
+  const clearBurnsForBuilding = (buildingId: string) => {
+    if (!buildingId) return;
+    const pools: Array<[LaserBurnRecord[], BurnDecal, BurnDecal]> = [
+      [burnsSmall, smallScorch, smallRim],
+      [burnsLarge, largeScorch, largeRim],
+    ];
+    for (const [pool, scorch, rim] of pools) {
+      for (let i = 0; i < pool.length; i++) {
+        const b = pool[i];
+        if (!b.active || b.buildingId !== buildingId) continue;
+        b.active = false;
+        b.age = 0;
+        b.buildingId = undefined;
+        b.char = 0;
+        scorch.mesh.setMatrixAt(i, hiddenMat);
+        rim.mesh.setMatrixAt(i, hiddenMat);
+        scorch.alpha[i] = 0;
+        scorch.heat[i] = 0;
+        scorch.char[i] = 0;
+        rim.alpha[i] = 0;
+        rim.heat[i] = 0;
+        rim.char[i] = 0;
+      }
+    }
+    smallScorch.mesh.instanceMatrix.needsUpdate = true;
+    smallRim.mesh.instanceMatrix.needsUpdate = true;
+    largeScorch.mesh.instanceMatrix.needsUpdate = true;
+    largeRim.mesh.instanceMatrix.needsUpdate = true;
+    smallScorch.alphaAttr.needsUpdate = true;
+    smallScorch.heatAttr.needsUpdate = true;
+    smallScorch.charAttr.needsUpdate = true;
+    smallRim.alphaAttr.needsUpdate = true;
+    smallRim.heatAttr.needsUpdate = true;
+    smallRim.charAttr.needsUpdate = true;
+    largeScorch.alphaAttr.needsUpdate = true;
+    largeScorch.heatAttr.needsUpdate = true;
+    largeScorch.charAttr.needsUpdate = true;
+    largeRim.alphaAttr.needsUpdate = true;
+    largeRim.heatAttr.needsUpdate = true;
+    largeRim.charAttr.needsUpdate = true;
   };
 
   let trauma = 0;
@@ -831,8 +927,10 @@ export function createDestructionFx(scene: THREE.Scene, isSoftwareGl = false): D
         rim.mesh.setMatrixAt(i, hiddenMat);
         scorch.alpha[i] = 0;
         scorch.heat[i] = 0;
+        scorch.char[i] = 0;
         rim.alpha[i] = 0;
         rim.heat[i] = 0;
+        rim.char[i] = 0;
         dirty = true;
         continue;
       }
@@ -848,6 +946,8 @@ export function createDestructionFx(scene: THREE.Scene, isSoftwareGl = false): D
           rim.mesh.setMatrixAt(i, hiddenMat);
           scorch.alpha[i] = 0;
           rim.alpha[i] = 0;
+          scorch.char[i] = 0;
+          rim.char[i] = 0;
           dirty = true;
           continue;
         }
@@ -866,6 +966,8 @@ export function createDestructionFx(scene: THREE.Scene, isSoftwareGl = false): D
       rim.alpha[i] = alpha;
       scorch.heat[i] = heat;
       rim.heat[i] = heat;
+      scorch.char[i] = b.char;
+      rim.char[i] = b.char;
       dirty = true;
     }
     if (dirty) {
@@ -873,8 +975,10 @@ export function createDestructionFx(scene: THREE.Scene, isSoftwareGl = false): D
       rim.mesh.instanceMatrix.needsUpdate = true;
       scorch.alphaAttr.needsUpdate = true;
       scorch.heatAttr.needsUpdate = true;
+      scorch.charAttr.needsUpdate = true;
       rim.alphaAttr.needsUpdate = true;
       rim.heatAttr.needsUpdate = true;
+      rim.charAttr.needsUpdate = true;
     }
   };
 
@@ -1499,6 +1603,7 @@ export function createDestructionFx(scene: THREE.Scene, isSoftwareGl = false): D
     spawnCarExplosionParts,
     spawnLaserBurn,
     clearLaserBurns,
+    clearBurnsForBuilding,
     sampleCameraShake,
     update: updateDfx,
     dispose: () => {

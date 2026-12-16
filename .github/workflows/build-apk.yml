@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   build-apk:
-    name: Build & Publish /apk/TheCelestialCel-offline.apk
+    name: Build & Publish /apk/TheCelestialCel-2612.15.2-offline.apk
     runs-on: ubuntu-latest
 
     steps:
@@ -41,16 +41,16 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: TheCelestialCel-offline-apk
-          path: apk/TheCelestialCel-offline.apk
+          path: apk/TheCelestialCel-2612.15.2-offline.apk
           retention-days: 90
 
-      - name: Commit /apk/TheCelestialCel-offline.apk to repo root
+      - name: Commit /apk/TheCelestialCel-2612.15.2-offline.apk to repo root
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -f apk/TheCelestialCel-offline.apk
+          git add -f apk/TheCelestialCel-2612.15.2-offline.apk
           if ! git diff --cached --quiet; then
-            git commit -m "Build offline Android APK (/apk/TheCelestialCel-offline.apk) [skip ci]"
+            git commit -m "Build offline Android APK (/apk/TheCelestialCel-2612.15.2-offline.apk) [skip ci]"
             git push
           else
             echo "APK unchanged; nothing to commit."
