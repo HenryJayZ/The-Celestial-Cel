@@ -174,6 +174,15 @@ export interface BeingOfTheEnd {
   getArenaCenter: () => THREE.Vector3;
   getAimPoint: () => THREE.Vector3;
   raycast: (origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number) => number | null;
+  /** Destroy every non-blackhole world projectile crossed by a beam ray. */
+  damageProjectilesAlongRay: (
+    origin: THREE.Vector3,
+    dir: THREE.Vector3,
+    maxDist: number,
+    radius: number,
+  ) => number;
+  /** Destroy planet/captive projectiles inside a world-space impact radius. */
+  damageProjectilesNear: (point: THREE.Vector3, radius: number) => number;
   startAscension: () => void;
   updateAscension: (progress: number, dt: number, elapsed: number) => void;
   applyAscensionCamera: (camera: THREE.PerspectiveCamera, progress: number) => void;
@@ -1834,6 +1843,73 @@ export function createBeingOfTheEnd(
     });
     p.trailGeo.dispose();
     (p.trail.material as THREE.Material).dispose();
+  };
+
+  const destroyProjectileAt = (index: number) => {
+    const p = projectiles[index];
+    spawnBurst(
+      p.pos.clone(),
+      p.kind === 'captive' ? 0xc084fc : 0xff8a4c,
+      42,
+      380,
+      0.72,
+      14,
+    );
+    spawnRingFx({
+      center: p.pos.clone(),
+      from: 24,
+      to: 220,
+      life: 0.55,
+      hex: 0xffd7a0,
+      opacity: 0.7,
+      boost: 2.0,
+    });
+    disposeProjectile(p);
+    projectiles.splice(index, 1);
+  };
+
+  const damageProjectilesAlongRay = (
+    originWorld: THREE.Vector3,
+    dirWorld: THREE.Vector3,
+    maxDist: number,
+    radius: number,
+  ) => {
+    if (!active || projectiles.length === 0) return 0;
+    arena.updateWorldMatrix(true, false);
+    const localOrigin = arena.worldToLocal(originWorld.clone());
+    const invQuat = new THREE.Quaternion();
+    arena.getWorldQuaternion(invQuat);
+    const localDir = dirWorld.clone().applyQuaternion(invQuat.invert()).normalize();
+    const to = new THREE.Vector3();
+    let destroyed = 0;
+    for (let i = projectiles.length - 1; i >= 0; i--) {
+      const p = projectiles[i];
+      if (p.kind === 'blackhole') continue;
+      to.copy(p.pos).sub(localOrigin);
+      const t = THREE.MathUtils.clamp(to.dot(localDir), 0, maxDist);
+      const closest = localOrigin.clone().addScaledVector(localDir, t);
+      if (closest.distanceTo(p.pos) <= radius + p.radius) {
+        destroyProjectileAt(i);
+        destroyed++;
+      }
+    }
+    return destroyed;
+  };
+
+  const damageProjectilesNear = (pointWorld: THREE.Vector3, radius: number) => {
+    if (!active || projectiles.length === 0) return 0;
+    arena.updateWorldMatrix(true, false);
+    const local = arena.worldToLocal(pointWorld.clone());
+    let destroyed = 0;
+    for (let i = projectiles.length - 1; i >= 0; i--) {
+      const p = projectiles[i];
+      if (p.kind === 'blackhole') continue;
+      if (local.distanceTo(p.pos) <= radius + p.radius) {
+        destroyProjectileAt(i);
+        destroyed++;
+      }
+    }
+    return destroyed;
   };
 
   const clearProjectiles = () => {
@@ -3849,6 +3925,8 @@ export function createBeingOfTheEnd(
     getArenaCenter,
     getAimPoint,
     raycast,
+    damageProjectilesAlongRay,
+    damageProjectilesNear,
     startAscension,
     updateAscension,
     applyAscensionCamera,

@@ -7,7 +7,6 @@ interface CheatMenuProps {
   upgrades: UpgradeState;
   onToggleCheat: (key: keyof CheatState) => void;
   onSetChaosPoints: (amount: number) => void;
-  onSetDarkCelActive: (active: boolean) => void;
   onSetCelestialForm: (form: CelestialForm) => void;
   onReplayAbsorptionCutscene: () => void;
   onWarpToShadowCel: () => void;
@@ -28,7 +27,6 @@ export const CheatMenu: React.FC<CheatMenuProps> = ({
   upgrades,
   onToggleCheat,
   onSetChaosPoints,
-  onSetDarkCelActive,
   onSetCelestialForm,
   onReplayAbsorptionCutscene,
   onWarpToShadowCel,
@@ -55,6 +53,43 @@ export const CheatMenu: React.FC<CheatMenuProps> = ({
     baseY: number;
     moved: boolean;
   } | null>(null);
+  const [panelHeight, setPanelHeight] = useState<number | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const resizeRef = useRef<{
+    pointerId: number;
+    startY: number;
+    startHeight: number;
+  } | null>(null);
+  const isPcConsole =
+    typeof window !== 'undefined' &&
+    window.matchMedia('(pointer: fine)').matches &&
+    window.innerWidth >= 900;
+
+  const beginPanelResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || !isPcConsole) return;
+    e.stopPropagation();
+    resizeRef.current = {
+      pointerId: e.pointerId,
+      startY: e.clientY,
+      startHeight: panelRef.current?.offsetHeight ?? 420,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const movePanelResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    const r = resizeRef.current;
+    if (!r || r.pointerId !== e.pointerId) return;
+    e.stopPropagation();
+    setPanelHeight(
+      Math.max(300, Math.min(window.innerHeight - 130, r.startHeight + (e.clientY - r.startY))),
+    );
+  };
+  const endPanelResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (resizeRef.current?.pointerId !== e.pointerId) return;
+    resizeRef.current = null;
+    if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+  };
   const maxChapter = Math.max(1, missions.length || hud.totalMissions || 55);
   const [selectedChapter, setSelectedChapter] = useState<number>(hud.activeMissionChapter || 1);
   const [ccDraft, setCcDraft] = useState<string>(String(Math.round(hud.chaosPoints)));
@@ -168,9 +203,30 @@ export const CheatMenu: React.FC<CheatMenuProps> = ({
 
       {expanded && (
         <div
+          ref={panelRef}
           data-cheat-panel="true"
-          className="mt-2 w-[288px] max-h-[calc(100vh-200px)] [@media(max-height:540px)]:max-h-[calc(100vh-148px)] overflow-y-auto bg-[#0c0816]/95 border border-[#ff244c]/70 cut-corner p-3.5 text-white shadow-[0_14px_44px_rgba(0,0,0,0.85)] space-y-3"
+          className={`mt-2 overflow-y-auto bg-[#0c0816]/95 border border-[#ff244c]/70 cut-corner p-3.5 text-white shadow-[0_14px_44px_rgba(0,0,0,0.85)] space-y-3 ${
+            isPcConsole
+              ? 'w-[340px] min-h-[380px] max-h-[min(82vh,900px)]'
+              : 'w-[288px] max-h-[calc(100vh-200px)] [@media(max-height:540px)]:max-h-[calc(100vh-148px)]'
+          }`}
+          style={isPcConsole && panelHeight ? { height: `${panelHeight}px` } : undefined}
         >
+          {isPcConsole && (
+            <div
+              data-cheat-resize="true"
+              onPointerDown={beginPanelResize}
+              onPointerMove={movePanelResize}
+              onPointerUp={endPanelResize}
+              onPointerCancel={endPanelResize}
+              className="sticky top-0 z-10 -mt-1 mb-1 flex h-4 cursor-ns-resize touch-none items-center justify-center gap-1.5 border-b border-white/10 bg-[#0c0816] font-mono-hud text-[8px] font-bold tracking-[0.18em] text-[#9d91b5] uppercase"
+              title="Drag to resize the cheat console"
+            >
+              <span className="h-px w-8 bg-white/25" />
+              ↔ DRAG TO RESIZE HEIGHT
+              <span className="h-px w-8 bg-white/25" />
+            </div>
+          )}
           <div className="flex items-center justify-between border-b border-white/10 pb-2">
             <div>
               <div className="font-mono-hud text-[9px] tracking-[0.22em] text-[#ff8fa3] uppercase">
@@ -312,84 +368,56 @@ export const CheatMenu: React.FC<CheatMenuProps> = ({
             </button>
           </div>
 
-          {/* Dark Cel Transformation & Shadow Cel */}
+          {/* Sandbox celestial form selector — every form is always selectable. */}
           <div>
             <div className="font-mono-hud text-[9px] tracking-[0.18em] text-[#ff8fa3] uppercase mb-1.5">
-              DARK CEL ASCENSION
+              CELESTIAL FORMS
             </div>
-            <div className="flex flex-col gap-1.5">
-              <div className="grid grid-cols-2 gap-1.5" data-cheat-form-selector="true">
-                {(
-                  [
-                    { form: 'base' as CelestialForm, label: 'CEL', unlocked: true },
-                    {
-                      form: 'shadow' as CelestialForm,
-                      label: 'SHADOW',
-                      unlocked: Boolean(hud.shadowCelUnlocked || hud.darkCelActive || hud.celestialUnlocked),
-                    },
-                    {
-                      form: 'dark' as CelestialForm,
-                      label: 'DARK',
-                      unlocked: Boolean(hud.darkCelUnlocked || hud.celestialUnlocked),
-                    },
-                    {
-                      form: 'celestial' as CelestialForm,
-                      label: 'CELESTIAL',
-                      unlocked: Boolean(hud.celestialUnlocked),
-                    },
-                  ] as const
-                ).map((entry) => {
-                  const active = hud.celestialForm === entry.form;
-                  return (
-                    <button
-                      key={entry.form}
-                      type="button"
-                      tabIndex={-1}
-                      data-cheat-form={entry.form}
-                      data-cheat-dark-cel={entry.form === 'dark' ? 'true' : undefined}
-                      data-ui-interactive="true"
-                      disabled={!entry.unlocked}
-                      onClick={(e) => {
-                        e.currentTarget.blur();
-                        if (entry.unlocked) onSetCelestialForm(entry.form);
-                      }}
-                      className={`cut-corner-sm px-2 py-2 font-mono-hud text-[9px] font-bold tracking-[0.1em] uppercase transition-colors ${
-                        active
-                          ? entry.form === 'celestial'
-                            ? 'bg-gradient-to-r from-[#4a3208] via-[#fde68a] to-[#4a3208] text-[#1b1204] border border-[#fef3c7]'
-                            : entry.form === 'dark'
-                              ? 'bg-gradient-to-r from-[#881337] via-[#e11d48] to-[#581c87] text-white border border-[#fda4af]'
-                              : entry.form === 'shadow'
-                                ? 'bg-gradient-to-r from-[#1b0a24] via-[#7e22ce] to-[#290e1c] text-[#f5d0fe] border border-[#e879f9]'
-                                : 'bg-[#f4f2f8] text-[#1a1028] border border-white'
-                          : entry.unlocked
-                            ? 'bg-[#120a1e] text-[#c9bdd8] border border-white/15 hover:border-[#c084fc]/70 cursor-pointer'
-                            : 'bg-[#08050d] text-white/20 border border-white/5 cursor-not-allowed'
-                      }`}
-                    >
-                      {entry.label}
-                      <span className="block text-[7px] tracking-[0.16em] opacity-75">
-                        {active ? 'ACTIVE' : entry.unlocked ? 'SELECT' : 'LOCKED'}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-              <button
-                type="button"
-                tabIndex={-1}
-                data-cheat-dark-toggle="true"
-                data-ui-interactive="true"
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  onSetDarkCelActive(!hud.darkCelActive);
-                }}
-                className="cut-corner-sm px-3 py-1.5 bg-[#1d112b] hover:bg-[#2a1a3d] border border-[#c084fc]/45 font-mono-hud text-[9px] font-bold tracking-wider text-[#e9d5ff] uppercase cursor-pointer"
-              >
-                QUICK TOGGLE: {hud.darkCelActive ? 'RETURN TO CEL' : 'DARK CEL'}
-              </button>
+            <div className="grid grid-cols-2 gap-1.5" data-cheat-form-selector="true">
+              {(
+                [
+                  { form: 'base' as CelestialForm, label: 'CEL' },
+                  { form: 'shadow' as CelestialForm, label: 'SHADOW' },
+                  { form: 'dark' as CelestialForm, label: 'DARK' },
+                  { form: 'celestial' as CelestialForm, label: 'CELESTIAL' },
+                ] as const
+              ).map((entry) => {
+                const active = hud.celestialForm === entry.form;
+                return (
+                  <button
+                    key={entry.form}
+                    type="button"
+                    tabIndex={-1}
+                    data-cheat-form={entry.form}
+                    data-cheat-dark-cel={entry.form === 'dark' ? 'true' : undefined}
+                    data-ui-interactive="true"
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onSetCelestialForm(entry.form);
+                    }}
+                    className={`cut-corner-sm px-2 py-2 font-mono-hud text-[9px] font-bold tracking-[0.1em] uppercase transition-colors cursor-pointer ${
+                      active
+                        ? entry.form === 'celestial'
+                          ? 'bg-gradient-to-r from-[#4a3208] via-[#fde68a] to-[#4a3208] text-[#1b1204] border border-[#fef3c7]'
+                          : entry.form === 'dark'
+                            ? 'bg-gradient-to-r from-[#881337] via-[#e11d48] to-[#581c87] text-white border border-[#fda4af]'
+                            : entry.form === 'shadow'
+                              ? 'bg-gradient-to-r from-[#1b0a24] via-[#7e22ce] to-[#290e1c] text-[#f5d0fe] border border-[#e879f9]'
+                              : 'bg-[#f4f2f8] text-[#1a1028] border border-white'
+                        : 'bg-[#120a1e] text-[#c9bdd8] border border-white/15 hover:border-[#c084fc]/70'
+                    }`}
+                  >
+                    {entry.label}
+                    <span className="block text-[7px] tracking-[0.16em] opacity-75">
+                      {active ? 'ACTIVE' : 'SELECT'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
 
-              <button
+            <div className="mt-1.5 flex flex-col gap-1.5">
+            <button
                 type="button"
                 tabIndex={-1}
                 data-cheat-cutscene="true"

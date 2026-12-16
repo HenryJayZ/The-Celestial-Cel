@@ -162,7 +162,9 @@
   opacity: 0.32;
 }
 
-/* Minimal movement cluster: one hairline ring, no glow, no gradients. */
+/* Minimal movement cluster: one hairline ring, no built-in glow, no gradients.
+   The optional SPECTRAL GHOST halo (user-editable in the HUD customizer) is the
+   only glow this cluster can ever paint. */
 .cel-mobile-dpad {
   position: fixed;
   display: flex;
@@ -293,6 +295,7 @@
   background: rgba(242, 244, 252, 0.84);
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.38);
   pointer-events: none;
+  will-change: transform;
   transition:
     background-color 120ms ease,
     border-color 120ms ease,
@@ -303,6 +306,128 @@
   border-color: rgba(255, 255, 255, 0.95);
   background: #ffffff;
   box-shadow: 0 3px 14px rgba(0, 0, 0, 0.45);
+}
+
+/* ==========================================================================
+   SPECTRAL GHOST EFFECT — editable mobile control afterimage
+   --------------------------------------------------------------------------
+   Every mobile control paints two absolutely positioned pseudo-element
+   afterimages: a tight spectral ring (::before) plus a wider, slowly drifting
+   spectral smear (::after). The whole look is driven by inherited custom
+   properties (--cel-ghost-alpha / --cel-ghost-alpha-strong / --cel-ghost-blur
+   / --cel-ghost-scale / --cel-ghost-drift) written once per layout change, so:
+     • no per-frame React state, no re-render churn
+     • no backdrop-filter and no animated box-shadow loops
+     • only opacity/transform animate, so the blurred layers stay cached on
+       the compositor (the static blur is never recomputed)
+     • pointer-events stays none so touch input is completely unaffected
+   Turning the effect off writes alpha 0 and drops the drift animation.
+   ========================================================================== */
+.cel-mobile-btn::before,
+.cel-mobile-pad-btn::before,
+.cel-mobile-stick::before,
+.cel-mobile-stick-knob::before,
+.cel-mobile-dpad::before,
+.cel-ghost-preview::before {
+  content: '';
+  position: absolute;
+  inset: -15%;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: -1;
+  opacity: var(--cel-ghost-alpha, 0.4);
+  transform: scale(var(--cel-ghost-scale, 1.06));
+  transition:
+    opacity 180ms ease,
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(var(--cel-tone, 202, 176, 255), 0) 50%,
+    rgba(var(--cel-tone, 202, 176, 255), 0.58) 64%,
+    rgba(236, 226, 255, 0.46) 72%,
+    rgba(var(--cel-tone, 202, 176, 255), 0) 87%
+  );
+  filter: blur(var(--cel-ghost-blur, 10px)) saturate(1.5);
+}
+
+.cel-mobile-btn::after,
+.cel-mobile-pad-btn::after,
+.cel-mobile-stick::after,
+.cel-mobile-stick-knob::after,
+.cel-mobile-dpad::after,
+.cel-ghost-preview::after {
+  content: '';
+  position: absolute;
+  inset: -27%;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: -2;
+  opacity: calc(var(--cel-ghost-alpha, 0.4) * 0.5);
+  transform: scale(var(--cel-ghost-scale, 1.06));
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(var(--cel-tone, 202, 176, 255), 0.3) 28%,
+    rgba(196, 181, 253, 0.2) 62%,
+    rgba(var(--cel-tone, 202, 176, 255), 0) 85%
+  );
+  filter: blur(calc(var(--cel-ghost-blur, 10px) * 2.2));
+  will-change: opacity, transform;
+}
+
+[data-cel-ghost='on'] .cel-mobile-btn::after,
+[data-cel-ghost='on'] .cel-mobile-pad-btn::after,
+[data-cel-ghost='on'] .cel-mobile-stick::after,
+[data-cel-ghost='on'] .cel-mobile-stick-knob::after,
+[data-cel-ghost='on'] .cel-mobile-dpad::after,
+[data-cel-ghost='on'] .cel-ghost-preview::after {
+  animation: cel-ghost-drift 6.5s ease-in-out infinite alternate;
+}
+
+/* Pressed controls flare the halo instead of restarting the animation. */
+.cel-mobile-btn.is-active::before,
+.cel-mobile-pad-btn.is-active::before,
+.cel-mobile-stick-knob.is-active::before {
+  opacity: var(--cel-ghost-alpha-strong, 0.62);
+  transform: scale(calc(var(--cel-ghost-scale, 1.06) + 0.05));
+}
+
+@keyframes cel-ghost-drift {
+  from {
+    opacity: calc(var(--cel-ghost-alpha, 0.4) * 0.3);
+    transform: scale(var(--cel-ghost-scale, 1.06)) translate3d(0, calc(var(--cel-ghost-drift, 2px) * -1), 0);
+  }
+  to {
+    opacity: calc(var(--cel-ghost-alpha, 0.4) * 0.62);
+    transform: scale(var(--cel-ghost-scale, 1.06)) translate3d(0, var(--cel-ghost-drift, 2px), 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cel-mobile-btn::before,
+  .cel-mobile-btn::after,
+  .cel-mobile-pad-btn::before,
+  .cel-mobile-pad-btn::after,
+  .cel-mobile-stick::before,
+  .cel-mobile-stick::after,
+  .cel-mobile-stick-knob::before,
+  .cel-mobile-stick-knob::after,
+  .cel-mobile-dpad::before,
+  .cel-mobile-dpad::after,
+  .cel-ghost-preview::before,
+  .cel-ghost-preview::after {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  /* Keep a static afterimage, just never move or breathe. */
+  .cel-mobile-btn::after,
+  .cel-mobile-pad-btn::after,
+  .cel-mobile-stick::after,
+  .cel-mobile-stick-knob::after,
+  .cel-mobile-dpad::after,
+  .cel-ghost-preview::after {
+    opacity: calc(var(--cel-ghost-alpha, 0.4) * 0.42);
+  }
 }
 
 /* Settings/danger scroll panes: explicit touch panning and a visible cyber scrollbar. */
@@ -891,6 +1016,7 @@
   }
 }
 
+/* ==========================================================================
    LAN MULTIPLAYER — cosmic glass lobby, HUD and mobile PVP controls
    ========================================================================== */
 

@@ -226,9 +226,17 @@ export function createRendererContext(
 ): RendererContext {
   const width = Math.max(1, container.clientWidth || window.innerWidth);
   const height = Math.max(1, container.clientHeight || window.innerHeight);
+  const isCoarsePointer =
+    typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+  const isMobileLike = isCoarsePointer || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 
   const renderer = new THREE.WebGLRenderer({
-    antialias: true,
+    // MSAA is especially expensive on tiled mobile GPUs (extra render-target
+    // bandwidth + resolve pass). Dynamic resolution gives a much better FPS /
+    // clarity trade-off there; desktop keeps the cleaner MSAA image.
+    antialias: !isMobileLike,
+    alpha: false,
+    stencil: false,
     powerPreference: 'high-performance',
     preserveDrawingBuffer: false,
   });
@@ -261,7 +269,7 @@ export function createRendererContext(
     isSoftwareGl,
   });
 
-  renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.35));
+  renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, isMobileLike ? 1 : 1.35));
   renderer.setSize(width, height);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -410,11 +418,9 @@ export function createRendererContext(
   let activeSettings: GraphicsSettings = getGraphicsPresetDefaults(
     initialQuality === 'custom' ? 'high' : initialQuality,
   );
-  const isCoarsePointer =
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(pointer: coarse)').matches;
-  const maxDprCap = isSoftwareGl ? 1 : isCoarsePointer ? 1.25 : 1.5;
+  // A 3x phone screen must never become a 3x WebGL render target. At the
+  // balanced preset this renders at 0.75x CSS pixels instead of the old 1.0x.
+  const maxDprCap = isSoftwareGl ? 1 : isMobileLike ? 1 : 1.5;
 
   const applyRenderDimensions = () => {
     const dpr = window.devicePixelRatio || 1;

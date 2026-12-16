@@ -11,11 +11,15 @@ import {
   saveLanPlayerName,
 } from '../net/lanClient';
 import { NetEvent, RoomConfig, sanitizeRoomCode } from '../net/protocol';
+import { OnlineHostInfo, OnlineJoinRequest, OnlineSession } from '../net/onlineSession';
 import { LanPortal, LanJoinRequest } from './LanPortal';
+import { OnlinePortal } from './OnlinePortal';
 import { KillFeedEntry, LanHUD } from './LanHUD';
 
 interface LanMultiplayerProps {
   open: boolean;
+  /** `lan` = local Wi-Fi server, `online` = direct P2P room-code play. */
+  mode?: 'lan' | 'online';
   onClose: () => void;
 }
 
@@ -34,8 +38,10 @@ function weaponLabel(weapon: string): string {
   }
 }
 
-export const LanMultiplayer: React.FC<LanMultiplayerProps> = ({ open, onClose }) => {
+export const LanMultiplayer: React.FC<LanMultiplayerProps> = ({ open, mode = 'lan', onClose }) => {
+  const online = mode === 'online';
   const [clientState, setClientState] = useState<LanClientState | null>(null);
+  const [hostInfo, setHostInfo] = useState<OnlineHostInfo | null>(null);
   const [busy, setBusy] = useState(false);
   const [paused, setPaused] = useState(false);
   const [hud, setHud] = useState<LanHudSnapshot | null>(null);
@@ -51,6 +57,7 @@ export const LanMultiplayer: React.FC<LanMultiplayerProps> = ({ open, onClose })
   });
 
   const clientRef = useRef<LanClient | null>(null);
+  const onlineRef = useRef<OnlineSession | null>(null);
   const arenaRef = useRef<LanArenaAPI | null>(null);
   const arenaHostRef = useRef<HTMLDivElement | null>(null);
   const killIdRef = useRef(1);
@@ -59,8 +66,10 @@ export const LanMultiplayer: React.FC<LanMultiplayerProps> = ({ open, onClose })
   const pausedRef = useRef(false);
   const initialName = useRef(loadLanPlayerName());
   const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams();
-  const initialCode = sanitizeRoomCode(params.get('lan') === '1' ? '' : params.get('lan') ?? '');
-  const initialServer = normalizeServerBase(params.get('server') ?? getDefaultLanServerBase());
+  const initialCode = online
+    ? sanitizeRoomCode(params.get('online') ?? '')
+    : sanitizeRoomCode(params.get('lan') === '1' ? '' : params.get('lan') ?? '');
+  const initialServer = online ? '' : normalizeServerBase(params.get('server') ?? getDefaultLanServerBase());
 
   const matchActive = Boolean(
     clientState && (clientState.phase === 'countdown' || clientState.phase === 'playing' || clientState.phase === 'results'),
@@ -87,6 +96,11 @@ export const LanMultiplayer: React.FC<LanMultiplayerProps> = ({ open, onClose })
   // Disconnect / close
   // -------------------------------------------------------------------------
   const teardown = useCallback(() => {
+    const session = onlineRef.current;
+    if (session) {
+      session.leave();
+      onlineRef.current = null;
+    }
     const client = clientRef.current;
     if (client) {
       client.leave();
@@ -101,12 +115,18 @@ export const LanMultiplayer: React.FC<LanMultiplayerProps> = ({ open, onClose })
     setPaused(false);
     setLastKillerName('');
     setDamageFlash(0);
+    setHostInfo(null);
     prevHpRef.current = -1;
   }, []);
 
   useEffect(() => {
     if (!open) return;
     return () => {
+      const session = onlineRef.current;
+      if (session) {
+        session.leave();
+        onlineRef.current = null;
+      }
       if (clientRef.current) {
         clientRef.current.leave();
         clientRef.current = null;
@@ -148,15 +168,40 @@ export const LanMultiplayer: React.FC<LanMultiplayerProps> = ({ open, onClose })
   }, []);
 
   const startClient = useCallback(
-    (request: LanJoinRequest) => {
+    (request: OnlineJoinRequest & Partial<Pick<LanJoinRequest, 'serverUrl'>>) => {
       teardown();
       saveLanPlayerName(request.name);
+      setBusy(true);
+      if (online) {
+        // ONLINE: P2P room hosted by a browser. The host runs the authoritative
+        // room locally; guests dial it through the free PeerJS broker.
+        const session = new OnlineSession({
+          request: {
+            name: request.name,
+            code: request.code,
+            create: request.create,
+            config: request.config,
+          },
+          onState: (next) => {
+            setClientState(next);
+            if (next.connected && next.roomCode && next.phase !== 'lobby') setBusy(false);
+            if (next.status === 'error' || next.status === 'disconnected') setBusy(false);
+            if (next.phase === 'lobby' && next.connected) setBusy(false);
+          },
+          onEvent: handleEvent,
+          onHostInfo: setHostInfo,
+        });
+        onlineRef.current = session;
+        clientRef.current = session.client;
+        session.start();
+        return;
+      }
       // Remember the PC address that actually worked so a reload / app relaunch
       // does not fall back to localhost.
-      rememberLanServer(request.serverUrl);
-      setBusy(true);
+      const serverUrl = request.serverUrl ?? '';
+      if (serverUrl) rememberLanServer(serverUrl);
       const client = new LanClient({
-        serverUrl: request.serverUrl,
+        serverUrl,
         roomCode: request.code,
         playerName: request.name,
         create: request.create,
@@ -172,7 +217,7 @@ export const LanMultiplayer: React.FC<LanMultiplayerProps> = ({ open, onClose })
       clientRef.current = client;
       client.start();
     },
-    [handleEvent, teardown],
+    [handleEvent, online, teardown],
   );
 
   // QR / deep link auto-join for returning players.
@@ -262,8 +307,9 @@ export const LanMultiplayer: React.FC<LanMultiplayerProps> = ({ open, onClose })
   // Debug bridge (DEV only)
   // -------------------------------------------------------------------------
   useEffect(() => {
-    if (!import.meta.env.DEV) return;
+    if (!import.meta.env.DEV || !open) return;
     const api = {
+      mode,
       state: () => {
         const client = clientRef.current;
         if (!client) return null;
@@ -289,7 +335,7 @@ export const LanMultiplayer: React.FC<LanMultiplayerProps> = ({ open, onClose })
       const existing = (window as unknown as { __lanDebug?: typeof api }).__lanDebug;
       if (existing === api) delete (window as unknown as { __lanDebug?: typeof api }).__lanDebug;
     };
-  }, [teardown]);
+  }, [mode, open, teardown]);
 
   // -------------------------------------------------------------------------
   // Handlers
@@ -361,22 +407,38 @@ export const LanMultiplayer: React.FC<LanMultiplayerProps> = ({ open, onClose })
         />
       )}
 
-      {!matchActive && (
-        <LanPortal
-          open={open}
-          state={clientState}
-          initialCode={initialCode}
-          initialServer={initialServer}
-          initialName={initialName.current}
-          busy={busy}
-          onJoin={startClient}
-          onLeaveRoom={handleLeaveRoom}
-          onClose={handleClose}
-          onReady={handleReady}
-          onStart={handleStart}
-          onSetConfig={handleSetConfig}
-        />
-      )}
+      {!matchActive &&
+        (online ? (
+          <OnlinePortal
+            open={open}
+            state={clientState}
+            initialName={initialName.current}
+            initialCode={initialCode}
+            busy={busy}
+            hostInfo={hostInfo}
+            onJoin={startClient}
+            onLeaveRoom={handleLeaveRoom}
+            onClose={handleClose}
+            onReady={handleReady}
+            onStart={handleStart}
+            onSetConfig={handleSetConfig}
+          />
+        ) : (
+          <LanPortal
+            open={open}
+            state={clientState}
+            initialCode={initialCode}
+            initialServer={initialServer}
+            initialName={initialName.current}
+            busy={busy}
+            onJoin={startClient}
+            onLeaveRoom={handleLeaveRoom}
+            onClose={handleClose}
+            onReady={handleReady}
+            onStart={handleStart}
+            onSetConfig={handleSetConfig}
+          />
+        ))}
     </>
   );
 };

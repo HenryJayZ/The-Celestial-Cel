@@ -20,6 +20,6 @@ chmod +x ./gradlew
 
 echo "[4/4] Copying compiled APK to /apk/..."
 mkdir -p "$ROOT_DIR/apk"
-cp -f "$ROOT_DIR/android/app/build/outputs/apk/debug/app-debug.apk" "$ROOT_DIR/apk/TheCelestialCel-2612.15.2.apk"
-cp -f "$ROOT_DIR/android/app/build/outputs/apk/debug/app-debug.apk" "$ROOT_DIR/apk/TheCelestialCel-2612.15.2-offline.apk"
-ls -lh "$ROOT_DIR/apk/TheCelestialCel-2612.15.2.apk"
+cp -f "$ROOT_DIR/android/app/build/outputs/apk/debug/app-debug.apk" "$ROOT_DIR/apk/TheCelestialCel-2612.16.0.apk"
+cp -f "$ROOT_DIR/android/app/build/outputs/apk/debug/app-debug.apk" "$ROOT_DIR/apk/TheCelestialCel-2612.16.0-offline.apk"
+ls -lh "$ROOT_DIR/apk/TheCelestialCel-2612.16.0.apk"

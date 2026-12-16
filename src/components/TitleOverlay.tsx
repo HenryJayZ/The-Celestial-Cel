@@ -27,7 +27,9 @@ interface TitleOverlayProps {
   onSetQuality: (quality: QualityPreset) => void;
   onSetDifficulty: (difficulty: DifficultyMode) => void;
   onOpenControls: () => void;
-  onOpenLan: () => void;
+  onOpenMultiplayer: () => void;
+  /** Opens the standalone isometric snow-plow diorama (lazy-mounted). */
+  onOpenSnowDiorama: () => void;
   onQuit: () => void;
   /** Opens the snap-fingers Restart Universe cutscene. */
   onRestartUniverse: () => void;
@@ -42,7 +44,8 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   onDeleteSlot,
   onStart,
   onOpenControls,
-  onOpenLan,
+  onOpenMultiplayer,
+  onOpenSnowDiorama,
   onQuit,
   onRestartUniverse,
 }) => {
@@ -164,21 +167,21 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
 
           <button
             type="button"
-            data-lan-entry="true"
+            data-multiplayer-entry="true"
             data-ui-interactive="true"
             onClick={(e) => {
               e.currentTarget.blur();
-              onOpenLan();
+              onOpenMultiplayer();
             }}
             className="cel-btn cut-corner-sm group relative flex items-center gap-2.5 border border-[#38bdf8]/55 bg-[#071422]/92 hover:bg-[#0b2236] px-4 py-3 [@media(max-height:500px)]:px-3 [@media(max-height:500px)]:py-1.5 text-[#c7f0ff] hover:text-white cursor-pointer shadow-[0_0_24px_rgba(56,189,248,0.18)]"
           >
             <Wifi className="w-5 h-5 text-[#38bdf8]" aria-hidden="true" />
             <span className="text-left leading-tight">
               <span className="block font-display font-extrabold italic text-lg [@media(max-height:500px)]:text-sm tracking-[0.14em]">
-                LAN MULTIPLAYER
+                MULTIPLAYER
               </span>
               <span className="block font-mono-hud text-[8px] tracking-[0.16em] text-[#9fd8ff] uppercase">
-                PVP · PHONE CROSSPLAY
+                LAN · ONLINE · PVP
               </span>
             </span>
           </button>
@@ -205,6 +208,33 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
               </span>
               <span className="block font-mono-hud text-[8px] tracking-[0.16em] text-[#9fd8ff] uppercase">
                 3 CHRONICLES · AUTOSAVE
+              </span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            data-snowplow-entry="true"
+            data-ui-interactive="true"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onOpenSnowDiorama();
+            }}
+            className="cel-btn cut-corner-sm group relative flex items-center gap-2.5 border border-[#93c5fd]/55 bg-[#081426]/92 hover:bg-[#0d2038] px-4 py-2.5 [@media(max-height:500px)]:px-3 [@media(max-height:500px)]:py-1.5 text-[#dbeeff] hover:text-white cursor-pointer shadow-[0_0_24px_rgba(147,197,253,0.18)]"
+          >
+            <svg viewBox="0 0 64 64" className="w-8 h-8 [@media(max-height:500px)]:w-6 [@media(max-height:500px)]:h-6 text-[#93c5fd]" fill="none" aria-hidden="true">
+              <g stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
+                <path d="M32 7v50M10.4 19.5l43.2 25M53.6 19.5l-43.2 25" />
+                <path d="M25 10.5 32 17l7-6.5M25 53.5 32 47l7 6.5" strokeWidth="1.9" />
+              </g>
+              <circle cx="32" cy="32" r="4.4" fill="#e0f2fe" />
+            </svg>
+            <span className="text-left leading-tight">
+              <span className="block font-display font-extrabold italic text-base [@media(max-height:500px)]:text-sm tracking-[0.13em]">
+                SNOWPLOW DIORAMA
+              </span>
+              <span className="block font-mono-hud text-[8px] tracking-[0.16em] text-[#9fd8ff] uppercase">
+                COZY ISLAND · TANK STEER
               </span>
             </span>
           </button>

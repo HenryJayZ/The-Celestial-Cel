@@ -42,6 +42,8 @@ export interface TrafficVehicle {
   isInterceptor?: boolean;
   standby?: boolean;
   disembarked?: boolean;
+  /** >0 while this car is fleeing a nearby threat/explosion (GTA-style). */
+  panicTimer?: number;
   onDisembark?: (x: number, z: number) => void;
 }
 
@@ -163,6 +165,8 @@ export interface LivingWorld {
   damageVehicle: (v: TrafficVehicle, amount: number, impulseX?: number, impulseY?: number, impulseZ?: number) => boolean;
   damageHelicopter: (h: HelicopterUnit, amount: number) => boolean;
   panicPedestriansNear: (x: number, z: number, radius: number, knockback?: boolean, lethal?: boolean) => number;
+  /** GTA-style traffic panic: nearby drivable cars floor it away from danger. */
+  panicTrafficNear: (x: number, z: number, radius: number) => number;
   calmPedestriansNear: (x: number, z: number, radius: number) => number;
   setRainUmbrellas: (raining: boolean) => void;
   setParticleScale: (mult: number) => void;
@@ -2021,6 +2025,22 @@ export function createLivingWorld(
     return affected;
   };
 
+  const panicTrafficNear = (x: number, z: number, radius: number) => {
+    if (!earthActive) return 0;
+    const rSq = radius * radius;
+    let affected = 0;
+    for (const v of vehicles) {
+      if (v.destroyed || v.hijacked || v.submerged || v.parked) continue;
+      const dx = v.x - x;
+      const dz = v.z - z;
+      if (dx * dx + dz * dz > rSq) continue;
+      v.panicTimer = Math.max(v.panicTimer ?? 0, 5.5 + Math.random() * 3.5);
+      v.speed = Math.max(v.speed, v.baseSpeed * 1.7);
+      affected++;
+    }
+    return affected;
+  };
+
   const setRainUmbrellas = (raining: boolean) => {
     for (let i = 0; i < pedestrians.length; i++) {
       pedestrians[i].umbrella.visible =
@@ -2130,6 +2150,8 @@ export function createLivingWorld(
   const _lwCullSphere = new THREE.Sphere();
   const _lwCullCenter = new THREE.Vector3();
 
+  let lastThreatNotoriety = 0;
+
   const update: LivingWorld['update'] = (
     dt,
     elapsed,
@@ -2156,6 +2178,12 @@ export function createLivingWorld(
       return;
     }
 
+    // Notoriety rising = a visible threat. Every nearby car floors it away.
+    if (notoriety > lastThreatNotoriety) {
+      panicTrafficNear(playerX, playerZ, 150);
+    }
+    lastThreatNotoriety = notoriety;
+
     // 1. Update Traffic Vehicles (GTA 4s Burning Fuse, Spatial-Gated Physics & 2-Tier Sodium Frustum/Distance LOD!)
     livingWorldFrameTick = (livingWorldFrameTick + 1) & 1023;
     const VEH_HD_SQ = 42 * 42;
@@ -2163,6 +2191,7 @@ export function createLivingWorld(
     const VEH_LOD_SQ = Math.min(maxRenderDist, 185) * Math.min(maxRenderDist, 185);
     for (let vi = 0; vi < vehicles.length; vi++) {
       const v = vehicles[vi];
+      if (v.panicTimer && v.panicTimer > 0) v.panicTimer = Math.max(0, v.panicTimer - dt);
       if (v.standby) {
         setCulledGroupVisible(v.group, false);
         vehLodBodyInst.setMatrixAt(vi, zeroMat);
@@ -2346,7 +2375,10 @@ export function createLivingWorld(
         if (!isFarCulled || ((vi & 1) === (livingWorldFrameTick & 1))) {
           const effDt = isFarCulled ? dt * 2 : dt;
           const blockedByPlayer = distVSq < 81 && Math.abs(playerY - v.y) < 3;
-          let targetSpd = blockedByPlayer ? 0 : v.baseSpeed * (v.kind === 'police' && notoriety > 0 ? 1.35 : 1);
+          const panicBoost = (v.panicTimer ?? 0) > 0 ? 2.15 : 1;
+          let targetSpd = blockedByPlayer
+            ? 0
+            : v.baseSpeed * panicBoost * (v.kind === 'police' && notoriety > 0 ? 1.35 : 1);
 
           // Zero-Clipping Traffic Spacing with O(1) AABB scalar early rejection (~97% skips)
           const myHalfLen = v.kind === 'bus' ? 4.3 : 2.5;
@@ -3016,6 +3048,7 @@ export function createLivingWorld(
     damageVehicle,
     damageHelicopter,
     panicPedestriansNear,
+    panicTrafficNear,
     calmPedestriansNear,
     setRainUmbrellas,
     setParticleScale: (mult: number) => {

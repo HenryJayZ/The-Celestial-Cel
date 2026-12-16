@@ -89,9 +89,10 @@ export function sanitizeRoomCode(raw: unknown): string {
 
 const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
-export function generateRoomCode(random: () => number = Math.random): string {
+export function generateRoomCode(random: () => number = Math.random, length = 4): string {
+  const size = Math.max(1, Math.min(8, Math.round(Number.isFinite(length) ? length : 4)));
   let out = '';
-  for (let i = 0; i < 4; i += 1) {
+  for (let i = 0; i < size; i += 1) {
     out += ROOM_ALPHABET[Math.floor(random() * ROOM_ALPHABET.length)] ?? 'A';
   }
   return out;

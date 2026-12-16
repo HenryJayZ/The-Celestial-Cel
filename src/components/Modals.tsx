@@ -40,7 +40,9 @@ interface PauseOutcomeModalProps {
   onRespawnCheckpoint: () => void;
   onOpenSettings: () => void;
   onOpenMissions: () => void;
-  onOpenLan: () => void;
+  onOpenMultiplayer: () => void;
+  /** Opens the standalone isometric snow-plow diorama. */
+  onOpenSnowDiorama: () => void;
   onTitle: () => void;
 }
 
@@ -50,7 +52,8 @@ export const PauseOutcomeModal: React.FC<PauseOutcomeModalProps> = ({
   onRespawnCheckpoint,
   onOpenSettings,
   onOpenMissions,
-  onOpenLan,
+  onOpenMultiplayer,
+  onOpenSnowDiorama,
   onTitle,
 }) => {
   // Draggable pause panel: players can slide it aside instead of having the
@@ -209,11 +212,26 @@ export const PauseOutcomeModal: React.FC<PauseOutcomeModalProps> = ({
               <button
                 type="button"
                 data-ui-interactive="true"
-                data-lan-pause-entry="true"
-                onClick={onOpenLan}
+                data-multiplayer-pause-entry="true"
+                onClick={onOpenMultiplayer}
                 className="cel-btn cut-corner-sm bg-[#071a2a] hover:bg-[#0b2b42] border border-[#38bdf8]/55 text-[#c7f0ff] font-display font-bold text-lg tracking-[0.14em] py-2.5 cursor-pointer"
               >
-                LAN MULTIPLAYER
+                MULTIPLAYER
+                <span className="block font-mono-hud text-[8px] tracking-[0.18em] text-[#9fd8ff] uppercase mt-0.5">
+                  LAN · ONLINE
+                </span>
+              </button>
+              <button
+                type="button"
+                data-ui-interactive="true"
+                data-snowplow-pause-entry="true"
+                onClick={onOpenSnowDiorama}
+                className="cel-btn cut-corner-sm bg-[#081426] hover:bg-[#0d2038] border border-[#93c5fd]/55 text-[#dbeeff] font-display font-bold text-lg tracking-[0.14em] py-2.5 cursor-pointer"
+              >
+                SNOWPLOW DIORAMA
+                <span className="block font-mono-hud text-[8px] tracking-[0.18em] text-[#9fd8ff] uppercase mt-0.5">
+                  COZY ISLAND · TANK STEER
+                </span>
               </button>
               <div className="grid grid-cols-2 gap-2.5">
                 <button
@@ -1066,6 +1084,8 @@ interface ControlsModalProps {
   keybinds: KeyBindings;
   quality: QualityPreset;
   graphics: GraphicsSettings;
+  upgrades: UpgradeState;
+  upgradeCap: number;
   atmosphere: AtmospherePreset;
   weather: WeatherType;
   weatherAuto: boolean;
@@ -1076,6 +1096,10 @@ interface ControlsModalProps {
   screenOrientation: ScreenOrientationMode;
   difficulty: DifficultyMode;
   allowInfiniteTerrain: boolean;
+  superLaserUnlocked: boolean;
+  superLaserUnlockCost: number;
+  shadowCelUnlocked: boolean;
+  chaosPoints: number;
   autoHideHud: boolean;
   hudAlwaysShow: HudAlwaysShowMap;
   hardwareSummary?: string;
@@ -1088,6 +1112,10 @@ interface ControlsModalProps {
   onDeleteSaveSlot?: (id: SaveSlotId) => void;
   onSetQuality: (quality: QualityPreset) => void;
   onUpdateGraphics: (partial: Partial<GraphicsSettings>) => void;
+  onSetUpgradeLevel: (
+    key: keyof UpgradeState,
+    level: number,
+  ) => void;
   onSetAtmosphere: (preset: AtmospherePreset) => void;
   onSetWeather: (weather: WeatherType | 'auto') => void;
   onToggleView: () => void;
@@ -1100,6 +1128,7 @@ interface ControlsModalProps {
   onOpenHudLayoutEditor: () => void;
   onSetDifficulty: (mode: DifficultyMode) => void;
   onSetAllowInfiniteTerrain: (allow: boolean) => void;
+  onUnlockSuperLaser: () => void;
   onSetAutoHideHud: (enabled: boolean) => void;
   onSetHudAlwaysShow: (widget: HudWidgetId, alwaysShow: boolean) => void;
   onSetAllHudAlwaysShow: (alwaysShow: boolean) => void;
@@ -1132,6 +1161,17 @@ const QUALITY_OPTIONS: Array<{ id: QualityPreset; label: string; desc: string }>
   { id: 'custom', label: 'CUSTOM', desc: 'Manual Resolution, Water, Physics & Distance' },
 ];
 
+const UPGRADE_DOWNTUNE_ROWS: Array<{
+  key: keyof UpgradeState;
+  label: string;
+  hint: string;
+}> = [
+  { key: 'laserPower', label: 'LASER POWER', hint: 'Beam damage · faster overheating' },
+  { key: 'flightThrust', label: 'FLIGHT THRUST', hint: 'Top speed & acceleration' },
+  { key: 'armorPlating', label: 'ARMOR PLATING', hint: '+25 max vitality per tier' },
+  { key: 'bioDevastation', label: 'BIO DEVASTATION', hint: 'Smash & bio-power damage' },
+];
+
 const RES_SCALES: Array<{ val: number; label: string }> = [
   { val: 0.5, label: '50%' },
   { val: 0.67, label: '67%' },
@@ -1151,7 +1191,7 @@ const KEY_LABELS: Array<{ key: keyof KeyBindings; label: string; group?: 'vehicl
   { key: 'flight', label: 'Toggle Superman Flight' },
   { key: 'laserEyes', label: 'Twin Laser Eyes (Hold)' },
   { key: 'superLaser', label: 'Super Beam (Hold Alt — -77 CC/177ms)' },
-  { key: 'reality', label: 'REALITY 1E100 — Unmake Everything (After the Being of the End)' },
+  { key: 'reality', label: 'REALITY — Unmake Everything (After the Being of the End)' },
   { key: 'formCycle', label: 'CYCLE CELESTIAL FORM (Cel → Shadow → Dark → Celestial)' },
   { key: 'creation', label: 'TOTAL CREATION Wheel (Celestial Cel only)' },
   { key: 'tendrils', label: 'Whip Lash (Long-Range)' },
@@ -1175,6 +1215,8 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
   keybinds,
   quality,
   graphics,
+  upgrades,
+  upgradeCap,
   atmosphere,
   weather,
   weatherAuto,
@@ -1185,6 +1227,10 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
   screenOrientation,
   difficulty,
   allowInfiniteTerrain,
+  superLaserUnlocked,
+  superLaserUnlockCost,
+  shadowCelUnlocked,
+  chaosPoints,
   autoHideHud,
   hudAlwaysShow,
   hardwareSummary,
@@ -1195,6 +1241,7 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
   onDeleteSaveSlot,
   onSetQuality,
   onUpdateGraphics,
+  onSetUpgradeLevel,
   onSetAtmosphere,
   onSetWeather,
   onToggleView,
@@ -1207,6 +1254,7 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
   onOpenHudLayoutEditor,
   onSetDifficulty,
   onSetAllowInfiniteTerrain,
+  onUnlockSuperLaser,
   onSetAutoHideHud,
   onSetHudAlwaysShow,
   onSetAllHudAlwaysShow,
@@ -1451,6 +1499,118 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({
             {/* ==================== TAB 1/2: GRAPHICS + DISPLAY ==================== */}
             {(tab === 'graphics' || tab === 'display') && (
               <>
+                <div
+                  data-super-laser-unlock="true"
+                  className="bg-[#120e21] border border-[#38bdf8]/40 cut-corner-sm p-3.5 flex flex-wrap items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <div className="font-mono-hud text-xs font-bold tracking-[0.18em] text-[#7dd3fc] uppercase">
+                      SUPER BEAM · HOLD ALT
+                    </div>
+                    <p className="text-[11px] text-[#b5aac9] mt-0.5">
+                      {superLaserUnlocked
+                        ? 'OWNED — hold Alt to fire the form-colored hyper beam (-77 CC / 177 ms).'
+                        : shadowCelUnlocked
+                          ? `Unlocked for purchase after Shadow Cel. One-time cost: ${superLaserUnlockCost.toLocaleString()} CC.`
+                          : 'LOCKED — defeat Shadow Cel to make the Super Beam purchasable.'}
+                    </p>
+                  </div>
+                  {!superLaserUnlocked && (
+                    <button
+                      type="button"
+                      data-ui-interactive="true"
+                      disabled={!shadowCelUnlocked || chaosPoints < superLaserUnlockCost}
+                      onClick={() => onUnlockSuperLaser()}
+                      className="cel-btn cut-corner-sm px-3 py-2 font-mono-hud text-[10px] font-bold tracking-[0.14em] uppercase cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed bg-[#0b2b42] hover:bg-[#104366] border border-[#38bdf8]/70 text-[#c7f0ff]"
+                    >
+                      {!shadowCelUnlocked
+                        ? 'DEFEAT SHADOW CEL'
+                        : chaosPoints < superLaserUnlockCost
+                          ? `NEED ${(superLaserUnlockCost - chaosPoints).toLocaleString()} CC`
+                          : `UNLOCK — ${superLaserUnlockCost.toLocaleString()} CC`}
+                    </button>
+                  )}
+                  {superLaserUnlocked && (
+                    <span className="font-mono-hud text-[10px] font-bold tracking-[0.16em] uppercase text-[#34d399]">
+                      OWNED
+                    </span>
+                  )}
+                </div>
+
+                <div
+                  data-upgrade-downtune="true"
+                  className="bg-[#120e21] border border-[#fbbf24]/40 cut-corner-sm p-3.5 space-y-2.5"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <div className="font-mono-hud text-xs font-bold tracking-[0.18em] text-[#fde68a] uppercase">
+                        CEL POWER · DOWN-TUNE
+                      </div>
+                      <p className="text-[11px] text-[#b5aac9] mt-0.5">
+                        Lower any upgrade tier to slow Cel back down. You keep the purchased tiers
+                        and can raise them again at any time.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      data-ui-interactive="true"
+                      onClick={() => {
+                        (Object.keys(upgrades) as Array<keyof UpgradeState>).forEach((key) =>
+                          onSetUpgradeLevel(key, 0),
+                        );
+                      }}
+                      className="cut-corner-sm border border-[#fbbf24]/45 bg-[#2a1a10] hover:bg-[#4a2a12] px-2.5 py-1 font-mono-hud text-[10px] font-bold tracking-wider text-[#fde68a] cursor-pointer"
+                    >
+                      RESET ALL TO 0
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {UPGRADE_DOWNTUNE_ROWS.map((row) => {
+                      const lvl = upgrades[row.key];
+                      return (
+                        <div
+                          key={row.key}
+                          data-upgrade-downtune-row={row.key}
+                          className="bg-[#1a142e] border border-white/10 cut-corner-sm px-2.5 py-2 flex items-center gap-2.5"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="font-mono-hud text-[10px] font-bold tracking-[0.12em] text-white uppercase">
+                              {row.label}
+                            </div>
+                            <div className="font-mono-hud text-[8px] text-[#9d91b5] uppercase truncate">
+                              {row.hint}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            data-ui-interactive="true"
+                            aria-label={`Lower ${row.label}`}
+                            disabled={lvl <= 0}
+                            onClick={() => onSetUpgradeLevel(row.key, lvl - 1)}
+                            className="w-8 h-8 shrink-0 cut-corner-sm border border-white/20 bg-[#251b3d] hover:bg-[#3a2a5c] disabled:opacity-30 text-white font-mono-hud text-lg font-bold cursor-pointer"
+                          >
+                            −
+                          </button>
+                          <div className="w-12 shrink-0 text-center font-mono-hud text-sm font-bold text-[#fde68a] tabular-nums">
+                            {lvl}
+                            <span className="text-[8px] text-[#9d91b5]">/{upgradeCap}</span>
+                          </div>
+                          <button
+                            type="button"
+                            data-ui-interactive="true"
+                            aria-label={`Raise ${row.label}`}
+                            disabled={lvl >= upgradeCap}
+                            onClick={() => onSetUpgradeLevel(row.key, lvl + 1)}
+                            className="w-8 h-8 shrink-0 cut-corner-sm border border-white/20 bg-[#251b3d] hover:bg-[#3a2a5c] disabled:opacity-30 text-white font-mono-hud text-lg font-bold cursor-pointer"
+                          >
+                            +
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 <div className="bg-[#120e21] border border-white/10 cut-corner-sm p-3.5">
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                     <span className="font-mono-hud text-xs font-bold tracking-[0.18em] text-[#e9d5ff] uppercase">

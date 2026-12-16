@@ -18,7 +18,7 @@ import { BlackHoleLensScreenHole } from './renderer';
 // real-system proportions (the old 5.4 let a 300x presentation globe grow
 // larger than the gap to its neighbour, causing permanent screen-filling
 // overlap). Sectors and the space far plane scale up alongside this value.
-export const NASA_VISUAL_ORBIT_SCALE = 54;
+export const NASA_VISUAL_ORBIT_SCALE = 5.4;
 export const NASA_VISUAL_RADIUS_SCALE = {
   star: 3.2,
   gas: 2.3,
@@ -56,16 +56,6 @@ export const CELESTIAL_SIZE_MULTIPLIER = 300;
  * engulf the camera while its presentation scale grows toward 100x.
  */
 export const CELESTIAL_VISUAL_SAFE_FRACTION = 0.72;
-
-/**
- * HARD ANTI-OVERLAP RULE
- * ---------------------------------------------------------------------------
- * A rendered globe may never grow past this fraction of the distance to its
- * nearest celestial neighbour. Even two 300x bodies in a tight orbit therefore
- * always keep a visible gap, which permanently kills the "two planets merge
- * into one blinding white wall" failure seen in deep space.
- */
-export const NEIGHBOR_VISUAL_SAFE_FRACTION = 0.42;
 
 /**
  * STELLAR SIZE HIERARCHY
@@ -2451,7 +2441,7 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
   let kuiperOrbitData: Float32Array | null = null;
   let galaxyDustPoints: THREE.Points | null = null;
 
-  let maxViewDistance = 900000;
+  let maxViewDistance = 120000;
   let showOrbitLines = true;
   let optimizedDestruction = false;
   let lastBloomIntensity = 0.34;
@@ -3139,7 +3129,7 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
         : 80 + hashCelestialKey(galaxy.id, 120 + pi) * 58;
       // Galactic core worlds orbit well outside the luminous core so a 300x
       // presentation galaxy never swallows its own planets.
-      const orbitA = orbitUnit * (2.2 + pi * 0.55 + hashCelestialKey(galaxy.id, 150 + pi) * 0.22);
+      const orbitA = orbitUnit * (1.02 + pi * 0.06 + hashCelestialKey(galaxy.id, 150 + pi) * 0.04);
       const gasPal = isGas ? pickGasGiantPalette(`${galaxy.id}_gw${pi}`, paletteKind) : null;
       const planet = addRockyOrPlanet({
         id: `${galaxy.id}_gw${pi + 1}`,
@@ -6406,33 +6396,18 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
       const safeFraction =
         b.kind === 'star' ? STAR_PRESENTATION_SAFE_FRACTION : CELESTIAL_VISUAL_SAFE_FRACTION;
       const safeScale = (distToPlayer * safeFraction) / Math.max(1, b.radius);
-      // Nearest-neighbour gap: only bodies of comparable mass count, so tiny
-      // satellites and debris never artificially shrink a planet.
-      let nearestGap = Infinity;
-      for (let oi = 0; oi < bodies.length; oi++) {
-        const other = bodies[oi];
-        if (other === b || other.shattered) continue;
-        if (other.radius < b.radius * 0.15) continue;
-        const dx = other.pos.x - b.pos.x;
-        const dy = other.pos.y - b.pos.y;
-        const dz = other.pos.z - b.pos.z;
-        const gap = Math.sqrt(dx * dx + dy * dy + dz * dz);
-        if (gap < nearestGap) nearestGap = gap;
-      }
-      const neighborCapScale = Number.isFinite(nearestGap)
-        ? (nearestGap * NEIGHBOR_VISUAL_SAFE_FRACTION) / Math.max(1, b.radius)
-        : Infinity;
-      const scaleCeiling = Math.min(
+      // Restored pre-spacing presentation: the original compact orbit scale is
+      // what kept every 300x globe approachable. No neighbour-gap inflation.
+      const wantedScale = THREE.MathUtils.clamp(
+        Math.min(CELESTIAL_SIZE_MULTIPLIER, safeScale),
+        1,
         CELESTIAL_SIZE_MULTIPLIER,
-        safeScale,
-        neighborCapScale,
       );
-      const wantedScale = THREE.MathUtils.clamp(scaleCeiling, 1, CELESTIAL_SIZE_MULTIPLIER);
       b.visualScale += (wantedScale - b.visualScale) * Math.min(1, dt * 3.2);
       // Hard-clamp to the current safe ceiling so a warp or a fast approach can
       // never leave the camera temporarily inside an oversized visual globe.
       b.visualScale = THREE.MathUtils.clamp(
-        Math.min(b.visualScale, Math.max(1, scaleCeiling)),
+        Math.min(b.visualScale, Math.max(1, safeScale)),
         1,
         CELESTIAL_SIZE_MULTIPLIER,
       );

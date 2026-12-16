@@ -37,6 +37,9 @@ import {
   declutterSpaceLabels,
   evalBridgeProfile,
   evalProceduralEarthBiome,
+  evalProceduralEarthTerrain,
+  evalProceduralTreeSite,
+  evalProceduralVegetation,
   evaluateHudWakeTriggers,
   formatKeybindLabel,
   generateDailyBounties,
@@ -45,6 +48,8 @@ import {
   getDifficultyMultipliers,
   getDistrictAt,
   getGraphicsPresetDefaults,
+  getMobileBalancedGraphics,
+  getProceduralSettlementsInRange,
   getRoadSurface,
   getTerrainHeight,
   getUpgradeCost,
@@ -832,10 +837,10 @@ test('Shift-flight building smash-through, cumulative deep crater digging, Alt S
 
 test('NASA Space 100x render distance, relativistic black hole gravity, planet cut resistance, Procedural Earth biomes, and Orbit Lines sanitization', () => {
   // 1. Space render distance scales 100x up to 10,000,000m when maxed at 100,000m
-  assert.equal(computeSpaceRenderDistance(960), 2500000);
+  assert.equal(computeSpaceRenderDistance(960), 250000);
   assert.equal(computeSpaceRenderDistance(25000), 2500000);
   assert.equal(computeSpaceRenderDistance(100000), 10000000);
-  assert.equal(computeSpaceRenderDistance(Number.NaN), 2500000);
+  assert.equal(computeSpaceRenderDistance(Number.NaN), 250000);
 
   // 2. Sanitize renderDistance up to 100,000m and showOrbitLines toggle
   const maxGfx = sanitizeGraphicsSettings({
@@ -886,6 +891,130 @@ test('NASA Space 100x render distance, relativistic black hole gravity, planet c
   assert.ok(Number.isFinite(nanBiome.height));
 });
 
+test('Procedural Earth is biome-coherent, settlement-rare, and forests stream stably', () => {
+  // 1. Height stays continuous across biome seams — no cliffs like the old
+  //    flat "city plateau at y = 3.6 next to wilderness hills" bug.
+  let maxStep = 0;
+  const transects: Array<readonly [number, number, number, number]> = [
+    [0, 0, 1, 0],
+    [0, 0, 0, 1],
+    [1200, -900, 0.72, 0.69],
+    [-2600, 1800, 0.6, -0.8],
+  ];
+  for (const [sx, sz, dx, dz] of transects) {
+    let prev = evalProceduralEarthTerrain(sx, sz).height;
+    for (let i = 1; i < 2600; i++) {
+      const next = evalProceduralEarthTerrain(sx + dx * i, sz + dz * i).height;
+      const step = Math.abs(next - prev);
+      if (step > maxStep) maxStep = step;
+      prev = next;
+    }
+  }
+  assert.ok(maxStep < 2.5, `biome seams produced a ${maxStep.toFixed(2)}m cliff`);
+
+  // 2. Settlements are rare and never perched on alpine ridges; beaches only
+  //    exist at the waterline.
+  let samples = 0;
+  let city = 0;
+  let cityOnRidge = 0;
+  let beachTotal = 0;
+  let beachOffWater = 0;
+  for (let x = -6000; x <= 6000; x += 240) {
+    for (let z = -6000; z <= 6000; z += 240) {
+      const terrain = evalProceduralEarthTerrain(x, z);
+      samples++;
+      assert.ok(Number.isFinite(terrain.height));
+      if (terrain.biome === 'city') {
+        city++;
+        if (terrain.height > 46) cityOnRidge++;
+      }
+      if (terrain.biome === 'beach') {
+        beachTotal++;
+        if (terrain.height > 3.2) beachOffWater++;
+      }
+    }
+  }
+  assert.ok(city > 0, 'the infinite world still needs somewhere to land a town');
+  assert.ok(city / samples < 0.06, `settlements must stay rare, saw ${((city / samples) * 100).toFixed(1)}% city`);
+  assert.equal(cityOnRidge, 0, 'a town plateau must never sit on an alpine ridge');
+  assert.ok(beachTotal > 0);
+  assert.equal(beachOffWater, 0, 'beaches may only appear at the waterline');
+
+  // 3. Towns that do exist have believable geography and a graded outskirts ring.
+  const towns = getProceduralSettlementsInRange(-6000, -6000, 6000, 6000);
+  assert.ok(towns.length > 0, 'expected at least one seeded settlement in 144 km^2');
+  for (let i = 0; i < Math.min(towns.length, 10); i++) {
+    const town = towns[i];
+    assert.ok(town.radius >= 150 && town.radius <= 300);
+    assert.ok(town.plateauHeight > 2.4 && town.plateauHeight < 36);
+    assert.ok(Math.hypot(town.centerX, town.centerZ) > 260, 'landing corridor stays wilderness');
+    assert.ok(Number.isFinite(evalProceduralEarthTerrain(town.centerX + town.radius * 1.32, town.centerZ).height));
+  }
+
+  // 4. Tree lattice is deterministic and every tree belongs to exactly one chunk.
+  const CHUNK = 120;
+  const cell = 8.2;
+  for (let gx = -70; gx <= 70; gx += 7) {
+    for (let gz = -70; gz <= 70; gz += 7) {
+      const a = evalProceduralTreeSite(gx, gz, cell);
+      const b = evalProceduralTreeSite(gx, gz, cell);
+      assert.equal(a.x, b.x);
+      assert.equal(a.z, b.z);
+      assert.equal(a.roll, b.roll);
+      assert.equal(a.speciesRoll, b.speciesRoll);
+      assert.ok(a.x >= gx * cell && a.x < (gx + 1) * cell);
+      assert.ok(a.z >= gz * cell && a.z < (gz + 1) * cell);
+    }
+  }
+  const gathered: string[] = [];
+  const gatherChunk = (cx: number, cz: number) => {
+    const ox = cx * CHUNK;
+    const oz = cz * CHUNK;
+    const margin = cell + 2;
+    for (let gx = Math.floor((ox - margin) / cell); gx <= Math.floor((ox + CHUNK + margin) / cell); gx++) {
+      for (let gz = Math.floor((oz - margin) / cell); gz <= Math.floor((oz + CHUNK + margin) / cell); gz++) {
+        const site = evalProceduralTreeSite(gx, gz, cell);
+        if (site.x < ox || site.x >= ox + CHUNK) continue;
+        if (site.z < oz || site.z >= oz + CHUNK) continue;
+        gathered.push(`${site.cellX}:${site.cellZ}`);
+      }
+    }
+  };
+  gatherChunk(10, -7);
+  gatherChunk(11, -7);
+  gatherChunk(10, -6);
+  gatherChunk(11, -6);
+  assert.ok(gathered.length > 0);
+  assert.equal(new Set(gathered).size, gathered.length, 'a tree must never be owned by two chunks');
+
+  // 5. Vegetation budgets match biomes: dense canopy in forest, none on water.
+  let forestSample: ReturnType<typeof evalProceduralEarthTerrain> | null = null;
+  let oceanSample: ReturnType<typeof evalProceduralEarthTerrain> | null = null;
+  for (let x = -4200; x <= 4200 && (!forestSample || !oceanSample); x += 90) {
+    for (let z = -4200; z <= 4200; z += 90) {
+      const terrain = evalProceduralEarthTerrain(x, z);
+      if (!forestSample && terrain.biome === 'forest') forestSample = terrain;
+      if (!oceanSample && terrain.biome === 'ocean') oceanSample = terrain;
+      if (forestSample && oceanSample) break;
+    }
+  }
+  assert.ok(forestSample, 'expected forest biome somewhere on Earth');
+  assert.ok(oceanSample, 'expected ocean biome somewhere on Earth');
+  const forestVeg = evalProceduralVegetation(forestSample!);
+  const oceanVeg = evalProceduralVegetation(oceanSample!);
+  assert.ok(forestVeg.treeDensity > 0.25, `forest canopy too sparse: ${forestVeg.treeDensity}`);
+  assert.ok(forestVeg.bushDensity > 0.15);
+  assert.equal(oceanVeg.treeDensity, 0);
+  assert.equal(oceanVeg.bushDensity, 0);
+
+  // 6. Identical coordinates always resolve to identical terrain (streaming-safe).
+  const first = evalProceduralEarthTerrain(1234.5, -987.25);
+  const second = evalProceduralEarthTerrain(1234.5, -987.25);
+  assert.equal(first.height, second.height);
+  assert.equal(first.biome, second.biome);
+  assert.equal(first.isRoad, second.isRoad);
+});
+
 test('Durable save scoring, mobile HUD layout customizer sanitization, and 45-chapter Villain Arc', () => {
   // 1. Progress scoring accurately prefers richer saves recovered across PC/Mobile restarts
   const freshSave = createDefaultSave();
@@ -926,6 +1055,23 @@ test('Durable save scoring, mobile HUD layout customizer sanitization, and 45-ch
   assert.equal(unlockedLayout.freeJoystick, false);
   assert.equal(computeDefaultMobileHudLayout().freeJoystick, false);
   assert.equal(computeDefaultMobileHudLayout().slots.act.yPct, 13);
+
+  // Spectral ghost afterimage on mobile controls: editable, clamped, and
+  // defaulted ON for legacy layouts that predate the fields.
+  const ghostDefaults = computeDefaultMobileHudLayout();
+  assert.equal(ghostDefaults.ghostEffect, true);
+  assert.equal(ghostDefaults.ghostIntensity, 0.55);
+  const legacyGhostLayout = sanitizeMobileHudLayout({ movementMode: 'joystick_locked' });
+  assert.equal(legacyGhostLayout.ghostEffect, true);
+  assert.equal(legacyGhostLayout.ghostIntensity, 0.55);
+  const ghostOffLayout = sanitizeMobileHudLayout({ ghostEffect: false, ghostIntensity: 4 });
+  assert.equal(ghostOffLayout.ghostEffect, false);
+  assert.equal(ghostOffLayout.ghostIntensity, 1);
+  assert.equal(sanitizeMobileHudLayout({ ghostIntensity: -3 }).ghostIntensity, 0);
+  assert.equal(sanitizeMobileHudLayout({ ghostIntensity: Number.NaN }).ghostIntensity, 0.55);
+  const ghostTunedLayout = sanitizeMobileHudLayout({ ghostEffect: true, ghostIntensity: 0.25 });
+  assert.equal(ghostTunedLayout.ghostEffect, true);
+  assert.equal(ghostTunedLayout.ghostIntensity, 0.25);
   const hiddenLabels = sanitizeGraphicsSettings(
     { showBodyLabels: false },
     getGraphicsPresetDefaults('high'),
@@ -1079,6 +1225,13 @@ test('Screen orientation, mobile wizard state, planet destruction IMPOSSIBLE mis
   assert.equal(def.screenOrientation, 'auto');
   assert.equal(def.mobileWizardCompleted, false);
   assert.equal(getGraphicsPresetDefaults('medium').ambientOcclusion, 'off');
+  const mobileGfx = getMobileBalancedGraphics();
+  assert.equal(mobileGfx.bloomIntensity, 0);
+  assert.equal(mobileGfx.ambientOcclusion, 'off');
+  assert.equal(mobileGfx.shadowQuality, 'low');
+  assert.equal(mobileGfx.adaptivePerformance, true);
+  assert.ok(mobileGfx.resolutionScale < getGraphicsPresetDefaults('medium').resolutionScale);
+  assert.ok(mobileGfx.crowdDensity < getGraphicsPresetDefaults('medium').crowdDensity);
   assert.equal(getGraphicsPresetDefaults('high').ambientOcclusion, 'off');
   assert.equal(getGraphicsPresetDefaults('ultra').ambientOcclusion, 'high');
 

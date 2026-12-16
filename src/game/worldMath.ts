@@ -997,6 +997,26 @@ export function getGraphicsPresetDefaults(preset: Exclude<QualityPreset, 'custom
   };
 }
 
+/**
+ * Phone/tablet balanced preset. Mobile GPUs are usually fill-rate and memory
+ * bandwidth limited, so spend the budget on stable geometry/controls instead
+ * of MSAA, bloom, huge textures and an oversized crowd.
+ */
+export function getMobileBalancedGraphics(): GraphicsSettings {
+  return {
+    ...getGraphicsPresetDefaults('medium'),
+    resolutionScale: 0.75,
+    renderDistance: 640,
+    textureRenderDistance: 640,
+    bloomIntensity: 0,
+    ambientOcclusion: 'off',
+    shadowQuality: 'low',
+    waterQuality: 'standard',
+    crowdDensity: 0.55,
+    adaptivePerformance: true,
+  };
+}
+
 export function sanitizeGraphicsSettings(
   partial: Partial<GraphicsSettings> | undefined,
   fallback: GraphicsSettings = getGraphicsPresetDefaults('high')
@@ -1075,6 +1095,49 @@ export function formatKeybindLabel(code: string): string {
 export const BASE_UPGRADE_CAP = 7;
 export const UPGRADE_CAP_STEP = 7;
 export const LIMIT_BREAK_COST = 150000;
+
+/**
+ * One-time Cel Chaos price for the Super Beam (hold Alt).
+ *
+ * Progression gate: the beam is unusable in normal play until Shadow Cel has
+ * been defeated (`save.shadowCelUnlocked`). Earning that victory only makes it
+ * *purchasable*; this purchase arms it permanently.
+ *
+ * 15,000 CC is intentionally a milestone purchase: the Shadow Cel victory grants
+ * +100,000 CC, so it is affordable from that reward alone while still costing a
+ * meaningful slice of a fresh villain-run bank.
+ */
+export const SUPER_LASER_UNLOCK_COST = 15000;
+
+export type SuperLaserUnlockState = 'locked' | 'purchasable' | 'owned';
+
+export function getSuperLaserUnlockState(
+  save: Pick<SaveData, 'shadowCelUnlocked' | 'superLaserUnlocked'>,
+): SuperLaserUnlockState {
+  if (save.superLaserUnlocked) return 'owned';
+  return save.shadowCelUnlocked ? 'purchasable' : 'locked';
+}
+
+/**
+ * Pure purchase transaction for the Super Beam unlock. Mutates the save only on
+ * success; callers persist + emit HUD afterwards.
+ */
+export function purchaseSuperLaserUnlock(save: SaveData): {
+  ok: boolean;
+  cost: number;
+  reason: 'owned' | 'locked' | 'insufficient' | 'purchased';
+} {
+  if (save.superLaserUnlocked) return { ok: false, cost: 0, reason: 'owned' };
+  if (!save.shadowCelUnlocked) {
+    return { ok: false, cost: SUPER_LASER_UNLOCK_COST, reason: 'locked' };
+  }
+  if (!Number.isFinite(save.chaosPoints) || save.chaosPoints < SUPER_LASER_UNLOCK_COST) {
+    return { ok: false, cost: SUPER_LASER_UNLOCK_COST, reason: 'insufficient' };
+  }
+  save.chaosPoints -= SUPER_LASER_UNLOCK_COST;
+  save.superLaserUnlocked = true;
+  return { ok: true, cost: SUPER_LASER_UNLOCK_COST, reason: 'purchased' };
+}
 
 export function getUpgradeCost(currentLevel: number): number {
   const safeLvl = Math.max(0, Math.floor(Number.isFinite(currentLevel) ? currentLevel : 0));
@@ -1322,6 +1385,8 @@ export function computeDefaultMobileHudLayout(): MobileHudLayout {
     movementMode: 'joystick_unlocked',
     globalScale: 1.0,
     freeJoystick: false,
+    ghostEffect: true,
+    ghostIntensity: 0.55,
     slots: {
       movement: { xPct: 17, yPct: 68, scale: 1.0 },
       laser: { xPct: 82, yPct: 18, scale: 0.94 },
@@ -1362,10 +1427,20 @@ export function sanitizeMobileHudLayout(partial?: Partial<MobileHudLayout> | nul
       };
     }
   }
+  // Legacy layouts (pre-ghost builds) fall back to the default ON-at-0.55 look,
+  // so old saves and global settings keep loading without a migration step.
+  const ghostEffect =
+    typeof partial.ghostEffect === 'boolean' ? partial.ghostEffect : def.ghostEffect;
+  const ghostIntensity =
+    typeof partial.ghostIntensity === 'number' && Number.isFinite(partial.ghostIntensity)
+      ? Math.max(0, Math.min(1, partial.ghostIntensity))
+      : def.ghostIntensity;
   return {
     movementMode,
     globalScale,
     freeJoystick: typeof partial.freeJoystick === 'boolean' ? partial.freeJoystick : def.freeJoystick,
+    ghostEffect,
+    ghostIntensity,
     slots,
   };
 }
@@ -1742,6 +1817,7 @@ export function createDefaultSave(dateKey: string = getDailyBountyDateKey()): Sa
     celestialForm: 'base',
     shadowCelUnlocked: false,
     shadowCelActive: false,
+    superLaserUnlocked: false,
     celestialUnlocked: false,
     cosmicAscended: false,
     beingEndUnlocked: false,
@@ -1867,6 +1943,9 @@ export function sanitizeLoadedSave(parsed?: Partial<SaveData> | null): SaveData 
     celestialForm,
     shadowCelUnlocked: shadowUnlocked,
     shadowCelActive,
+    // Unlock can never outlive the Shadow Cel victory it depends on, so a
+    // hand-edited or stale save cannot skip the progression gate.
+    superLaserUnlocked: Boolean(parsed.superLaserUnlocked) && shadowUnlocked,
     celestialUnlocked,
     cosmicAscended: Boolean(parsed.cosmicAscended),
     beingEndUnlocked: Boolean(parsed.beingEndUnlocked),
@@ -1909,6 +1988,7 @@ export function computeSaveProgressScore(s: SaveData): number {
     Math.max(0, (s.villainArcChapter ?? 1) - 1) * 500 +
     (s.villainArcProgress ?? 0) * 50 +
     (s.shadowCelUnlocked ? 3000 : 0) +
+    (s.superLaserUnlocked ? 4000 : 0) +
     (s.darkCelUnlocked ? 5000 : 0) +
     (s.cosmicAscended ? 12000 : 0) +
     (s.beingEndUnlocked ? 25000 : 0) +
@@ -2093,10 +2173,7 @@ export async function clearAllPersistentSave(): Promise<SaveData> {
  */
 export function computeSpaceRenderDistance(renderDistance: number): number {
   const safe = Number.isFinite(renderDistance) ? Math.max(320, Math.min(100000, renderDistance)) : 960;
-  // Deep space now spans millions of units (real-system orbit spacing). The
-  // floor is deliberately huge so the default view can still see the rest of
-  // the solar system instead of clipping it at 250 km.
-  return Math.max(2500000, Math.round(safe * 100));
+  return Math.max(250000, Math.round(safe * 100));
 }
 
 /**
@@ -2179,9 +2256,328 @@ function fbm2D(x: number, z: number, octaves = 4): number {
   return norm > 0 ? (sum / norm) * 2 - 1 : 0;
 }
 
+function peClamp01(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+function peSmoothstep(edge0: number, edge1: number, x: number): number {
+  const span = edge1 - edge0;
+  const t = peClamp01(span === 0 ? (x < edge0 ? 0 : 1) : (x - edge0) / span);
+  return t * t * (3 - 2 * t);
+}
+
+function peLerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+/** Baseline waterline shared by the infinite Earth terrain and the ocean shader. */
+export const PROCEDURAL_EARTH_SEA_LEVEL = 0;
+
 /**
- * Deterministic infinite Minecraft-chunk-style Earth terrain & biome evaluator.
- * Produces seamless mountains, beaches, oceans, forests, deserts, and gridded cities.
+ * Spacing of the settlement lattice. One seeded town candidate per 1.44 km cell
+ * keeps settlements rare: most of the infinite world stays wilderness, so a
+ * town always reads as a real destination rather than a tiled city strip.
+ */
+export const PROCEDURAL_SETTLEMENT_CELL = 1440;
+
+export interface ProceduralSettlementInfo {
+  key: string;
+  cellX: number;
+  cellZ: number;
+  centerX: number;
+  centerZ: number;
+  /** Paved core radius (metres). Outskirts grade out to ~radius * 1.35. */
+  radius: number;
+  /** Distance between street centre-lines (metres). */
+  streetSpacing: number;
+  phaseX: number;
+  phaseZ: number;
+  /** Flattened town elevation, sampled once from the natural terrain at the centre. */
+  plateauHeight: number;
+  seed: number;
+}
+
+export interface ProceduralCityLot {
+  occupied: boolean;
+  park: boolean;
+  centerX: number;
+  centerZ: number;
+  distanceFromCenter: number;
+  downtown: number;
+  height: number;
+  width: number;
+  depth: number;
+  yaw: number;
+  style: 'glass' | 'brick' | 'deco' | 'shed';
+  crown: boolean;
+  setback: boolean;
+}
+
+export interface ProceduralEarthTerrain {
+  x: number;
+  z: number;
+  biome: ProceduralEarthBiome;
+  height: number;
+  /** Continental field, roughly -1..1, drives every height transition. */
+  elevation: number;
+  moisture: number;
+  temperature: number;
+  ridge: number;
+  /** 0..1 paved-core density of the nearest settlement (0 = wilderness). */
+  cityMask: number;
+  isRoad: boolean;
+  settlement: ProceduralSettlementInfo | null;
+  distanceToCityCenter: number;
+}
+
+export interface ProceduralVegetation {
+  treeDensity: number;
+  coniferBias: number;
+  palmBias: number;
+  bushDensity: number;
+  rockDensity: number;
+  /** 0.75..1.35 size multiplier so forests never look cloned. */
+  scaleBias: number;
+}
+
+export interface ProceduralTreeSite {
+  cellX: number;
+  cellZ: number;
+  x: number;
+  z: number;
+  roll: number;
+  speciesRoll: number;
+  scaleRoll: number;
+  yaw: number;
+}
+
+const settlementCache = new Map<string, ProceduralSettlementInfo | null>();
+
+/** Cheap per-cell hash used only while rolling settlement candidates. */
+function settlementHash(cellX: number, cellZ: number, salt: number): number {
+  return hash2D(cellX * 31.7 + salt * 7.31, cellZ * 17.9 - salt * 3.17);
+}
+
+/**
+ * Confirms a settlement is genuinely habitable: it must sit on gentle land,
+ * above the waterline and below the alpine tree-line. Towns are *not* painted
+ * on top of mountains or oceans.
+ */
+function settlementFits(info: ProceduralSettlementInfo): boolean {
+  const centre = evalProceduralBaseTerrain(info.centerX, info.centerZ);
+  return (
+    centre.height > 2.6 &&
+    centre.height < 34 &&
+    centre.continent < 0.62 &&
+    Math.hypot(info.centerX, info.centerZ) > 260
+  );
+}
+
+export function getProceduralSettlement(
+  cellX: number,
+  cellZ: number,
+): ProceduralSettlementInfo | null {
+  const key = `${cellX},${cellZ}`;
+  const cached = settlementCache.get(key);
+  if (cached !== undefined) return cached;
+
+  let info: ProceduralSettlementInfo | null = null;
+  const roll = hash2D(cellX * 12.3 + 4.7, cellZ * 21.9 - 9.1);
+  if (roll < 0.46) {
+    const streetSpacing = 52 + settlementHash(cellX, cellZ, 4) * 14;
+    const candidate: ProceduralSettlementInfo = {
+      key: `${cellX}_${cellZ}`,
+      cellX,
+      cellZ,
+      centerX: (cellX + 0.18 + settlementHash(cellX, cellZ, 1) * 0.64) * PROCEDURAL_SETTLEMENT_CELL,
+      centerZ: (cellZ + 0.18 + settlementHash(cellX, cellZ, 2) * 0.64) * PROCEDURAL_SETTLEMENT_CELL,
+      radius: 165 + settlementHash(cellX, cellZ, 3) * 115,
+      streetSpacing,
+      phaseX: settlementHash(cellX, cellZ, 5) * streetSpacing,
+      phaseZ: settlementHash(cellX, cellZ, 6) * streetSpacing,
+      plateauHeight: 0,
+      seed: Math.floor(settlementHash(cellX, cellZ, 7) * 100000),
+    };
+    if (settlementFits(candidate)) {
+      candidate.plateauHeight = evalProceduralBaseTerrain(candidate.centerX, candidate.centerZ).height;
+      info = candidate;
+    }
+  }
+
+  if (settlementCache.size > 4096) settlementCache.clear();
+  settlementCache.set(key, info);
+  return info;
+}
+
+/** Collects every real settlement touching an axis-aligned world-space box. */
+export function getProceduralSettlementsInRange(
+  minX: number,
+  minZ: number,
+  maxX: number,
+  maxZ: number,
+): ProceduralSettlementInfo[] {
+  const pad = 420;
+  const out: ProceduralSettlementInfo[] = [];
+  const c0x = Math.floor((minX - pad) / PROCEDURAL_SETTLEMENT_CELL);
+  const c1x = Math.floor((maxX + pad) / PROCEDURAL_SETTLEMENT_CELL);
+  const c0z = Math.floor((minZ - pad) / PROCEDURAL_SETTLEMENT_CELL);
+  const c1z = Math.floor((maxZ + pad) / PROCEDURAL_SETTLEMENT_CELL);
+  for (let cx = c0x; cx <= c1x; cx++) {
+    for (let cz = c0z; cz <= c1z; cz++) {
+      const info = getProceduralSettlement(cx, cz);
+      if (info) out.push(info);
+    }
+  }
+  return out;
+}
+
+/** Nearest settlement (with its graded outskirts) covering a world point. */
+export function sampleProceduralSettlement(
+  x: number,
+  z: number,
+): { info: ProceduralSettlementInfo; distance: number } | null {
+  const sx = Number.isFinite(x) ? x : 0;
+  const sz = Number.isFinite(z) ? z : 0;
+  const pad = 400;
+  const c0x = Math.floor((sx - pad) / PROCEDURAL_SETTLEMENT_CELL);
+  const c1x = Math.floor((sx + pad) / PROCEDURAL_SETTLEMENT_CELL);
+  const c0z = Math.floor((sz - pad) / PROCEDURAL_SETTLEMENT_CELL);
+  const c1z = Math.floor((sz + pad) / PROCEDURAL_SETTLEMENT_CELL);
+  let best: ProceduralSettlementInfo | null = null;
+  let bestDist = Infinity;
+  for (let cx = c0x; cx <= c1x; cx++) {
+    for (let cz = c0z; cz <= c1z; cz++) {
+      const info = getProceduralSettlement(cx, cz);
+      if (!info) continue;
+      const d = Math.hypot(sx - info.centerX, sz - info.centerZ);
+      if (d < info.radius * 1.4 && d < bestDist) {
+        best = info;
+        bestDist = d;
+      }
+    }
+  }
+  return best ? { info: best, distance: bestDist } : null;
+}
+
+interface ProceduralBaseTerrain {
+  height: number;
+  continent: number;
+  moisture: number;
+  temperature: number;
+  ridge: number;
+}
+
+/**
+ * Continuous natural Earth height field (no per-biome height branches).
+ * Ocean floor, shelf, beach, lowland hills and alpine ridges all come from the
+ * same continental field, so biome borders never produce height cliffs.
+ */
+function evalProceduralBaseTerrain(x: number, z: number): ProceduralBaseTerrain {
+  const sx = Number.isFinite(x) ? x : 0;
+  const sz = Number.isFinite(z) ? z : 0;
+  const dist0 = Math.hypot(sx, sz);
+
+  // Landing corridor: smoothly lift the continent toward land near (0,0)
+  // instead of punching a flat disc — the spawn stays a natural coastal meadow.
+  const hubWeight = peSmoothstep(560, 120, dist0);
+  let continent = fbm2D(sx * 0.00105 + 4.2, sz * 0.00105 - 7.1, 3) * 1.12;
+  continent = peLerp(continent, Math.max(continent, 0.19), hubWeight);
+
+  const ridge = 1 - Math.abs(fbm2D(sx * 0.0032 - 11.3, sz * 0.0032 + 5.7, 3));
+  const detail = fbm2D(sx * 0.0135, sz * 0.0135, 2);
+  const moisture = fbm2D(sx * 0.0015 + 31.4, sz * 0.0015 - 18.9, 3) * 1.12;
+
+  const shelf = peSmoothstep(0.1, 0.62, -continent);
+  const oceanFloor = -1.5 - 24 * shelf;
+  const coastBlend = peSmoothstep(-0.15, -0.02, continent);
+  const inland = peSmoothstep(-0.02, 0.13, continent);
+  const upland = peSmoothstep(0.2, 0.64, continent);
+  const highland = peSmoothstep(0.54, 0.94, continent);
+  const landBase = 1 + 5.6 * inland + 18 * upland + 26 * highland;
+
+  let height = peLerp(oceanFloor, landBase, coastBlend);
+  const landMask = peSmoothstep(-0.12, 0.04, continent);
+  height += detail * (0.9 + 3.2 * upland + 8 * highland) * landMask;
+  height += Math.pow(ridge, 1.7) * 100 * peSmoothstep(0.52, 0.88, continent);
+
+  const temperature =
+    fbm2D(sx * 0.0007 - 52.7, sz * 0.0007 + 12.3, 2) - Math.max(0, height) * 0.0085;
+
+  return { height, continent, moisture, temperature, ridge };
+}
+
+function classifyProceduralBiome(base: ProceduralBaseTerrain): ProceduralEarthBiome {
+  const h = base.height;
+  if (h <= 0.3) return 'ocean';
+  if (h < 2.7 && base.continent < 0.14) return 'beach';
+  if (h > 50 || (base.continent > 0.55 && h > 28)) return 'mountains';
+  if (base.moisture < -0.3 && h < 26 && base.temperature > -0.35) return 'desert';
+  if (base.moisture > 0.03) return 'forest';
+  return 'plains';
+}
+
+/**
+ * Full procedural Earth sample: continuous terrain height, natural biome and
+ * the rare seeded settlement field (paved core, streets, graded outskirts).
+ */
+export function evalProceduralEarthTerrain(x: number, z: number): ProceduralEarthTerrain {
+  const sx = Number.isFinite(x) ? x : 0;
+  const sz = Number.isFinite(z) ? z : 0;
+  const base = evalProceduralBaseTerrain(sx, sz);
+
+  let height = base.height;
+  let biome = classifyProceduralBiome(base);
+  let cityMask = 0;
+  let isRoad = false;
+  let settlement: ProceduralSettlementInfo | null = null;
+  let distanceToCityCenter = Infinity;
+
+  if (base.height > 1.1) {
+    const near = sampleProceduralSettlement(sx, sz);
+    if (near) {
+      const info = near.info;
+      const distance = near.distance;
+      settlement = info;
+      distanceToCityCenter = distance;
+      // Outskirts grade gently up into the town plateau over ~50% of the radius,
+      // so a settlement never appears as a mesa dropped on the landscape.
+      const urban = peSmoothstep(info.radius * 1.35, info.radius * 0.82, distance);
+      height = peLerp(height, info.plateauHeight, urban * 0.97);
+      cityMask = peSmoothstep(info.radius * 1.02, info.radius * 0.46, distance);
+      if (urban > 0.42) biome = 'city';
+      if (cityMask > 0.6) {
+        const spacing = info.streetSpacing;
+        const relX = sx - info.centerX + info.phaseX;
+        const relZ = sz - info.centerZ + info.phaseZ;
+        const dx = Math.abs(relX - Math.round(relX / spacing) * spacing);
+        const dz = Math.abs(relZ - Math.round(relZ / spacing) * spacing);
+        const half = 4.9;
+        isRoad = dx <= half || dz <= half;
+      }
+    }
+  }
+
+  if (!Number.isFinite(height)) height = 0;
+
+  return {
+    x: sx,
+    z: sz,
+    biome,
+    height,
+    elevation: base.continent,
+    moisture: base.moisture,
+    temperature: base.temperature,
+    ridge: base.ridge,
+    cityMask,
+    isRoad,
+    settlement,
+    distanceToCityCenter,
+  };
+}
+
+/**
+ * Legacy lightweight biome sampler (kept API-compatible for physics tests and
+ * callers that only need the classic six fields).
  */
 export function evalProceduralEarthBiome(
   x: number,
@@ -2194,106 +2590,233 @@ export function evalProceduralEarthBiome(
   cityMask: number;
   isRoad: boolean;
 } {
-  const sx = Number.isFinite(x) ? x : 0;
-  const sz = Number.isFinite(z) ? z : 0;
-
-  // Keep spawn corridor around (0, 0) as an accessible coastal city-to-plains hub
-  const dist0 = Math.hypot(sx, sz);
-  const spawnUplift = dist0 < 360 ? Math.max(0, 1 - dist0 / 360) * 0.42 : 0;
-
-  const continent = fbm2D(sx * 0.0012 + 4.2, sz * 0.0012 - 7.1, 4) + spawnUplift;
-  const ridgeRaw = 1 - Math.abs(fbm2D(sx * 0.0036 - 11.3, sz * 0.0036 + 5.7, 3));
-  const detail = fbm2D(sx * 0.015, sz * 0.015, 2) * 2.2;
-  const moisture = fbm2D(sx * 0.0017 + 31.4, sz * 0.0017 - 18.9, 3);
-  const cityNoise = fbm2D(sx * 0.0024 - 14.2, sz * 0.0024 + 22.8, 3);
-  const cityMask = dist0 < 180 ? 0.72 : (cityNoise + 0.28);
-
-  const cellSize = 48;
-  const modX = ((sx % cellSize) + cellSize) % cellSize;
-  const modZ = ((sz % cellSize) + cellSize) % cellSize;
-  const inRoadBand = modX < 10.5 || modZ < 10.5;
-
-  if (continent < -0.04) {
-    const seaDepth = Math.max(-22, (continent + 0.04) * 34 + detail * 0.6);
-    return {
-      biome: 'ocean',
-      height: seaDepth,
-      elevation: continent,
-      moisture,
-      cityMask: 0,
-      isRoad: false,
-    };
-  }
-
-  if (continent < 0.03) {
-    const h = 0.25 + ((continent + 0.04) / 0.07) * 2.2 + detail * 0.25;
-    return {
-      biome: 'beach',
-      height: h,
-      elevation: continent,
-      moisture,
-      cityMask: 0,
-      isRoad: false,
-    };
-  }
-
-  if (cityMask > 0.44 && continent >= 0.05 && continent < 0.52) {
-    return {
-      biome: 'city',
-      height: 3.6,
-      elevation: continent,
-      moisture,
-      cityMask,
-      isRoad: inRoadBand,
-    };
-  }
-
-  if (continent >= 0.44) {
-    const mFrac = Math.min(1, (continent - 0.44) / 0.48);
-    const peak = 18 + Math.pow(ridgeRaw, 1.55) * 95 * (0.4 + mFrac * 0.9) + detail * 2.4;
-    return {
-      biome: 'mountains',
-      height: peak,
-      elevation: continent,
-      moisture,
-      cityMask: 0,
-      isRoad: false,
-    };
-  }
-
-  if (moisture < -0.14) {
-    const dune = 4.2 + (continent - 0.03) * 18 + Math.sin(sx * 0.035 + sz * 0.018) * 1.9 + detail * 0.7;
-    return {
-      biome: 'desert',
-      height: dune,
-      elevation: continent,
-      moisture,
-      cityMask: 0,
-      isRoad: false,
-    };
-  }
-
-  if (moisture > 0.12) {
-    const hill = 4.5 + (continent - 0.03) * 24 + detail * 1.1;
-    return {
-      biome: 'forest',
-      height: hill,
-      elevation: continent,
-      moisture,
-      cityMask: 0,
-      isRoad: false,
-    };
-  }
-
-  const plainH = 3.8 + (continent - 0.03) * 18 + detail * 0.85;
+  const t = evalProceduralEarthTerrain(x, z);
   return {
-    biome: 'plains',
-    height: plainH,
-    elevation: continent,
-    moisture,
-    cityMask: 0,
-    isRoad: false,
+    biome: t.biome,
+    height: t.height,
+    elevation: t.elevation,
+    moisture: t.moisture,
+    cityMask: t.cityMask,
+    isRoad: t.isRoad,
   };
+}
+
+/**
+ * Per-biome vegetation budget. Densities ramp continuously with moisture so
+ * forest edges dissolve into scrub instead of drawing a hard tree line.
+ */
+export function evalProceduralVegetation(t: ProceduralEarthTerrain): ProceduralVegetation {
+  const cluster = fbm2D(t.x * 0.0055 + 71.3, t.z * 0.0055 - 33.1, 2) * 0.5 + 0.5;
+  const wet = peSmoothstep(0.02, 0.34, t.moisture);
+  const h = t.height;
+  // Friendly landing clearing: no canopy spawned in Cel's face on arrival.
+  if (Math.hypot(t.x, t.z) < 30) {
+    return { treeDensity: 0, coniferBias: 0.2, palmBias: 0, bushDensity: 0, rockDensity: 0, scaleBias: 1 };
+  }
+
+  switch (t.biome) {
+    case 'ocean':
+      return { treeDensity: 0, coniferBias: 0, palmBias: 0, bushDensity: 0, rockDensity: 0, scaleBias: 1 };
+    case 'beach':
+      return {
+        treeDensity: 0.012 + cluster * 0.028,
+        coniferBias: 0,
+        palmBias: 1,
+        bushDensity: 0.03 + cluster * 0.04,
+        rockDensity: 0.01,
+        scaleBias: 0.8 + cluster * 0.35,
+      };
+    case 'desert':
+      return {
+        treeDensity: 0.006 + cluster * 0.012,
+        coniferBias: 0,
+        palmBias: 0.85,
+        bushDensity: 0.012 + cluster * 0.02,
+        rockDensity: 0.03 + cluster * 0.05,
+        scaleBias: 0.75 + cluster * 0.3,
+      };
+    case 'mountains':
+      return {
+        treeDensity: peSmoothstep(80, 32, h) * (0.14 + wet * 0.12),
+        coniferBias: 0.92,
+        palmBias: 0,
+        bushDensity: peSmoothstep(74, 40, h) * 0.07,
+        rockDensity: 0.12 + t.ridge * 0.1,
+        scaleBias: 0.85 + cluster * 0.4,
+      };
+    case 'city': {
+      // Paved core stays clear except for real parks & vacant-plot greenery.
+      if (t.cityMask > 0.62) {
+        if (!t.isRoad && t.settlement) {
+          const block = proceduralCityBlockIndex(t.settlement, t.x, t.z);
+          const lot = evalProceduralCityLot(t.settlement, block.blockX, block.blockZ);
+          if (lot.park) {
+            return {
+              treeDensity: 0.34,
+              coniferBias: 0.2,
+              palmBias: 0.05,
+              bushDensity: 0.28,
+              rockDensity: 0,
+              scaleBias: 0.85,
+            };
+          }
+          if (!lot.occupied) {
+            return {
+              treeDensity: 0.1,
+              coniferBias: 0.2,
+              palmBias: 0,
+              bushDensity: 0.12,
+              rockDensity: 0,
+              scaleBias: 0.8,
+            };
+          }
+        }
+        return { treeDensity: 0, coniferBias: 0.2, palmBias: 0, bushDensity: 0, rockDensity: 0, scaleBias: 1 };
+      }
+      const verge = peSmoothstep(0.05, 0.6, t.cityMask);
+      return {
+        treeDensity: 0.04 + cluster * 0.09 + wet * 0.05,
+        coniferBias: 0.28,
+        palmBias: 0.06,
+        bushDensity: 0.05 + cluster * 0.08,
+        rockDensity: 0.005,
+        scaleBias: 0.85 + cluster * 0.3 * (1 - verge),
+      };
+    }
+    case 'forest':
+      return {
+        treeDensity: Math.min(0.82, 0.34 + wet * 0.34 + cluster * 0.14),
+        coniferBias: 0.26 + peSmoothstep(16, 54, h) * 0.56,
+        palmBias: 0,
+        bushDensity: 0.3 + wet * 0.28,
+        rockDensity: 0.008,
+        scaleBias: 0.82 + cluster * 0.5,
+      };
+    default:
+      return {
+        treeDensity: Math.min(0.4, 0.01 + cluster * cluster * 0.1 + wet * 0.22),
+        coniferBias: 0.24 + peSmoothstep(20, 60, h) * 0.5,
+        palmBias: 0.02,
+        bushDensity: 0.05 + cluster * 0.09,
+        rockDensity: 0.008,
+        scaleBias: 0.85 + cluster * 0.35,
+      };
+  }
+}
+
+/**
+ * Deterministic tree-lattice site. The same cell index always resolves to the
+ * same world position, so trees never re-randomise while chunks stream in/out.
+ */
+export function evalProceduralTreeSite(
+  cellX: number,
+  cellZ: number,
+  cellSize: number,
+): ProceduralTreeSite {
+  const size = Number.isFinite(cellSize) && cellSize > 0.5 ? cellSize : 8;
+  const jx = hash2D(cellX * 2.13 + 0.7, cellZ * 3.71 - 1.3);
+  const jz = hash2D(cellX * 5.17 - 2.9, cellZ * 1.37 + 4.1);
+  return {
+    cellX,
+    cellZ,
+    x: cellX * size + (0.05 + jx * 0.9) * size,
+    z: cellZ * size + (0.05 + jz * 0.9) * size,
+    roll: hash2D(cellX * 7.7 + 11.3, cellZ * 11.9 - 5.1),
+    speciesRoll: hash2D(cellX * 13.1 - 7.7, cellZ * 3.3 + 9.9),
+    scaleRoll: hash2D(cellX * 3.9 + 21.1, cellZ * 7.3 - 13.7),
+    yaw: hash2D(cellX * 9.3 - 3.1, cellZ * 5.9 + 17.3) * Math.PI * 2,
+  };
+}
+
+/** Block lattice index containing a world point (streets are on integer lines). */
+export function proceduralCityBlockIndex(
+  info: ProceduralSettlementInfo,
+  x: number,
+  z: number,
+): { blockX: number; blockZ: number } {
+  const spacing = info.streetSpacing;
+  const originX = info.centerX - info.phaseX;
+  const originZ = info.centerZ - info.phaseZ;
+  return {
+    blockX: Math.floor((x - originX) / spacing),
+    blockZ: Math.floor((z - originZ) / spacing),
+  };
+}
+
+/**
+ * Seeded contents of one city block: either an occupied lot (with believable
+ * downtown→edge height falloff) or a park / vacant lot. Outskirts blocks use
+ * small farmstead sheds instead of towers.
+ */
+export function evalProceduralCityLot(
+  info: ProceduralSettlementInfo,
+  blockX: number,
+  blockZ: number,
+): ProceduralCityLot {
+  const spacing = info.streetSpacing;
+  const centerX = info.centerX - info.phaseX + (blockX + 0.5) * spacing;
+  const centerZ = info.centerZ - info.phaseZ + (blockZ + 0.5) * spacing;
+  const dist = Math.hypot(centerX - info.centerX, centerZ - info.centerZ);
+  const downtown = peClamp01(1 - dist / Math.max(1, info.radius * 0.86));
+
+  const h0 = hash2D(blockX * 4.7 + info.seed * 0.013, blockZ * 8.3 - info.seed * 0.007);
+  const h1 = hash2D(blockX * 9.1 - info.seed * 0.021, blockZ * 2.9 + info.seed * 0.011);
+  const h2 = hash2D(blockX * 6.3 + info.seed * 0.005, blockZ * 12.7 - info.seed * 0.017);
+  const h3 = hash2D(blockX * 3.1 - info.seed * 0.009, blockZ * 7.7 + info.seed * 0.019);
+  const h4 = hash2D(blockX * 11.3 + info.seed * 0.003, blockZ * 5.1 - info.seed * 0.015);
+
+  const base: ProceduralCityLot = {
+    occupied: false,
+    park: false,
+    centerX,
+    centerZ,
+    distanceFromCenter: dist,
+    downtown,
+    height: 0,
+    width: 0,
+    depth: 0,
+    yaw: 0,
+    style: 'brick',
+    crown: false,
+    setback: false,
+  };
+
+  if (dist > info.radius * 0.98) return base;
+
+  const outskirts = dist > info.radius * 0.7;
+  const occupied = h0 > (outskirts ? 0.72 : 0.14);
+  if (!occupied) {
+    base.park = !outskirts && h1 > 0.35;
+    return base;
+  }
+
+  if (outskirts) {
+    Object.assign(base, {
+      occupied: true,
+      style: 'shed' as const,
+      height: 3.2 + h1 * 4.2,
+      width: 7 + h2 * 8,
+      depth: 6 + h3 * 7,
+      yaw: (h4 - 0.5) * 0.5,
+      crown: false,
+      setback: false,
+    });
+    return base;
+  }
+
+  const tower = 7 + Math.pow(downtown, 1.5) * 46;
+  const height = tower * (0.62 + h1 * 0.72);
+  Object.assign(base, {
+    occupied: true,
+    style: downtown > 0.6 && h4 > 0.45 ? ('glass' as const) : downtown > 0.28 ? (h4 > 0.5 ? ('deco' as const) : ('brick' as const)) : ('brick' as const),
+    height,
+    width: spacing * (0.5 + h2 * 0.18),
+    depth: spacing * (0.48 + h3 * 0.18),
+    yaw: (h4 - 0.5) * 0.24,
+    crown: height > 32,
+    setback: height > 42,
+  });
+  return base;
 }
 
 /**
@@ -2472,10 +2995,9 @@ export function computeStarProximityGlare(
   };
 }
 
-// Stretched solar systems (NASA_VISUAL_ORBIT_SCALE 54) need a much wider cell
-// so the largest authored orbit stays inside one streamed sector and planets
-// never pop out while the player is still flying toward them.
-export const COSMIC_SECTOR_SIZE = 320000;
+// Legacy compact solar systems (NASA_VISUAL_ORBIT_SCALE 5.4): the restored
+// spacing keeps every authored orbit inside one streamed sector.
+export const COSMIC_SECTOR_SIZE = 48000;
 
 export type CosmicSystemArchetype =
   | 'binary_tatooine'

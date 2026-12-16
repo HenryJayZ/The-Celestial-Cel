@@ -54,6 +54,10 @@ export interface MobileHudLayout {
   globalScale: number;
   /** Unlocked stick: base follows the thumb when enabled. Defaults off. */
   freeJoystick: boolean;
+  /** Spectral ghost / afterimage halo painted behind every mobile control. */
+  ghostEffect: boolean;
+  /** Ghost halo strength, 0 (faintest) .. 1 (most vivid). Defaults 0.55. */
+  ghostIntensity: number;
   slots: Record<MobileButtonId, MobileButtonSlot>;
 }
 
@@ -432,6 +436,11 @@ export interface SaveData {
   celestialForm: CelestialForm;
   shadowCelUnlocked: boolean;
   shadowCelActive: boolean;
+  /**
+   * One-time purchase: the hold-Alt Super Beam is armed after Shadow Cel falls.
+   * Absent/false on every legacy save (old saves normalize to locked).
+   */
+  superLaserUnlocked?: boolean;
   /** The final Celestial Cel form has been earned by defeating the Being. */
   celestialUnlocked?: boolean;
   /** Singularity has been absorbed; all powers are conceptually unbounded. */
@@ -543,6 +552,11 @@ export interface HudSnapshot {
   heliBigMissileMaxCd: number;
   superLaserCharge: number; // 0..1
   superLaserActive: boolean;
+  /** Super Beam armed (one-time purchase after the Shadow Cel victory). */
+  superLaserUnlocked: boolean;
+  /** Shadow Cel has fallen, so the one-time Super Beam unlock can be bought. */
+  superLaserEligible: boolean;
+  superLaserUnlockCost: number;
   deathProgress: number;    // 0..1 during GTA 'dying' sequence
   missionEngaged: boolean;
   serviceAvailable: boolean;

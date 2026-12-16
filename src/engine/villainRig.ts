@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { CelestialForm, HeroAnimState } from '../game/types';
+import { CelestialForm, HeroAnimState, QualityPreset } from '../game/types';
 import { clampCapeLocalVertex } from '../game/worldMath';
 import { CityTextures } from './textures';
 import { Scratch } from './scratch';
+import { createHealAuraVfx } from './healAuraVfx';
 
 /**
  * Cel's global VISUAL scale. Celestial bodies now read as 100x, so her whole
@@ -15,6 +16,86 @@ import { Scratch } from './scratch';
  * silhouette — 1.65 * CEL_VISUAL_SCALE ≈ 0.83 above `player.renderY`.
  */
 export const CEL_VISUAL_SCALE = 1.0;
+
+/**
+ * SUPER BEAM FORM PALETTES
+ *
+ * The hold-Alt hyper-beam (and its charge orb / impact dome / body aura) always
+ * wears Cel's current form identity:
+ *  - base:      spectral white → cyan → violet (the classic Kamehameha read)
+ *  - shadow:    near-black beam body, violet-black aura, restrained hot-white core
+ *  - dark:      crimson/red aura over a red-black beam
+ *  - celestial: layered gold → yellow → red → purple sovereign beam
+ *
+ * Colours are applied only when the form changes (never per frame) so no
+ * materials or THREE.Color objects are allocated during gameplay.
+ */
+interface SuperBeamPalette {
+  core: number;
+  coreOpacity: number;
+  mid: number;
+  outer: number;
+  halo: number;
+  orb: number;
+  aura: number;
+  impact: number;
+  ring: number;
+  light: number;
+}
+
+const SUPER_BEAM_PALETTES: Record<CelestialForm, SuperBeamPalette> = {
+  base: {
+    core: 0xffffff,
+    coreOpacity: 0.98,
+    mid: 0x38bdf8,
+    outer: 0xa855f7,
+    halo: 0x6366f1,
+    orb: 0x38bdf8,
+    aura: 0x60a5fa,
+    impact: 0x7dd3fc,
+    ring: 0xe879f9,
+    light: 0x38bdf8,
+  },
+  shadow: {
+    // Void-black body, violet-black aura, restrained hot-white core for readability.
+    core: 0xf3e8ff,
+    coreOpacity: 0.6,
+    mid: 0x05010a,
+    outer: 0x2e1065,
+    halo: 0x4c1d95,
+    orb: 0x140a20,
+    aura: 0x6d28d9,
+    impact: 0x312e81,
+    ring: 0x7c3aed,
+    light: 0x6d28d9,
+  },
+  dark: {
+    // Crimson aura with a red-black beam body.
+    core: 0xffe4e8,
+    coreOpacity: 0.8,
+    mid: 0x8b1020,
+    outer: 0x2b0308,
+    halo: 0x450a12,
+    orb: 0xb91c1c,
+    aura: 0xff244c,
+    impact: 0x7f1d1d,
+    ring: 0xff244c,
+    light: 0xff1e45,
+  },
+  celestial: {
+    // Four visible layers: gold core, yellow band, red band, purple aura.
+    core: 0xfff8e1,
+    coreOpacity: 0.96,
+    mid: 0xffc247,
+    outer: 0xff2a3a,
+    halo: 0xa855f7,
+    orb: 0xffb347,
+    aura: 0xc084fc,
+    impact: 0xff7a3a,
+    ring: 0xffd166,
+    light: 0xff8a2a,
+  },
+};
 
 export interface VillainRig {
   root: THREE.Group;
@@ -41,6 +122,10 @@ export interface VillainRig {
   setWebAnchor: (active: boolean, anchor: THREE.Vector3, swingSide?: -1 | 1) => void;
   prewarmShaders: (renderer: THREE.WebGLRenderer, camera: THREE.Camera) => void;
   triggerWarpFlash: (x: number, y: number, z: number) => void;
+  /** True while the throne is dissolving; player movement is locked. */
+  isThroneDismissing: () => boolean;
+  /** One-shot 0..1 impact strength for lightning-strike camera shake. */
+  consumeThroneImpact: () => number;
   updateAnimation: (params: {
     dt: number;
     elapsed: number;
@@ -63,6 +148,8 @@ export interface VillainRig {
     meleeTimer: number;
     swingSide?: -1 | 1;
     isHealing?: boolean;
+    /** Active quality preset: only an explicit Low keeps the legacy heal wall. */
+    quality?: QualityPreset;
     telekinesisTarget?: THREE.Vector3 | null;
     inSpace?: boolean;
   }) => void;
@@ -836,9 +923,58 @@ export function createVillainRig(
       side: THREE.DoubleSide,
     }),
   );
-  superBeamGroup.add(superBeamCore, superBeamMid, superBeamOuter);
+  // Outermost fourth band (purple sovereign aura / void halo / spectral fringe).
+  const superBeamHaloGeo = new THREE.CylinderGeometry(2.25, 2.25, 1, 18, 1, true);
+  superBeamHaloGeo.rotateX(Math.PI / 2);
+  superBeamHaloGeo.translate(0, 0, 0.5);
+  const superBeamHalo = new THREE.Mesh(
+    superBeamHaloGeo,
+    new THREE.MeshBasicMaterial({
+      color: 0x6366f1,
+      transparent: true,
+      opacity: 0.2,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  );
+  superBeamHalo.renderOrder = 0;
+  superBeamOuter.renderOrder = 1;
+  superBeamMid.renderOrder = 2;
+  superBeamCore.renderOrder = 3;
+  superBeamGroup.add(superBeamCore, superBeamMid, superBeamOuter, superBeamHalo);
   superBeamGroup.visible = false;
   scene.add(superBeamGroup);
+
+  // Form-coloured body aura that wraps Cel while charging/firing the Super Beam.
+  const superAuraGroup = new THREE.Group();
+  const superAuraShell = new THREE.Mesh(
+    new THREE.SphereGeometry(1.02, 18, 12),
+    new THREE.MeshBasicMaterial({
+      color: 0x60a5fa,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  );
+  superAuraShell.position.y = 1.02;
+  const superAuraRing = new THREE.Mesh(
+    new THREE.TorusGeometry(1.16, 0.055, 8, 30),
+    new THREE.MeshBasicMaterial({
+      color: 0x60a5fa,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  superAuraRing.position.y = 1.16;
+  superAuraRing.rotation.x = Math.PI / 2;
+  superAuraGroup.add(superAuraShell, superAuraRing);
+  superAuraGroup.visible = false;
+  root.add(superAuraGroup);
 
   const superImpactGroup = new THREE.Group();
   const superImpactDome = new THREE.Mesh(
@@ -993,6 +1129,11 @@ export function createVillainRig(
   healRingGroup.visible = false;
   healRingGroup.scale.setScalar(CEL_VISUAL_SCALE);
   scene.add(healRingGroup);
+
+  // Premium healing field: luminous silhouette aura + soft floor pool + low
+  // drifting green mist. Replaces the old green cylinder "wall" on every preset
+  // except an explicit Low fallback.
+  const healVfx = createHealAuraVfx(scene);
 
   // Dark Cel Telekinesis Gravity Tether + Orbiting Crimson-Violet Target Halo
   const TK_SEGS = 12;
@@ -1964,6 +2105,7 @@ export function createVillainRig(
   let throneJitter = 0;
   let throneBoltTime = 0;
   let throneSparkTime = 0;
+  let throneImpactPending = 0;
   let celestialIdleTime = 0;
   let celestialIdleDelay =
     CELESTIAL_IDLE_MIN + Math.random() * (CELESTIAL_IDLE_MAX - CELESTIAL_IDLE_MIN);
@@ -1994,6 +2136,35 @@ export function createVillainRig(
       eyeMat.emissive.setHex(0xc084fc);
       eyeMat.emissiveIntensity = 2.2;
     }
+  };
+
+  let superBeamPalette: SuperBeamPalette = SUPER_BEAM_PALETTES.base;
+
+  /**
+   * Repaints every Super Beam channel for the active form. Called only from
+   * setCelestialForm, so the cost is paid on form swap — never per frame.
+   */
+  const applySuperBeamPalette = (form: CelestialForm) => {
+    const pal = SUPER_BEAM_PALETTES[form] ?? SUPER_BEAM_PALETTES.base;
+    superBeamPalette = pal;
+    const coreMat = superBeamCore.material as THREE.MeshBasicMaterial;
+    const midMat = superBeamMid.material as THREE.MeshBasicMaterial;
+    coreMat.color.setHex(pal.core);
+    coreMat.opacity = pal.coreOpacity;
+    midMat.color.setHex(pal.mid);
+    // A near-black beam body only reads if it actually occludes the sky, so
+    // Shadow Cel's inner band switches to normal alpha blending.
+    midMat.blending = form === 'shadow' ? THREE.NormalBlending : THREE.AdditiveBlending;
+    midMat.opacity = form === 'shadow' ? 0.92 : 0.68;
+    (superBeamOuter.material as THREE.MeshBasicMaterial).color.setHex(pal.outer);
+    (superBeamHalo.material as THREE.MeshBasicMaterial).color.setHex(pal.halo);
+    (superCoreSphere.material as THREE.MeshBasicMaterial).color.setHex(pal.core);
+    (superOuterSphere.material as THREE.MeshBasicMaterial).color.setHex(pal.orb);
+    (superChargeHalo.material as THREE.MeshBasicMaterial).color.setHex(pal.aura);
+    (superImpactDome.material as THREE.MeshBasicMaterial).color.setHex(pal.impact);
+    (superImpactRing.material as THREE.MeshBasicMaterial).color.setHex(pal.ring);
+    (superAuraShell.material as THREE.MeshBasicMaterial).color.setHex(pal.aura);
+    (superAuraRing.material as THREE.MeshBasicMaterial).color.setHex(pal.ring);
   };
 
   const setCelestialForm = (form: CelestialForm) => {
@@ -2090,10 +2261,6 @@ export function createVillainRig(
       (leftLeg.flame.material as THREE.MeshBasicMaterial).color.setHex(0x5c0a14);
       (rightLeg.flame.material as THREE.MeshBasicMaterial).color.setHex(0x5c0a14);
       beamOuterMat.color.setHex(0x7f1d1d);
-      (superOuterSphere.material as THREE.MeshBasicMaterial).color.setHex(0x7f1d1d);
-      (superBeamMid.material as THREE.MeshBasicMaterial).color.setHex(0xb91c1c);
-      (superBeamOuter.material as THREE.MeshBasicMaterial).color.setHex(0x450a12);
-      (superImpactDome.material as THREE.MeshBasicMaterial).color.setHex(0x7f1d1d);
     } else if (form === 'shadow') {
       // FULL BLACK void mirror suit. Everything that was pearl-white, silver or
       // hero-violet is blackened; the ONLY colour is a faint crimson/violet
@@ -2125,10 +2292,6 @@ export function createVillainRig(
       (leftLeg.flame.material as THREE.MeshBasicMaterial).color.setHex(0x7a0e28);
       (rightLeg.flame.material as THREE.MeshBasicMaterial).color.setHex(0x7a0e28);
       beamOuterMat.color.setHex(0xa21c3c);
-      (superOuterSphere.material as THREE.MeshBasicMaterial).color.setHex(0x8b1a3a);
-      (superBeamMid.material as THREE.MeshBasicMaterial).color.setHex(0x6d28d9);
-      (superBeamOuter.material as THREE.MeshBasicMaterial).color.setHex(0x450a12);
-      (superImpactDome.material as THREE.MeshBasicMaterial).color.setHex(0x9d174d);
     } else if (form === 'celestial') {
       // RED sovereign: blood-red suit, armour shadow panels, cape and hair with
       // warm-GOLD halo/trim and a burning red energy core. Distinct from Dark
@@ -2163,11 +2326,6 @@ export function createVillainRig(
       (leftLeg.flame.material as THREE.MeshBasicMaterial).color.setHex(0xff5a2a);
       (rightLeg.flame.material as THREE.MeshBasicMaterial).color.setHex(0xff5a2a);
       beamOuterMat.color.setHex(0xff2a3a);
-      (superOuterSphere.material as THREE.MeshBasicMaterial).color.setHex(0xff4a2e);
-      (superBeamMid.material as THREE.MeshBasicMaterial).color.setHex(0xffb347);
-      (superBeamOuter.material as THREE.MeshBasicMaterial).color.setHex(0xc20f22);
-      (superImpactDome.material as THREE.MeshBasicMaterial).color.setHex(0xff7a3a);
-      (superChargeHalo.material as THREE.MeshBasicMaterial).color.setHex(0xffc247);
       (impactHalo.material as THREE.MeshBasicMaterial).color.setHex(0xff8a2a);
       impactLight.color.setHex(0xff5a1f);
     } else {
@@ -2195,11 +2353,8 @@ export function createVillainRig(
       (leftLeg.flame.material as THREE.MeshBasicMaterial).color.setHex(0xc084fc);
       (rightLeg.flame.material as THREE.MeshBasicMaterial).color.setHex(0xc084fc);
       beamOuterMat.color.setHex(0xff1e56);
-      (superOuterSphere.material as THREE.MeshBasicMaterial).color.setHex(0x38bdf8);
-      (superBeamMid.material as THREE.MeshBasicMaterial).color.setHex(0x38bdf8);
-      (superBeamOuter.material as THREE.MeshBasicMaterial).color.setHex(0xa855f7);
-      (superImpactDome.material as THREE.MeshBasicMaterial).color.setHex(0x7dd3fc);
     }
+    applySuperBeamPalette(form);
     applyIdleEyePalette();
   };
 
@@ -2334,6 +2489,7 @@ export function createVillainRig(
       superSphereGroup.visible = false;
       superBeamGroup.visible = false;
       superImpactGroup.visible = false;
+      superAuraGroup.visible = false;
       if (!laserActiveState) {
         applyIdleEyePalette();
         impactLight.intensity = 0;
@@ -2347,8 +2503,9 @@ export function createVillainRig(
     superOriginWorld.copy(leftHandWorld).add(rightHandWorld).multiplyScalar(0.5);
 
     const tNow = performance.now() * 0.01;
-    eyeMat.color.setHex(0xbae6fd);
-    eyeMat.emissive.setHex(0x38bdf8);
+    const pal = superBeamPalette;
+    eyeMat.color.setHex(pal.core);
+    eyeMat.emissive.setHex(pal.light);
     eyeMat.emissiveIntensity = mode === 'fire' ? 8.5 : 4.0 + chargePct * 4.0;
 
     superSphereGroup.visible = true;
@@ -2362,8 +2519,14 @@ export function createVillainRig(
       superBeamGroup.visible = false;
       superImpactGroup.visible = false;
       impactLight.position.copy(superOriginWorld);
-      impactLight.color.setHex(0x38bdf8);
+      impactLight.color.setHex(pal.light);
       impactLight.intensity = 2.5 + chargePct * 4.5;
+      superAuraGroup.visible = true;
+      superAuraGroup.scale.setScalar(0.92 + chargePct * 0.42);
+      superAuraRing.rotation.z = tNow * 1.8;
+      superAuraShell.rotation.y = tNow * 0.9;
+      (superAuraShell.material as THREE.MeshBasicMaterial).opacity = 0.08 + chargePct * 0.16;
+      (superAuraRing.material as THREE.MeshBasicMaterial).opacity = 0.2 + chargePct * 0.4;
       return;
     }
 
@@ -2376,13 +2539,21 @@ export function createVillainRig(
     superBeamGroup.lookAt(targetPoint);
     superBeamGroup.scale.set(pulse * CEL_VISUAL_SCALE, pulse * CEL_VISUAL_SCALE, dist);
     superBeamOuter.rotation.z = tNow * 2.8;
+    superBeamHalo.rotation.z = -tNow * 1.6;
+    superBeamCore.rotation.z = tNow * 5.2;
 
     superImpactGroup.visible = true;
     superImpactGroup.position.copy(targetPoint);
     superImpactDome.scale.setScalar((1.0 + Math.sin(tNow * 7) * 0.22) * CEL_VISUAL_SCALE);
     superImpactRing.scale.setScalar((1.0 + Math.cos(tNow * 6) * 0.28) * CEL_VISUAL_SCALE);
+    superAuraGroup.visible = true;
+    superAuraGroup.scale.setScalar(1.14 + Math.sin(tNow * 7.2) * 0.08);
+    superAuraRing.rotation.z = -tNow * 2.6;
+    superAuraShell.rotation.y = tNow * 1.7;
+    (superAuraShell.material as THREE.MeshBasicMaterial).opacity = 0.22;
+    (superAuraRing.material as THREE.MeshBasicMaterial).opacity = 0.62;
     impactLight.position.copy(targetPoint);
-    impactLight.color.setHex(0x38bdf8);
+    impactLight.color.setHex(pal.light);
     impactLight.intensity = 7.5;
   };
 
@@ -2395,6 +2566,8 @@ export function createVillainRig(
       superSphereGroup,
       superBeamGroup,
       superImpactGroup,
+      superAuraGroup,
+      superBeamHalo,
       chargeRing,
       chargeInnerRing,
       slipstreamGroup,
@@ -2531,7 +2704,14 @@ export function createVillainRig(
     parryShield.visible = p.parryActive;
     if (p.parryActive) parryShield.rotation.y += dt * 7;
 
+    if (superAuraGroup.visible) {
+      superAuraRing.rotation.y = elapsed * 1.6;
+      superAuraShell.rotation.y = -elapsed * 0.9;
+    }
+
     const healActive = Boolean(p.isHealing || animState === 'kneel_heal');
+    const healQuality = p.quality ?? 'high';
+    const keepLegacyWall = healQuality === 'low';
     healRingGroup.visible = healActive && !p.isDriving;
     if (healRingGroup.visible) {
       healRingGroup.position.set(root.position.x, floorY + 0.06, root.position.z);
@@ -2540,10 +2720,26 @@ export function createVillainRig(
       const hPulse = 1 + Math.sin(elapsed * 7.5) * 0.08;
       healOuterRing.scale.setScalar(hPulse);
       healInnerRing.scale.setScalar(1.06 - Math.sin(elapsed * 7.5) * 0.07);
-      healAuraCylinder.rotation.y = elapsed * 1.4;
-      (healAuraCylinder.material as THREE.MeshBasicMaterial).opacity =
-        0.16 + Math.sin(elapsed * 6.0) * 0.07;
+      // The old flat green cylinder "wall" survives ONLY as the explicit Low
+      // preset's cheap feedback. Medium and above use healVfx instead.
+      healAuraCylinder.visible = keepLegacyWall;
+      if (keepLegacyWall) {
+        healAuraCylinder.rotation.y = elapsed * 1.4;
+        (healAuraCylinder.material as THREE.MeshBasicMaterial).opacity =
+          0.16 + Math.sin(elapsed * 6.0) * 0.07;
+      }
+    } else {
+      healAuraCylinder.visible = false;
     }
+    healVfx.update({
+      dt,
+      elapsed,
+      x: root.position.x,
+      y: floorY,
+      z: root.position.z,
+      visible: healActive && !p.isDriving,
+      quality: healQuality,
+    });
 
     const tkTarget = p.telekinesisTarget ?? null;
     if (tkTarget && !p.isDriving) {
@@ -2683,8 +2879,9 @@ export function createVillainRig(
             thronePhase = 'summon';
             thronePhaseTime = 0;
             celestialIdleTime = 0;
-            throneBoltTime = 0.24;
+            throneBoltTime = 0.34;
             throneJitter = 0.055;
+            throneImpactPending = 1;
           }
         } else {
           celestialIdleTime = 0;
@@ -2708,9 +2905,10 @@ export function createVillainRig(
       }
       if (dismissStarted) {
         // Second bolt shatters the throne into embers as she stands back up.
-        throneBoltTime = 0.24;
+        throneBoltTime = 0.34;
         throneJitter = 0.06;
         throneSparkTime = 0.85;
+        throneImpactPending = 1;
         for (let i = 0; i < celestialSparks.length; i++) {
           const a = (i / celestialSparks.length) * Math.PI * 2;
           const spark = celestialSparks[i];
@@ -2775,10 +2973,10 @@ export function createVillainRig(
       // Lightning bolt + HDR bloom flash
       if (throneBoltTime > 0) {
         throneBoltTime = Math.max(0, throneBoltTime - dt);
-        const k = throneBoltTime / 0.24;
+        const k = throneBoltTime / 0.34;
         celestialBoltGroup.visible = fxVisible;
         (celestialBoltFlash.material as THREE.SpriteMaterial).opacity = k * k;
-        celestialBoltFlash.scale.setScalar(2.4 + (1 - k) * 1.8);
+        celestialBoltFlash.scale.setScalar(3.4 + (1 - k) * 3.0);
         (celestialBoltLine.material as THREE.LineBasicMaterial).opacity = k;
       } else {
         celestialBoltGroup.visible = false;
@@ -3818,6 +4016,12 @@ export function createVillainRig(
     },
     setDarkCelMode,
     setCelestialForm,
+    isThroneDismissing: () => thronePhase === 'dismiss',
+    consumeThroneImpact: () => {
+      const impact = throneImpactPending;
+      throneImpactPending = 0;
+      return impact;
+    },
     setSingularityTransform,
     setAbsorptionFx,
     setLaserBeams,
@@ -3855,6 +4059,8 @@ export function createVillainRig(
       superBeamCoreGeo.dispose();
       superBeamMidGeo.dispose();
       superBeamOuterGeo.dispose();
+      superBeamHaloGeo.dispose();
+      healVfx.dispose();
       webGeo.dispose();
       tkGeo.dispose();
       for (const g of siphonGeos) g.dispose();

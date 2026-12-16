@@ -141,6 +141,10 @@ interface StaticInstanceCullEntry {
   centers: Float32Array;
   radii: Float32Array;
   count: number;
+  /** Reused visible-index scratch + previous set, avoiding all per-frame GC. */
+  visibleIndices: Uint16Array;
+  lastIndices: Uint16Array;
+  lastVisibleCount: number;
 }
 
 export interface BuildingSection {
@@ -4453,24 +4457,51 @@ export function buildCityWorld(
       radii[i] = bounds.radius * Math.max(scale.x, scale.y, scale.z);
     }
     obj.frustumCulled = false; // manual per-instance culling below replaces whole-batch culling
-    staticInstanceCulls.push({ mesh: obj, matrices, colors, centers, radii, count });
+    staticInstanceCulls.push({
+      mesh: obj,
+      matrices,
+      colors,
+      centers,
+      radii,
+      count,
+      visibleIndices: new Uint16Array(count),
+      lastIndices: new Uint16Array(count),
+      lastVisibleCount: -1,
+    });
   });
   const instanceCullSphere = new THREE.Sphere();
   const instanceCullCenter = new THREE.Vector3();
   const updateStaticInstanceCulling = (frustum?: THREE.Frustum | null) => {
     for (const entry of staticInstanceCulls) {
       let visibleCount = 0;
+      // Pass 1 only records indices. Do not compact/upload buffers until we
+      // know the visible set actually changed (usually it does not).
       for (let i = 0; i < entry.count; i++) {
         instanceCullCenter.set(entry.centers[i * 3], entry.centers[i * 3 + 1], entry.centers[i * 3 + 2]);
         if (frustum && !frustum.intersectsSphere(instanceCullSphere.set(instanceCullCenter, entry.radii[i]))) continue;
-        entry.mesh.instanceMatrix.array.set(entry.matrices.subarray(i * 16, i * 16 + 16), visibleCount * 16);
-        if (entry.colors && entry.mesh.instanceColor) {
-          entry.mesh.instanceColor.array.set(entry.colors.subarray(i * 3, i * 3 + 3), visibleCount * 3);
-        }
-        visibleCount++;
+        entry.visibleIndices[visibleCount++] = i;
       }
       entry.mesh.count = visibleCount;
       entry.mesh.visible = visibleCount > 0;
+      let changed = visibleCount !== entry.lastVisibleCount;
+      if (!changed) {
+        for (let i = 0; i < visibleCount; i++) {
+          if (entry.visibleIndices[i] !== entry.lastIndices[i]) {
+            changed = true;
+            break;
+          }
+        }
+      }
+      if (!changed) continue;
+      for (let out = 0; out < visibleCount; out++) {
+        const source = entry.visibleIndices[out];
+        entry.mesh.instanceMatrix.array.set(entry.matrices.subarray(source * 16, source * 16 + 16), out * 16);
+        if (entry.colors && entry.mesh.instanceColor) {
+          entry.mesh.instanceColor.array.set(entry.colors.subarray(source * 3, source * 3 + 3), out * 3);
+        }
+      }
+      entry.lastIndices.set(entry.visibleIndices.subarray(0, visibleCount));
+      entry.lastVisibleCount = visibleCount;
       entry.mesh.instanceMatrix.needsUpdate = true;
       if (entry.mesh.instanceColor) entry.mesh.instanceColor.needsUpdate = true;
     }
@@ -4647,6 +4678,7 @@ export function buildCityWorld(
   };
 
   let birdAnimTick = 0;
+  let lastStaticCullElapsed = -1000;
   const _cityCullSphere = new THREE.Sphere();
   const _cityCullCenter = new THREE.Vector3();
 
@@ -4658,7 +4690,12 @@ export function buildCityWorld(
     focusZ?: number,
     frustum?: THREE.Frustum | null,
   ) => {
-    updateStaticInstanceCulling(frustum);
+    // Static prop culling does not need 60/120Hz precision. 24Hz is smooth at
+    // the screen edge and cuts thousands of sphere tests + buffer uploads.
+    if (elapsed - lastStaticCullElapsed >= 1 / 24) {
+      lastStaticCullElapsed = elapsed;
+      updateStaticInstanceCulling(frustum);
+    }
     tunnelRingMat.opacity = 0.24 + Math.sin(elapsed * 3.2) * 0.12;
 
     birdAnimTick = (birdAnimTick + 1) & 1;

@@ -39,16 +39,16 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: TheCelestialCel-offline-apk
-          path: apk/TheCelestialCel-2612.15.2-offline.apk
+          path: apk/TheCelestialCel-2612.16.0-offline.apk
           retention-days: 90
 
-      - name: Commit /apk/TheCelestialCel-2612.15.2-offline.apk to repo root
+      - name: Commit /apk/TheCelestialCel-2612.16.0-offline.apk to repo root
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -f apk/TheCelestialCel-2612.15.2-offline.apk
+          git add -f apk/TheCelestialCel-2612.16.0-offline.apk
           if ! git diff --cached --quiet; then
-            git commit -m "Build offline Android APK (/apk/TheCelestialCel-2612.15.2-offline.apk) [skip ci]"
+            git commit -m "Build offline Android APK (/apk/TheCelestialCel-2612.16.0-offline.apk) [skip ci]"
             git push
           else
             echo "APK unchanged; nothing to commit."
@@ -90,7 +90,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: TheCelestialCel-Portable-Windows-EXE
-          path: release-win/TheCelestialCel-2612.15.2-Portable.exe
+          path: release-win/TheCelestialCel-2612.16.0-Portable.exe
           retention-days: 90
 
   build-linux-appimage:
@@ -125,7 +125,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: TheCelestialCel-Linux-AppImage
-          path: release-linux/TheCelestialCel-2612.15.2-x86_64.AppImage
+          path: release-linux/TheCelestialCel-2612.16.0-x86_64.AppImage
           retention-days: 90
 
   release:
@@ -170,6 +170,6 @@ jobs:
           make_latest: true
           fail_on_unmatched_files: false
           files: |
-            release-bundle/TheCelestialCel-2612.15.2-offline.apk
-            release-bundle/TheCelestialCel-2612.15.2-Portable.exe
-            release-bundle/TheCelestialCel-2612.15.2-x86_64.AppImage
+            release-bundle/TheCelestialCel-2612.16.0-offline.apk
+            release-bundle/TheCelestialCel-2612.16.0-Portable.exe
+            release-bundle/TheCelestialCel-2612.16.0-x86_64.AppImage

@@ -1,7 +1,7 @@
 {
   "name": "react-example",
   "private": true,
-  "version": "2612.15.2",
+  "version": "2612.16.0",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
@@ -43,7 +43,7 @@
       "icon": "build/icon.ico"
     },
     "portable": {
-      "artifactName": "TheCelestialCel-2612.15.2-Portable.exe"
+      "artifactName": "TheCelestialCel-2612.16.0-Portable.exe"
     },
     "linux": {
       "target": [
@@ -60,7 +60,7 @@
       "description": "Offline-ready 3D supervillain and cosmic universe sandbox with enterable districts, destructible buildings, planet slicing, and customizable controls."
     },
     "appImage": {
-      "artifactName": "TheCelestialCel-2612.15.2-x86_64.AppImage"
+      "artifactName": "TheCelestialCel-2612.16.0-x86_64.AppImage"
     }
   },
   "dependencies": {
@@ -76,6 +76,7 @@
     "express": "^4.21.2",
     "lucide-react": "^0.546.0",
     "motion": "^12.23.24",
+    "peerjs": "^1.5.5",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
     "three": "^0.187.0",

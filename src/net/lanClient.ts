@@ -48,7 +48,7 @@ import {
   decoratePlayer,
   getPlayerById,
 } from './snapshotBuffer';
-import { LanTransport, TransportStats } from './transport';
+import { LanTransport, LanTransportOptions, TransportLike, TransportStats } from './transport';
 
 export type LanClientStatus =
   | 'connecting'
@@ -68,6 +68,12 @@ export interface LanClientOptions {
   onState: (state: LanClientState) => void;
   onEvent?: (event: NetEvent) => void;
   onPhaseChange?: (phase: MatchPhase) => void;
+  /**
+   * Optional wire adapter. LAN sessions leave this unset (WebSocket transport
+   * to the LAN server); ONLINE sessions inject a PeerJS data-channel transport
+   * or an in-memory loopback. Netcode/arena/HUD stay identical.
+   */
+  transportFactory?: (options: LanTransportOptions) => TransportLike;
 }
 
 export interface LanClientState {
@@ -283,7 +289,7 @@ function clampPitch(v: number): number {
 }
 
 export class LanClient {
-  readonly transport: LanTransport;
+  readonly transport: TransportLike;
   readonly buffer = new SnapshotInterpolationBuffer();
 
   status: LanClientStatus = 'connecting';
@@ -337,7 +343,7 @@ export class LanClient {
     this.playerName = sanitizePlayerName(options.playerName);
     this.roomCode = sanitizeRoomCode(options.roomCode);
     this.config = options.config ?? DEFAULT_ROOM_CONFIG;
-    this.transport = new LanTransport(normalizeServerBase(options.serverUrl), {
+    const transportOptions: LanTransportOptions = {
       onOpen: (reconnected) => this.handleOpen(reconnected),
       onClose: (code, reason) => this.handleClose(code, reason),
       onMessage: (data) => this.handleMessage(data),
@@ -345,7 +351,10 @@ export class LanClient {
         this.error = message;
         this.notifyState(true);
       },
-    });
+    };
+    this.transport = options.transportFactory
+      ? options.transportFactory(transportOptions)
+      : new LanTransport(normalizeServerBase(options.serverUrl), transportOptions);
   }
 
   get isHost(): boolean {

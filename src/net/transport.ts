@@ -23,6 +23,20 @@ export interface LanTransportOptions {
   onError?: (message: string) => void;
 }
 
+/**
+ * Everything LanClient needs from a wire. The LAN WebSocket, the online P2P
+ * data channel and the in-memory loopback all implement this, so the netcode,
+ * arena and HUD never know which transport is underneath.
+ */
+export interface TransportLike {
+  readonly stats: TransportStats;
+  readonly isOpen: boolean;
+  connect(): void;
+  send(data: string | ArrayBuffer): boolean;
+  sendJson(message: unknown): boolean;
+  close(): void;
+}
+
 const MAX_BUFFERED_BYTES = 512 * 1024;
 
 function stripPath(url: string): string {
@@ -39,7 +53,7 @@ export function buildWsUrl(serverUrl: string): string {
   return `ws://${trimmed}/ws`;
 }
 
-export class LanTransport {
+export class LanTransport implements TransportLike {
   private ws: WebSocket | null = null;
   private intentionalClose = false;
   private reconnectTimer: number | null = null;

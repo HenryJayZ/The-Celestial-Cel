@@ -14,6 +14,8 @@ export interface CraterRecord {
   emberMesh: THREE.Mesh;
   emberMat: THREE.MeshBasicMaterial;
   scorchMesh: THREE.Mesh;
+  puddleMesh: THREE.Mesh;
+  puddleMat: THREE.MeshBasicMaterial;
 }
 
 export interface CraterSystem {
@@ -38,6 +40,8 @@ export interface CraterSystem {
     opts?: { radiusScale?: number; depthScale?: number },
   ) => CraterSpawnResult;
   sampleCraterDepth: (x: number, z: number) => number;
+  /** 0..1 weather rain intensity; puddles only appear inside craters when wet. */
+  setRainIntensity: (rain: number) => void;
   clearAll: () => void;
   update: (dt: number) => void;
   dispose: () => void;
@@ -382,6 +386,7 @@ export function createCraterSystem(scene: THREE.Scene): CraterSystem {
   scene.add(root);
 
   const craters: CraterRecord[] = [];
+  let rainIntensity = 0;
   const scorchTex = makeCraterScorchTexture();
   const emberTex = makeEmberGlowTexture();
 
@@ -428,6 +433,10 @@ export function createCraterSystem(scene: THREE.Scene): CraterSystem {
     safeR: number,
     safeD: number,
   ): CraterSpawnResult => {
+    // Horizon City sits only ~3.8m above the surrounding ocean. Deeper pits
+    // expose the ocean plane as a fake white "water floor" in the middle of a
+    // crater, so keep dry land craters above sea level.
+    safeD = Math.min(safeD, 3.3);
     for (let i = 0; i < craters.length; i++) {
       const existing = craters[i];
       const dist = Math.hypot(x - existing.x, z - existing.z);
@@ -443,6 +452,8 @@ export function createCraterSystem(scene: THREE.Scene): CraterSystem {
         existing.emberMesh.position.y = -existing.depth + 0.08;
         existing.emberMesh.scale.setScalar(existing.radius * 0.52);
         existing.emberMat.opacity = 0.95;
+        existing.puddleMesh.position.y = -existing.depth + 0.115;
+        existing.puddleMesh.scale.setScalar(existing.radius * 0.76);
         syncClipUniforms();
         return {
           radius: existing.radius,
@@ -457,6 +468,7 @@ export function createCraterSystem(scene: THREE.Scene): CraterSystem {
       root.remove(oldest.group);
       oldest.pitGeo.dispose();
       oldest.emberMat.dispose();
+      oldest.puddleMat.dispose();
     }
 
     const group = new THREE.Group();
@@ -485,6 +497,21 @@ export function createCraterSystem(scene: THREE.Scene): CraterSystem {
     emberMesh.scale.setScalar(safeR * 0.52);
     group.add(emberMesh);
 
+    // Rain-only puddle: invisible in dry weather, reflective water when wet.
+    const puddleMat = new THREE.MeshBasicMaterial({
+      color: 0x1e5f86,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    });
+    const puddleMesh = new THREE.Mesh(discGeo, puddleMat);
+    puddleMesh.position.y = -safeD + 0.115;
+    puddleMesh.scale.setScalar(safeR * 0.76);
+    puddleMesh.visible = false;
+    group.add(puddleMesh);
+
     root.add(group);
     craters.push({
       x,
@@ -500,6 +527,8 @@ export function createCraterSystem(scene: THREE.Scene): CraterSystem {
       emberMesh,
       emberMat,
       scorchMesh,
+      puddleMesh,
+      puddleMat,
     });
     syncClipUniforms();
     return { radius: safeR, depth: safeD, debris: craterDebrisCount(safeR) };
@@ -567,6 +596,7 @@ export function createCraterSystem(scene: THREE.Scene): CraterSystem {
       root.remove(c.group);
       c.pitGeo.dispose();
       c.emberMat.dispose();
+      c.puddleMat.dispose();
     }
     craters.length = 0;
     sharedCraterCount.value = 0;
@@ -575,6 +605,9 @@ export function createCraterSystem(scene: THREE.Scene): CraterSystem {
   const update = (dt: number) => {
     for (let i = 0; i < craters.length; i++) {
       const c = craters[i];
+      const wet = Math.max(0, Math.min(1, (rainIntensity - 0.03) / 0.72));
+      c.puddleMesh.visible = wet > 0.02;
+      c.puddleMat.opacity = wet * 0.78;
       c.age += dt;
       const floorGlow = c.depth > 3.0 ? Math.min(0.45, (c.depth - 3.0) * 0.05) : 0.02;
       if (c.emberMat.opacity > floorGlow) {
@@ -588,6 +621,9 @@ export function createCraterSystem(scene: THREE.Scene): CraterSystem {
     spawnCrater,
     spawnImpact,
     sampleCraterDepth,
+    setRainIntensity: (rain: number) => {
+      rainIntensity = Number.isFinite(rain) ? Math.max(0, Math.min(1, rain)) : 0;
+    },
     clearAll,
     update,
     dispose: () => {

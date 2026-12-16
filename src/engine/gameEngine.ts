@@ -65,13 +65,16 @@ import {
   getDifficultyMultipliers,
   getDistrictAt,
   getGraphicsPresetDefaults,
+  getMobileBalancedGraphics,
   getRoadSurface,
+  getSuperLaserUnlockState,
   getUpgradeCost,
   hydratePersistentSave,
   LIMIT_BREAK_COST,
   loadSaveData,
   OCEAN_SURFACE_Y,
   persistSaveData as persistLegacySaveData,
+  purchaseSuperLaserUnlock,
   resolvePostShadowCelObjective,
   resolveVehicleBoxDepenetration,
   SECRET_CHEAT_CODE,
@@ -80,6 +83,7 @@ import {
   sanitizeMobileHudLayout,
   SHADOW_CEL_MISSIONS,
   stepVehicleOverWater,
+  SUPER_LASER_UNLOCK_COST,
   syncDailyBountiesForDate,
   UPGRADE_CAP_STEP,
 } from '../game/worldMath';
@@ -141,6 +145,7 @@ import {
 } from '../game/endgame';
 import { createPlanetaryWorld, PlanetaryWorld } from './planetaryWorld';
 import { createProceduralEarth, ProceduralEarthWorld } from './proceduralEarth';
+import { createMountainFog } from './mountainFog';
 import { RapierPhysicsWorld } from './rapierPhysics';
 import { SoundEngine } from './audio';
 import { Scratch } from './scratch';
@@ -177,6 +182,11 @@ export interface GameEngineAPI {
   cancelMiniTask: () => void;
   teleportToDistrict: (district: Exclude<DistrictId, 'OCEAN' | 'STRATOSPHERE' | 'DEEP SPACE' | 'THE EDGE OF THE UNIVERSE'>) => void;
   purchaseUpgrade: (key: keyof UpgradeState) => boolean;
+  /**
+   * Buy the one-time Super Beam unlock (15,000 CC) after Shadow Cel falls.
+   * `cheatBypass` is the sandbox path (free + ignores the victory gate).
+   */
+  unlockSuperLaser: (cheatBypass?: boolean) => boolean;
   buyLimitBreak: () => boolean;
   jumpToMissionChapter: (chapter: number) => void;
   setKeybind: (action: keyof KeyBindings, code: string) => void;
@@ -248,6 +258,11 @@ export interface GameEngineAPI {
   setWantedLevel: (stars: number) => void;
   healFull: () => void;
   maxUpgrades: () => void;
+  /** Manually set one upgrade tier (used by Settings to slow Cel back down). */
+  setUpgradeLevel: (
+    key: 'laserPower' | 'flightThrust' | 'armorPlating' | 'bioDevastation',
+    level: number,
+  ) => void;
   restorePlanets: () => void;
   getSaveData: () => SaveData;
   /** Resolves after shader compilation + warm frames (boot gate). */
@@ -308,18 +323,21 @@ export function createGameEngine(
     // Storage unavailable (private mode / quota): still keep the legacy mirror.
     persistLegacySaveData(data);
   };
-  // One-time mobile migration: older saves/default installs inherit the desktop
-  // High preset and square control grid. Version 2 installs the balanced preset
-  // and the round dual-thumb SVG layout. Users can still customize afterwards.
+  // One-time mobile migration: older saves/default installs inherit desktop
+  // rendering budgets. Version 4 adds the mobile-specific fill-rate preset.
+  // Explicit Low/Ultra/Max/Custom choices are respected on repeat migrations.
   const isMobileDevice =
     window.matchMedia?.('(pointer: coarse)').matches ||
     /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-  if (isMobileDevice && (save.mobilePerfMigration ?? 0) < 3) {
-    save.quality = 'medium';
-    save.graphics = getGraphicsPresetDefaults('medium');
-    save.mobileHudLayout = computeDefaultMobileHudLayout();
+  const mobilePerfMigration = save.mobilePerfMigration ?? 0;
+  if (isMobileDevice && mobilePerfMigration < 4) {
+    if (mobilePerfMigration < 3 || save.quality === 'high' || save.quality === 'medium') {
+      save.quality = 'medium';
+      save.graphics = getMobileBalancedGraphics();
+    }
+    if (mobilePerfMigration < 3) save.mobileHudLayout = computeDefaultMobileHudLayout();
     save.autoHideHud = true;
-    save.mobilePerfMigration = 3;
+    save.mobilePerfMigration = 4;
     persistSaveData(save);
   }
   // Desktop players keep a permanent HUD by default. This one-shot migration
@@ -367,6 +385,8 @@ export function createGameEngine(
     insert: (box) => rapier.insertStaticBox(box),
     remove: (id) => rapier.removeColliderById(id),
   });
+  // Localized mountain-ridge cloud banks (procedural Earth only; pooled + capped).
+  const mountainFog = createMountainFog(scene);
 
   let earthMode: EarthZoneMode = 'horizon_city';
   let inSpace = false;
@@ -434,9 +454,7 @@ export function createGameEngine(
   const applyCustomGraphics = (g: GraphicsSettings) => {
     const cosmicSpaceView = inSpace && !planetaryWorld.isActive() && !combat.singularityArenaActive;
     rctx.applyGraphicsSettings(g, cosmicSpaceView);
-    cosmic.setMaxViewDistance(
-      Math.min(2_000_000, Math.max(900_000, Math.round(g.renderDistance * 400))),
-    );
+    cosmic.setMaxViewDistance(computeSpaceRenderDistance(g.renderDistance));
     cosmic.setShowOrbitLines(g.showOrbitLines);
     const atmoQ: QualityPreset =
       g.shadowQuality === 'off'
@@ -455,7 +473,16 @@ export function createGameEngine(
     planetaryWorld.setRenderDistance(g.renderDistance);
     destructionFx.setPhysicsMode(g.destructionPhysics);
     cosmic.setOptimizedDestruction(g.destructionPhysics === 'optimized');
-    const maxAnisoCap = rctx.hardwareProfile.ramTier === '4gb' ? 4 : rctx.hardwareProfile.ramTier === '8gb' ? 8 : 16;
+    // Anisotropic filtering multiplies texture fetches on tiled mobile GPUs.
+    const maxAnisoCap = isMobileDevice
+      ? rctx.hardwareProfile.ramTier === '4gb'
+        ? 2
+        : 4
+      : rctx.hardwareProfile.ramTier === '4gb'
+        ? 4
+        : rctx.hardwareProfile.ramTier === '8gb'
+          ? 8
+          : 16;
     textures.setAnisotropy(
       Math.min(
         maxAnisoCap,
@@ -523,6 +550,10 @@ export function createGameEngine(
   let elapsed = 0;
   let fpsSmooth = 60;
   let lastHudEmitMs = performance.now();
+  // The old 50ms frame-loop emitter plus a second 50ms interval could render
+  // the entire React HUD ~40 times/sec. Mobile uses one 10Hz stream instead;
+  // gameplay-critical events still call emitHud() immediately.
+  const hudIntervalMs = isMobileDevice ? 100 : 50;
   let forceHudEmit = false;
   let hudEmitCount = 0;
   let prevEmittedHp = -1;
@@ -1774,44 +1805,45 @@ export function createGameEngine(
       emitHud();
       return;
     }
-    // Shadow Cel absorption grants the SHADOW CEL mirror form; never downgrade Dark Cel.
+    // Killing Shadow Cel ALWAYS resolves into the Shadow Cel mirror form.
+    // Dark Cel stays unlocked and can be cycled back to with [B], but it must
+    // never hijack the absorption reward.
     save.shadowCelUnlocked = true;
-    if (celestialForm === 'dark') {
-      save.shadowCelUnlocked = true;
-      persistSaveData(save);
-      setBanner('SHADOW CEL ABSORBED — DARK CEL FORM RETAINED!', 4.2);
-    } else {
-      applyCelestialForm('shadow');
-      setBanner('SHADOW CEL AWAKENED — FLY PAST THE CLOUDS TO SHATTER PLANETS IN SPACE!', 4.2);
-    }
+    applyCelestialForm('shadow');
+    setBanner('SHADOW CEL AWAKENED — FLY PAST THE CLOUDS TO SHATTER PLANETS IN SPACE!', 4.2);
     phase = 'playing';
     syncBodyDataset();
     emitHud();
   };
 
+  const bodyDataset = document.body.dataset;
+  const setBodyDatasetValue = (key: string, value: string) => {
+    // Repeated identical data-* writes invalidate CSS selectors and can trigger
+    // style recalculation. Only touch the DOM when a value genuinely changes.
+    if (bodyDataset[key] !== value) bodyDataset[key] = value;
+  };
   const syncBodyDataset = () => {
     const bodyState = phase === 'victory' ? 'gameover' : phase;
     const interior = inSpace ? null : city.getInteriorAt(player.x, player.y, player.z);
-    document.body.dataset.state = bodyState;
-    document.body.dataset.district = inSpace
-      ? 'DEEP SPACE'
-      : player.y > 260
-        ? 'STRATOSPHERE'
-        : getDistrictAt(player.x, player.z);
-    document.body.dataset.interior = interior?.name ?? '';
-    document.body.dataset.flying = player.isFlying ? 'true' : 'false';
-    document.body.dataset.swinging = player.isSwinging ? 'true' : 'false';
-    document.body.dataset.lasers = player.laserActive ? 'true' : 'false';
-    document.body.dataset.darkcel = darkCelActive ? 'true' : 'false';
-    document.body.dataset.shadowcel = shadowCelActive ? 'true' : 'false';
-    document.body.dataset.form = celestialForm;
-    document.body.dataset.space = inSpace ? 'true' : 'false';
-    document.body.dataset.cheats = save.cheatUnlocked ? 'true' : 'false';
-    document.body.dataset.atmosphere = atmosphere.preset;
-    document.body.dataset.weather = weather.current;
-    document.body.dataset.physics = rapier.isWasmReady ? 'rapier3d-wasm' : 'fallback';
-    document.body.dataset.panicked = String(living.panickedCount);
-    document.body.dataset.charge = String(Math.round(Math.min(1, player.chargeTime / 0.85) * 100));
+    setBodyDatasetValue('state', bodyState);
+    setBodyDatasetValue(
+      'district',
+      inSpace ? 'DEEP SPACE' : player.y > 260 ? 'STRATOSPHERE' : getDistrictAt(player.x, player.z),
+    );
+    setBodyDatasetValue('interior', interior?.name ?? '');
+    setBodyDatasetValue('flying', player.isFlying ? 'true' : 'false');
+    setBodyDatasetValue('swinging', player.isSwinging ? 'true' : 'false');
+    setBodyDatasetValue('lasers', player.laserActive ? 'true' : 'false');
+    setBodyDatasetValue('darkcel', darkCelActive ? 'true' : 'false');
+    setBodyDatasetValue('shadowcel', shadowCelActive ? 'true' : 'false');
+    setBodyDatasetValue('form', celestialForm);
+    setBodyDatasetValue('space', inSpace ? 'true' : 'false');
+    setBodyDatasetValue('cheats', save.cheatUnlocked ? 'true' : 'false');
+    setBodyDatasetValue('atmosphere', atmosphere.preset);
+    setBodyDatasetValue('weather', weather.current);
+    setBodyDatasetValue('physics', rapier.isWasmReady ? 'rapier3d-wasm' : 'fallback');
+    setBodyDatasetValue('panicked', String(living.panickedCount));
+    setBodyDatasetValue('charge', String(Math.round(Math.min(1, player.chargeTime / 0.85) * 100)));
   };
   syncBodyDataset();
 
@@ -2927,6 +2959,10 @@ export function createGameEngine(
     if (player.cdBioSlam > 0 && !cheats.noCooldowns) return;
     player.cdBioSlam = cheats.noCooldowns ? 0 : 5.5;
     if (edgeArenaActive) {
+      being.damageProjectilesNear(
+        new THREE.Vector3(player.x, player.y + 2, player.z),
+        180,
+      );
       const hit = being.applyDamage(computeBeingHitDamage('smash'));
       const aim = being.getAimPoint();
       sound.playBioSlam();
@@ -3086,6 +3122,10 @@ export function createGameEngine(
     destructionFx.addTrauma(0.4, 0.04);
 
     if (edgeArenaActive) {
+      being.damageProjectilesNear(
+        new THREE.Vector3(player.x, player.y + 2, player.z),
+        1400,
+      );
       const hit = being.applyDamage(computeBeingHitDamage('reality'));
       const aim = being.getAimPoint();
       destructionFx.spawnExplosion(aim.x, aim.y, aim.z, 2.6, 0xffffff);
@@ -4351,12 +4391,20 @@ export function createGameEngine(
       moveRight /= moveLen;
     }
 
+    // The celestial throne dissolve is a cinematic beat: freeze locomotion so
+    // the seat cannot slide across the screen while Cel is standing up.
+    const throneMovementLocked = villain.isThroneDismissing();
+    if (throneMovementLocked) {
+      moveFwd = 0;
+      moveRight = 0;
+    }
     const mobilePartialDeflection = mobileMoveMagnitude > 0.05 && mobileMoveMagnitude < 0.88;
     const sprinting =
-      keysHeld.has(save.keybinds.sprint) ||
-      keysHeld.has('ShiftRight') ||
-      (mobileSprintHeld && !mobilePartialDeflection);
-    const jumpHeld = keysHeld.has(save.keybinds.jump);
+      !throneMovementLocked &&
+      (keysHeld.has(save.keybinds.sprint) ||
+        keysHeld.has('ShiftRight') ||
+        (mobileSprintHeld && !mobilePartialDeflection));
+    const jumpHeld = !throneMovementLocked && keysHeld.has(save.keybinds.jump);
     const descendHeld = keysHeld.has('KeyC') || mobileSneakHeld;
 
     const camFwdX = -Math.sin(camYaw);
@@ -5810,6 +5858,7 @@ export function createGameEngine(
       meleeTimer: player.meleeTimer,
       swingSide: player.swingSide,
       isHealing,
+      quality: save.quality,
       telekinesisTarget: tkHold ? tkHold.pos : null,
       inSpace: inSpace && !planetaryWorld.isActive() && !combat.singularityArenaActive,
     });
@@ -5837,8 +5886,29 @@ export function createGameEngine(
     }
 
     const unlimitedCc = cheats.unlimitedCc;
+    // Progression gate: the Super Beam is dead until the one-time unlock is
+    // owned. Cheat sandbox (unlimited CC) intentionally bypasses it.
+    const superLaserAccessible = Boolean(save.superLaserUnlocked) || unlimitedCc;
     const canChannelSuper =
-      !player.drivingVehicle && !player.pilotingHeli && (unlimitedCc || save.chaosPoints > 0);
+      superLaserAccessible &&
+      !player.drivingVehicle &&
+      !player.pilotingHeli &&
+      (unlimitedCc || save.chaosPoints > 0);
+
+    if (
+      superLaserKeyHeld &&
+      !superLaserAccessible &&
+      !player.drivingVehicle &&
+      !player.pilotingHeli &&
+      bannerTimer <= 0.1
+    ) {
+      setBanner(
+        save.shadowCelUnlocked
+          ? `SUPER BEAM LOCKED — UNLOCK FOR ${SUPER_LASER_UNLOCK_COST.toLocaleString()} CC IN SETTINGS → UPGRADES`
+          : 'SUPER BEAM LOCKED — DEFEAT SHADOW CEL TO UNLOCK',
+        2.4,
+      );
+    }
 
     if (
       superLaserKeyHeld &&
@@ -5890,6 +5960,7 @@ export function createGameEngine(
       if (superLaserFiring) {
         if (edgeArenaActive) {
           const camDir = Scratch.v1.set(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
+          being.damageProjectilesAlongRay(camera.position, camDir, 48000, 9);
           const hitDist = being.raycast(camera.position, camDir, 48000);
           const endPt =
             hitDist !== null
@@ -6105,6 +6176,7 @@ export function createGameEngine(
       const beamPower = (1 + save.upgrades.laserPower * 0.25) * formStats().beamMult;
       if (edgeArenaActive) {
         const camDir = Scratch.v1.set(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
+        being.damageProjectilesAlongRay(camera.position, camDir, 48000, 3.2);
         const hitDist = being.raycast(camera.position, camDir, 48000);
         const targetPt =
           hitDist !== null
@@ -6230,6 +6302,25 @@ export function createGameEngine(
     frameProjScreenMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     frameFrustum.setFromProjectionMatrix(frameProjScreenMat);
 
+    // Mountain-ridge cloud banks: localized to procedural peaks, distance and
+    // frustum culled, frozen/hidden everywhere else.
+    mountainFog.update({
+      dt,
+      active:
+        earthMode === 'procedural_earth' &&
+        proceduralEarth.isActive() &&
+        !inSpace &&
+        !combat.singularityArenaActive,
+      px: player.x,
+      pz: player.z,
+      quality: save.quality,
+      renderDistance: save.graphics.renderDistance,
+      camera,
+      frustum: frameFrustum,
+      sampleHeight: proceduralEarth.sampleHeight,
+      biomeAt: proceduralEarth.getBiomeAt,
+    });
+
     // In Space Mode: update Cosmic Sandbox or Landed Planetary World cleanly for silky 60 FPS!
     if (inSpace && !planetaryWorld.isActive() && !combat.singularityArenaActive) {
       const edgeDist = Math.hypot(
@@ -6326,6 +6417,7 @@ export function createGameEngine(
           destructionFx.spawnExplosion(ex, ey + 0.9, ez, 2.05, 0xff5a24);
           destructionFx.spawnCarExplosionParts(ex, ey + 0.8, ez, colorHex);
           living.spawnShockwave(ex, Math.max(0.2, ey), ez, 16, 0xff5a24);
+          living.panicTrafficNear(ex, ez, 120);
           const surfEx = getRoadSurface(ex, ez);
           if (surfEx.onLand && !surfEx.onBridge) {
             spawnGroundCrater(ex, surfEx.y, ez, 3.8, 0.82);
@@ -7489,6 +7581,9 @@ export function createGameEngine(
       heliBigMissileMaxCd: 3.5,
       superLaserCharge: player.superLaserCharge,
       superLaserActive: player.superLaserFireTimer > 0,
+      superLaserUnlocked: Boolean(save.superLaserUnlocked) || cheats.unlimitedCc,
+      superLaserEligible: Boolean(save.shadowCelUnlocked),
+      superLaserUnlockCost: SUPER_LASER_UNLOCK_COST,
       deathProgress: phase === 'dying' ? THREE.MathUtils.clamp(1 - player.deathTimer / 2.15, 0, 1) : 0,
       missionEngaged: combat.missionEngaged,
       serviceAvailable,
@@ -7672,6 +7767,7 @@ export function createGameEngine(
     const cosmicSpaceView = inSpace && !planetaryWorld.isActive() && !combat.singularityArenaActive;
     const isPlanetRain = planetaryWorld.isActive();
     stepWeatherState(weather, dt);
+    craters.setRainIntensity(weather.rainIntensity);
     if (weather.thunderTriggered && phase === 'playing' && !cosmicSpaceView && !isPlanetRain && !combat.singularityArenaActive) {
       sound.playThunder();
       trauma = Math.min(0.4, trauma + 0.16);
@@ -7772,7 +7868,7 @@ export function createGameEngine(
         villain.setAbsorptionFx(prog, cutsceneSourcePos);
         if (prog >= 0.62 && !cutsceneTransformed) {
           cutsceneTransformed = true;
-          if (celestialForm !== 'dark') applyCelestialForm('shadow', false, false);
+          if (celestialForm !== 'shadow') applyCelestialForm('shadow', false, false);
           living.spawnShockwave(player.renderX, player.renderY + 1.0, player.renderZ, 34, shadowCelActive ? 0xd946ef : 0xff1e56);
           destructionFx.spawnExplosion(player.renderX, player.renderY + 1.2, player.renderZ, 2.2, 0xff1e56);
           sound.playSonicBoom();
@@ -7855,6 +7951,11 @@ export function createGameEngine(
       );
     }
 
+    const throneImpact = villain.consumeThroneImpact();
+    if (throneImpact > 0) {
+      trauma = Math.min(1, trauma + throneImpact * 0.72);
+      destructionFx.addTrauma(0.34 * throneImpact, 0.035);
+    }
     updateCamera(dt);
     atmosphere.update(
       dt,
@@ -7920,7 +8021,7 @@ export function createGameEngine(
       forceHudEmit = true;
     }
 
-    if (forceHudEmit || now - lastHudEmitMs >= 50) {
+    if (forceHudEmit || now - lastHudEmitMs >= hudIntervalMs) {
       lastHudEmitMs = now;
       forceHudEmit = false;
       prevEmittedHp = roundedHp;
@@ -7983,11 +8084,6 @@ export function createGameEngine(
   );
   rctx.renderFrame();
   emitHud();
-  const hudPulseTimer = window.setInterval(() => {
-    if (!disposed && (phase === 'playing' || phase === 'dying') && !uiBlocked) {
-      emitHud();
-    }
-  }, 50);
   rctx.afterDraw(tick);
 
   // =========================================================================
@@ -8162,7 +8258,9 @@ export function createGameEngine(
     setQuality: (quality) => {
       save.quality = quality;
       if (quality !== 'custom') {
-        save.graphics = getGraphicsPresetDefaults(quality);
+        save.graphics = quality === 'medium' && isMobileDevice
+          ? getMobileBalancedGraphics()
+          : getGraphicsPresetDefaults(quality);
       }
       persistSaveData(save);
       applyCustomGraphics(save.graphics);
@@ -8487,6 +8585,50 @@ export function createGameEngine(
       emitHud();
       return true;
     },
+    unlockSuperLaser: (cheatBypass = false) => {
+      if (getSuperLaserUnlockState(save) === 'owned') return false;
+      if (cheatBypass) {
+        // Sandbox / cheat-console path: grant immediately for testing.
+        save.superLaserUnlocked = true;
+        persistSaveData(save);
+        setBanner('SUPER BEAM UNLOCKED (SANDBOX BYPASS)', 2.4);
+        emitHud();
+        return true;
+      }
+      const result = purchaseSuperLaserUnlock(save);
+      if (!result.ok) {
+        if (result.reason === 'locked') {
+          setBanner('DEFEAT SHADOW CEL TO UNLOCK THE SUPER BEAM', 2.4);
+        } else if (result.reason === 'insufficient') {
+          setBanner(
+            `NEED ${SUPER_LASER_UNLOCK_COST.toLocaleString()} CC TO UNLOCK THE SUPER BEAM`,
+            2.4,
+          );
+        }
+        return false;
+      }
+      persistSaveData(save);
+      sound.playDevastator();
+      sound.playSonicBoom();
+      setBanner('SUPER BEAM UNLOCKED — HOLD ALT TO FIRE (-77 CC / 177MS)!', 3.2);
+      emitHud();
+      return true;
+    },
+    setUpgradeLevel: (key, rawLevel) => {
+      const cap = save.upgradeCap ?? BASE_UPGRADE_CAP;
+      const level = Math.max(
+        0,
+        Math.min(cap, Math.round(Number.isFinite(rawLevel) ? rawLevel : 0)),
+      );
+      if (save.upgrades[key] === level) return;
+      save.upgrades[key] = level;
+      player.maxHp =
+        100 + save.upgrades.armorPlating * 25 + formHpBonus() + (cosmicAscended ? 25000 : 0);
+      player.hp = Math.min(player.maxHp, player.hp);
+      syncPlayerPowerScale();
+      persistSaveData(save);
+      emitHud();
+    },
     buyLimitBreak: () => {
       if (save.chaosPoints < LIMIT_BREAK_COST) return false;
       save.chaosPoints -= LIMIT_BREAK_COST;
@@ -8554,7 +8696,14 @@ export function createGameEngine(
         player.laserToggle = !player.laserToggle;
         if (player.laserToggle) setBanner('TWIN LASER EYES ENGAGED', 1.2);
       } else if (slot === 'superLaser') {
-        if (save.chaosPoints > 0) {
+        if (!save.superLaserUnlocked && !cheats.unlimitedCc) {
+          setBanner(
+            save.shadowCelUnlocked
+              ? `SUPER BEAM LOCKED — UNLOCK FOR ${SUPER_LASER_UNLOCK_COST.toLocaleString()} CC IN SETTINGS → UPGRADES`
+              : 'SUPER BEAM LOCKED — DEFEAT SHADOW CEL TO UNLOCK',
+            2.4,
+          );
+        } else if (save.chaosPoints > 0 || cheats.unlimitedCc) {
           superLaserFiring = true;
           player.superLaserFireTimer = 1.85;
           sound.playDevastator();
@@ -8728,8 +8877,18 @@ export function createGameEngine(
         if (active) vibrateHaptic(10);
         mobileLaserHeld = active && !inVehicle;
       } else if (action === 'superLaser') {
-        if (active) vibrateHaptic(16);
-        mobileSuperLaserHeld = active && !inVehicle;
+        if (active && !save.superLaserUnlocked && !cheats.unlimitedCc) {
+          mobileSuperLaserHeld = false;
+          setBanner(
+            save.shadowCelUnlocked
+              ? `SUPER BEAM LOCKED — UNLOCK FOR ${SUPER_LASER_UNLOCK_COST.toLocaleString()} CC IN SETTINGS → UPGRADES`
+              : 'SUPER BEAM LOCKED — DEFEAT SHADOW CEL TO UNLOCK',
+            2.4,
+          );
+        } else {
+          if (active) vibrateHaptic(16);
+          mobileSuperLaserHeld = active && !inVehicle;
+        }
       } else if (action === 'heal') {
         if (active && !inVehicle) {
           vibrateHaptic(12);
@@ -8772,6 +8931,11 @@ export function createGameEngine(
       setBanner(active ? 'DARK CEL COSMIC GOD FORM ACTIVATED!' : 'CEL CLASSIC FORM RESTORED', 2.2);
     },
     setCelestialForm: (form) => {
+      // Cheat-console form selection is a sandbox control: unlock exactly what
+      // the chosen form needs before applyCelestialForm's normal gate runs.
+      if (form !== 'base') save.shadowCelUnlocked = true;
+      if (form === 'dark' || form === 'celestial') save.darkCelUnlocked = true;
+      if (form === 'celestial') save.celestialUnlocked = true;
       applyCelestialForm(form);
       sound.playSonicBoom();
       setBanner(`${formStats().label} FORM ACTIVATED — DMG x${formStats().damageMult.toFixed(2)} · HP +${formHpBonus()}`, 2.6);
@@ -9205,7 +9369,6 @@ export function createGameEngine(
     },
     dispose: () => {
       disposed = true;
-      window.clearInterval(hudPulseTimer);
       resizeObserver.disconnect();
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
@@ -9238,6 +9401,7 @@ export function createGameEngine(
       craters.dispose();
       combat.dispose();
       planetaryWorld.dispose();
+      mountainFog.dispose();
       proceduralEarth.dispose();
       cosmic.dispose();
       being.dispose();

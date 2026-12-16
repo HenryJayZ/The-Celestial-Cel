@@ -22,9 +22,11 @@ import { TitleOverlay } from './components/TitleOverlay';
 import { BootLoader } from './components/BootLoader';
 import { GameHUD } from './components/GameHUD';
 import { LanMultiplayer } from './components/LanMultiplayer';
+import { MultiplayerMenu } from './components/MultiplayerMenu';
 import { CheatMenu } from './components/CheatMenu';
 import { RestartUniverseOverlay } from './components/RestartUniverseOverlay';
 import { OfflineIndicator } from './components/PWAInstallBanner';
+import { SnowDioramaOverlay } from './components/SnowDioramaOverlay';
 import { DEFAULT_HUD_ALWAYS_SHOW, syncDailyBountiesForDate } from './game/worldMath';
 import { CreationKind } from './game/endgame';
 import {
@@ -64,13 +66,25 @@ export default function App() {
     if (typeof window === 'undefined') return false;
     return new URLSearchParams(window.location.search).has('lan');
   });
+  const [onlineOpen, setOnlineOpen] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).has('online');
+  });
+  // One MULTIPLAYER entry on the title + pause screens opens this chooser.
+  const [multiplayerMenuOpen, setMultiplayerMenuOpen] = useState(false);
+  // Standalone isometric snow-plow diorama. Lazy-mounted, disposed on close.
+  const [snowDioramaOpen, setSnowDioramaOpen] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).has('snowplow');
+  });
 
   // Boot the open-world engine only when it is actually needed. A phone that
   // scans a LAN QR must not download/boot the city, Rapier and its shaders
   // before showing the lobby; a desktop that opens LAN later keeps the engine
-  // alive but suspended (see setSuspended below).
+  // alive but suspended (see setSuspended below). ONLINE uses the same
+  // lazy-boot gate: an `?online=CODE` link opens the lobby engine-free.
   useEffect(() => {
-    if (lanOpen || engineRef.current) return;
+    if (lanOpen || onlineOpen || engineRef.current) return;
     const container = mountRef.current;
     if (!container) return;
 
@@ -106,7 +120,7 @@ export default function App() {
       else if (d === 'harbor' || d === 'ironport') engine.teleportToDistrict('IRONPORT DOCKS');
       if (params.get('mobile') === '1') engine.setMobileControlsMode('on');
     }
-  }, [lanOpen]);
+  }, [lanOpen, onlineOpen]);
 
   useEffect(() => {
     return () => {
@@ -274,6 +288,16 @@ export default function App() {
     setUiVersion((v) => v + 1);
   }, []);
 
+  const handleSetUpgradeLevel = useCallback((key: keyof UpgradeState, level: number) => {
+    engineRef.current?.setUpgradeLevel(key, level);
+    setUiVersion((v) => v + 1);
+  }, []);
+
+  const handleUnlockSuperLaser = useCallback(() => {
+    engineRef.current?.unlockSuperLaser();
+    setUiVersion((v) => v + 1);
+  }, []);
+
   const handleBuyLimitBreak = useCallback(() => {
     engineRef.current?.buyLimitBreak();
     setUiVersion((v) => v + 1);
@@ -303,11 +327,6 @@ export default function App() {
 
   const handleToggleCheat = useCallback((key: keyof CheatState) => {
     engineRef.current?.toggleCheat(key);
-  }, []);
-
-  const handleSetDarkCelActive = useCallback((active: boolean) => {
-    engineRef.current?.setDarkCelActive(active);
-    setUiVersion((v) => v + 1);
   }, []);
 
   const handleSetCelestialForm = useCallback((form: CelestialForm) => {
@@ -462,6 +481,9 @@ export default function App() {
       waypointsOpen ||
       hudLayoutEditorOpen ||
       lanOpen ||
+      onlineOpen ||
+      multiplayerMenuOpen ||
+      snowDioramaOpen ||
       hud?.earthEntryChoiceOpen ||
       hud?.proceduralEdgePromptOpen,
   );
@@ -477,8 +499,30 @@ export default function App() {
   }, [uiBlocked]);
 
   useEffect(() => {
-    engineRef.current?.setSuspended(lanOpen);
-  }, [lanOpen]);
+    engineRef.current?.setSuspended(lanOpen || onlineOpen || snowDioramaOpen);
+  }, [lanOpen, onlineOpen, snowDioramaOpen]);
+
+  useEffect(() => {
+    if (!multiplayerMenuOpen) return;
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.code !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      setMultiplayerMenuOpen(false);
+    };
+    window.addEventListener('keydown', onEscape);
+    return () => window.removeEventListener('keydown', onEscape);
+  }, [multiplayerMenuOpen]);
+
+  // A transport was picked (or a share link opened one): the chooser steps aside.
+  useEffect(() => {
+    if (lanOpen || onlineOpen) setMultiplayerMenuOpen(false);
+  }, [lanOpen, onlineOpen]);
+
+  // Multiplayer owns the screen; never let the diorama linger over a match.
+  useEffect(() => {
+    if (lanOpen || onlineOpen) setSnowDioramaOpen(false);
+  }, [lanOpen, onlineOpen]);
 
   useEffect(() => {
     if (!missionsOpen && !controlsOpen && !waypointsOpen && !hudLayoutEditorOpen) return;
@@ -511,7 +555,7 @@ export default function App() {
 
       <OfflineIndicator />
 
-      {!lanOpen && !bootDismissed && (
+      {!lanOpen && !onlineOpen && !bootDismissed && (
         <BootLoader ready={hud !== null && engineWarmed} onDismiss={handleBootDismiss} />
       )}
 
@@ -531,7 +575,8 @@ export default function App() {
           onSetQuality={handleSetQuality}
           onSetDifficulty={handleSetDifficulty}
           onOpenControls={() => setControlsOpen(true)}
-          onOpenLan={() => setLanOpen(true)}
+          onOpenMultiplayer={() => setMultiplayerMenuOpen(true)}
+          onOpenSnowDiorama={() => setSnowDioramaOpen(true)}
           onQuit={handleQuit}
           onRestartUniverse={() => setRestartUniverseOpen(true)}
         />
@@ -603,7 +648,6 @@ export default function App() {
           missions={missions}
           upgrades={saveData.upgrades}
           onToggleCheat={handleToggleCheat}
-          onSetDarkCelActive={handleSetDarkCelActive}
           onSetCelestialForm={handleSetCelestialForm}
           onSetChaosPoints={handleSetChaosPoints}
           onReplayAbsorptionCutscene={handleReplayAbsorptionCutscene}
@@ -640,7 +684,8 @@ export default function App() {
           onRespawnCheckpoint={() => engineRef.current?.respawnCheckpoint()}
           onOpenSettings={() => setControlsOpen(true)}
           onOpenMissions={() => setMissionsOpen(true)}
-          onOpenLan={() => setLanOpen(true)}
+          onOpenMultiplayer={() => setMultiplayerMenuOpen(true)}
+          onOpenSnowDiorama={() => setSnowDioramaOpen(true)}
           onTitle={() => engineRef.current?.returnToTitle()}
         />
       )}
@@ -683,6 +728,25 @@ export default function App() {
       )}
 
       <LanMultiplayer open={lanOpen} onClose={() => setLanOpen(false)} />
+      <LanMultiplayer open={onlineOpen} mode="online" onClose={() => setOnlineOpen(false)} />
+
+      <MultiplayerMenu
+        open={multiplayerMenuOpen}
+        onClose={() => setMultiplayerMenuOpen(false)}
+        onSelectLan={() => {
+          setMultiplayerMenuOpen(false);
+          setLanOpen(true);
+        }}
+        onSelectOnline={() => {
+          setMultiplayerMenuOpen(false);
+          setOnlineOpen(true);
+        }}
+      />
+
+      <SnowDioramaOverlay
+        open={snowDioramaOpen && !lanOpen && !onlineOpen}
+        onClose={() => setSnowDioramaOpen(false)}
+      />
 
       {saveData && (
         <ControlsModal
@@ -690,6 +754,8 @@ export default function App() {
           keybinds={hud?.keybinds ?? saveData.keybinds}
           quality={hud?.quality ?? saveData.quality}
           graphics={hud?.graphics ?? saveData.graphics}
+          upgrades={saveData.upgrades}
+          upgradeCap={saveData.upgradeCap}
           atmosphere={hud?.atmosphere ?? saveData.atmosphere}
           weather={hud?.weather ?? 'clear'}
           weatherAuto={hud?.weatherAuto ?? true}
@@ -700,6 +766,10 @@ export default function App() {
           screenOrientation={hud?.screenOrientation ?? saveData.screenOrientation ?? 'auto'}
           difficulty={hud?.difficulty ?? saveData.difficulty}
           allowInfiniteTerrain={Boolean(hud?.allowInfiniteTerrain ?? saveData.allowInfiniteTerrain)}
+          superLaserUnlocked={Boolean(hud?.superLaserUnlocked ?? saveData.superLaserUnlocked)}
+          superLaserUnlockCost={hud?.superLaserUnlockCost ?? 15000}
+          shadowCelUnlocked={Boolean(hud?.shadowCelUnlocked ?? saveData.shadowCelUnlocked)}
+          chaosPoints={hud?.chaosPoints ?? saveData.chaosPoints}
           autoHideHud={hud?.autoHideHud ?? saveData.autoHideHud ?? true}
           hudAlwaysShow={hud?.hudAlwaysShow ?? saveData.hudAlwaysShow ?? DEFAULT_HUD_ALWAYS_SHOW}
           hardwareSummary={hud?.hardwareSummary}
@@ -710,6 +780,7 @@ export default function App() {
           onDeleteSaveSlot={handleDeleteSaveSlot}
           onSetQuality={handleSetQuality}
           onUpdateGraphics={handleUpdateGraphics}
+          onSetUpgradeLevel={handleSetUpgradeLevel}
           onSetAtmosphere={handleSetAtmosphere}
           onSetWeather={handleSetWeather}
           onToggleView={() => engineRef.current?.toggleFirstPerson()}
@@ -738,6 +809,7 @@ export default function App() {
             engineRef.current?.setAllowInfiniteTerrain(allow);
             setUiVersion((v) => v + 1);
           }}
+          onUnlockSuperLaser={handleUnlockSuperLaser}
           onSetAutoHideHud={(enabled) => {
             engineRef.current?.setAutoHideHud(enabled);
             setUiVersion((v) => v + 1);
