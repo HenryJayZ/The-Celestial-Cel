@@ -1711,6 +1711,7 @@ export function createGameEngine(
     camPitch = 0.08;
     void center;
     camera.far = Math.max(camera.far, 480000);
+    camera.near = Math.max(camera.near, Math.min(40, camera.far / 250000));
     camera.updateProjectionMatrix();
     cutsceneVariant = 'being_ending';
     cutsceneDuration = 21.5;

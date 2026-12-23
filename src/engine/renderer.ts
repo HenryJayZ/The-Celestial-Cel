@@ -493,8 +493,13 @@ export function createRendererContext(
     camera.fov = settings.fov;
     if (curInSpace) {
       camera.far = computeSpaceRenderDistance(settings.renderDistance);
+      // Dynamic near plane: keep the depth ratio bounded (~250k:1) so distant
+      // planets/orbit lines don't z-fight at 250k–10M space view distances.
+      // Never drops below 0.5 so the nearby avatar/weapon stays unclipped.
+      camera.near = Math.min(40, Math.max(0.5, camera.far / 250000));
     } else {
       camera.far = Math.max(1200, Math.round(settings.renderDistance * 2.4));
+      camera.near = 0.25;
     }
     camera.updateProjectionMatrix();
 
