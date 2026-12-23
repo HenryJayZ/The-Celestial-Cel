@@ -1616,7 +1616,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           <div
             data-hud-toast="true"
             data-hud-toast-variant="mobile"
-            className="cel-toast-in w-full max-w-[min(62vw,220px)] pointer-events-none"
+            className="cel-mobile-toast cel-toast-in w-full max-w-[min(62vw,220px)] pointer-events-none"
           >
             <div className="villain-panel-crimson cut-corner-sm px-2.5 py-1.5 font-mono-hud font-bold tracking-[0.08em] text-[10px] leading-snug text-white uppercase shadow-[0_6px_18px_rgba(0,0,0,0.6)] whitespace-normal break-words">
               {hud.bannerText}
@@ -2387,7 +2387,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       {(hud.promptText || hud.isHealing || hud.telekinesisActive) && (
         <div
           data-hud-context-notice="true"
-          className="fixed left-3 sm:left-4 top-[236px] sm:top-[258px] z-20 flex flex-col items-start gap-1.5 pointer-events-none max-w-[min(78vw,340px)] whitespace-normal"
+          className="cel-mobile-context fixed left-3 sm:left-4 top-[236px] sm:top-[258px] z-20 flex flex-col items-start gap-1.5 pointer-events-none max-w-[min(78vw,340px)] whitespace-normal"
         >
           {hud.isHealing && (
             <div
@@ -2449,7 +2449,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             hud.superLaserEligible
               ? 'bg-[#0a233b]/94 border-[#38bdf8]/80 text-[#bae6fd] shadow-[0_0_18px_rgba(56,189,248,0.35)] hover:border-[#7dd3fc]'
               : 'bg-[#120820]/94 border-[#a78bfa]/60 text-[#ddd6fe] hover:border-[#c4b5fd]'
-          } ${showMobileControls ? 'bottom-[152px]' : 'bottom-[86px]'}`}
+          } ${showMobileControls ? 'bottom-2.5 max-[400px]:max-w-[calc(100vw-24px)] max-[400px]:text-[8.5px] max-[400px]:px-2' : 'bottom-[86px]'}`}
         >
           <span className="text-[#fca5a5]">🔒</span>{' '}
           {hud.superLaserEligible
@@ -2545,12 +2545,22 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       {showMobileControls && !hudLayoutEditorOpen && (() => {
         const layout = sanitizeMobileHudLayout(hud.mobileHudLayout);
         const gScale = layout.globalScale;
+        // Keep every action button at least 44 CSS px in diameter, even when a
+        // layout slot/global scale shrinks it. Also clamp centres so a larger
+        // target can never clip half-way off a narrow phone screen.
+        const baseBtnSize = Math.max(
+          48,
+          Math.min(60, (typeof window !== 'undefined' ? window.innerWidth : 420) * 0.082),
+        );
+        const minTouchScale = 44 / baseBtnSize;
+        const edgePad = Math.ceil((baseBtnSize * Math.max(1, minTouchScale)) / 2) + 3;
         const slotStyle = (id: MobileButtonId): React.CSSProperties => {
           const s = layout.slots[id];
+          const effectiveScale = Math.max(s.scale * gScale, minTouchScale);
           return {
-            left: `${s.xPct}%`,
-            top: `${s.yPct}%`,
-            transform: `translate(-50%, -50%) scale(${s.scale * gScale})`,
+            left: `clamp(${edgePad}px, ${s.xPct}%, calc(100% - ${edgePad}px))`,
+            top: `clamp(${edgePad}px, ${s.yPct}%, calc(100% - ${edgePad}px))`,
+            transform: `translate(-50%, -50%) scale(${effectiveScale})`,
             touchAction: 'none',
           };
         };

@@ -29,3 +29,12 @@ release-win/
 # AI Studio scratch / generated listings
 .aistudio/
 ls -R.txt
+
+# Cloud QA artifacts / Rust port build output
+qa-out/
+/kaggle/
+celestial-cel-rust/target/
+target/
+
+# Cloud snapshot: rebuildable APK binaries stay off GitHub
+/apk/*.apk

@@ -13,11 +13,8 @@ import { BlackHoleLensScreenHole } from './renderer';
 // NASA-inspired compressed display scale. True 1:1 scale would make every body
 // a sub-pixel dot at gameplay distances, so the hierarchy is exaggerated while
 // preserving the correct "gas giants are enormous, stars dwarf planets" read.
-// Solar-system-like breathing room: authored orbit radii were visually
-// compressed into a "marbles in a bowl" cluster. 54 stretches every orbit to
-// real-system proportions (the old 5.4 let a 300x presentation globe grow
-// larger than the gap to its neighbour, causing permanent screen-filling
-// overlap). Sectors and the space far plane scale up alongside this value.
+// Planet/moon/gas radii render at their authored base sizes. Only stars and
+// black holes receive the intentional 2x visual boost.
 export const NASA_VISUAL_ORBIT_SCALE = 5.4;
 export const NASA_VISUAL_RADIUS_SCALE = {
   star: 3.2,
@@ -29,31 +26,16 @@ export const NASA_VISUAL_RADIUS_SCALE = {
 export const NASA_VISUAL_RING_SCALE = 2.3;
 
 /**
- * CELESTIAL PRESENTATION MULTIPLIER
- * ---------------------------------------------------------------------------
- * Henny wants every celestial body to read as 100x more imposing. A *literal*
- * 100x radius is not survivable in this engine: sector stars are authored at
- * 620 base radius (620 * 3.2 = 1,984 world units) and orbit at 4,560 * 2.1 =
- * 9,576 units, so a 100x radius (198,400) would engulf its own orbit, the
- * neighbouring sector (COSMIC_SECTOR_SIZE = 32,000) and every tuned flight,
- * warp and camera value owned by gameEngine/renderer/worldMath.
- *
- * So this multiplier is applied to the RENDERED celestial presentation:
- *   - the body group (surface mesh, atmosphere, rings, clouds, corona),
- *   - label anchor height, frustum-culling sphere and the screen-space black
- *     hole lens radius.
- * It is intentionally NOT applied to `CosmicBody.radius` (gravity, landing,
- * raycast, orbit distances) so planets stay approachable/enterable and the
- * engine's tuned traversal still works. The visual scale is capped by camera
- * distance (see CELESTIAL_VISUAL_SAFE_FRACTION) so a planet can never grow
- * around the player and swallow the camera.
+ * Rendered presentation scale cap. Planets, moons and gas giants stay at their
+ * original authored size (1x). Stars and black holes are allowed to render 2x
+ * larger so they remain unmistakably dominant without swallowing neighbours.
  */
-export const CELESTIAL_SIZE_MULTIPLIER = 300;
+export const CELESTIAL_SIZE_MULTIPLIER = 1;
+export const CELESTIAL_STAR_BLACKHOLE_VISUAL_SCALE = 2;
 
 /**
- * A body's rendered radius is clamped to this fraction of the camera distance.
- * 0.72 keeps the visible surface ~28% of the way out, so no planet can ever
- * engulf the camera while its presentation scale grows toward 100x.
+ * Kept for compatibility with older diagnostics; planet rendering no longer
+ * grows with camera distance.
  */
 export const CELESTIAL_VISUAL_SAFE_FRACTION = 0.72;
 
@@ -6385,32 +6367,16 @@ export function createCosmicSandbox(scene: THREE.Scene, isSoftwareGl: boolean): 
         b.group.position.copy(b.pos);
       }
 
-      // CELESTIAL PRESENTATION: grow the rendered globe up to 100x while it is
-      // far away, shrinking smoothly to true physical scale as it is approached.
-      // The safe fraction guarantees the visible surface is always ~28% of the
-      // camera distance away, so the player can never be swallowed by a mesh
-      // that physics does not know about. Landing/gravity keep using b.radius.
-      const distToPlayer = playerPos ? b.pos.distanceTo(playerPos) : b.radius * CELESTIAL_SIZE_MULTIPLIER;
-      // Stars get a wider safe fraction (0.975) than planets/gas giants (0.72)
-      // so a capped star still out-scales a gas giant at the same distance.
-      const safeFraction =
-        b.kind === 'star' ? STAR_PRESENTATION_SAFE_FRACTION : CELESTIAL_VISUAL_SAFE_FRACTION;
-      const safeScale = (distToPlayer * safeFraction) / Math.max(1, b.radius);
-      // Restored pre-spacing presentation: the original compact orbit scale is
-      // what kept every 300x globe approachable. No neighbour-gap inflation.
-      const wantedScale = THREE.MathUtils.clamp(
-        Math.min(CELESTIAL_SIZE_MULTIPLIER, safeScale),
-        1,
-        CELESTIAL_SIZE_MULTIPLIER,
-      );
-      b.visualScale += (wantedScale - b.visualScale) * Math.min(1, dt * 3.2);
-      // Hard-clamp to the current safe ceiling so a warp or a fast approach can
-      // never leave the camera temporarily inside an oversized visual globe.
-      b.visualScale = THREE.MathUtils.clamp(
-        Math.min(b.visualScale, Math.max(1, safeScale)),
-        1,
-        CELESTIAL_SIZE_MULTIPLIER,
-      );
+      // CELESTIAL PRESENTATION (restored original sizes):
+      // Planets, moons and gas giants render at their authored base radius.
+      // Stars and black holes get a deliberate 2x visual scale. We never grow
+      // a globe with camera distance, so close-orbiting moons can no longer
+      // overlap each other or swallow the camera. Physics keeps using b.radius.
+      const baseVisualScale =
+        b.kind === 'star' || b.kind === 'blackhole'
+          ? CELESTIAL_STAR_BLACKHOLE_VISUAL_SCALE
+          : CELESTIAL_SIZE_MULTIPLIER;
+      b.visualScale += (baseVisualScale - b.visualScale) * Math.min(1, dt * 3.2);
       b.visualRadius = b.radius * b.visualScale;
       b.group.scale.setScalar(b.visualScale);
 

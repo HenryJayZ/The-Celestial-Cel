@@ -495,6 +495,31 @@
   animation: celToastIn 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+/* Short landscape phones cannot stack toast under the left cards without it
+   colliding with the movement stick. Give it a free top-center lane instead. */
+@media (max-height: 520px) and (orientation: landscape) {
+  .cel-mobile-toast {
+    position: fixed !important;
+    left: 50% !important;
+    top: 8px !important;
+    width: auto !important;
+    max-width: min(44vw, 240px) !important;
+    transform: translateX(-50%) !important;
+    z-index: 18 !important;
+    pointer-events: none !important;
+  }
+  .cel-mobile-context {
+    position: fixed !important;
+    left: 50% !important;
+    top: 52px !important;
+    max-width: min(44vw, 240px) !important;
+    transform: translateX(-50%) !important;
+    align-items: center !important;
+    z-index: 18 !important;
+    pointer-events: none !important;
+  }
+}
+
 /* ==========================================================================
    CINEMATIC BOOT LOADER — replaces the old black first-paint frame
    ========================================================================== */

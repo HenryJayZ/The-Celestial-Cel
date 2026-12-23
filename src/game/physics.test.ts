@@ -69,6 +69,8 @@ import {
   syncDailyBountiesForDate,
 } from './worldMath.ts';
 import {
+  CELESTIAL_SIZE_MULTIPLIER,
+  CELESTIAL_STAR_BLACKHOLE_VISUAL_SCALE,
   NASA_VISUAL_ORBIT_SCALE,
   NASA_VISUAL_RADIUS_SCALE,
 } from '../engine/cosmicSandbox.ts';
@@ -1582,6 +1584,11 @@ test('Held-key HUD wake triggers, distant star brightness scaling, and custom di
   assert.ok(NASA_VISUAL_RADIUS_SCALE.star > NASA_VISUAL_RADIUS_SCALE.gas);
   assert.ok(NASA_VISUAL_RADIUS_SCALE.gas > NASA_VISUAL_RADIUS_SCALE.earth);
   assert.ok(NASA_VISUAL_ORBIT_SCALE > 1);
+  // Space readability regression: planets/moons/gas giants render at authored
+  // base size (no distance-driven 300x inflation); only stars + black holes
+  // receive the deliberate 2x visual boost.
+  assert.equal(CELESTIAL_SIZE_MULTIPLIER, 1);
+  assert.equal(CELESTIAL_STAR_BLACKHOLE_VISUAL_SCALE, 2);
 
   // Custom graphics distance textbox parser
   assert.equal(parseGraphicsDistanceInput('15000', 320, 100000, 960), 15000);

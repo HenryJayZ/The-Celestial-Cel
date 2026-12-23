@@ -52,6 +52,9 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          // Chat-attachment archive is not used at runtime: never precache it
+          // into the service worker (saves ~5.4 MB in the APK payload).
+          globIgnores: ['assets/aistudio/**'],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,wasm,json}'],
           maximumFileSizeToCacheInBytes: 16 * 1024 * 1024,
           cleanupOutdatedCaches: true,
