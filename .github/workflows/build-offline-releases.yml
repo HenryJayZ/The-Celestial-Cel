@@ -160,13 +160,35 @@ jobs:
       - name: Verify offline binaries
         run: ls -lh release-bundle/
 
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Resolve app version
+        id: ver
+        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Remove superseded releases and tags
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          current="v${{ steps.ver.outputs.version }}"
+          for tag in $(gh release list --limit 100 --json tagName --jq '.[].tagName'); do
+            if [ -n "$tag" ] && [ "$tag" != "$current" ]; then
+              gh release delete "$tag" --yes --cleanup-tag || true
+            fi
+          done
+
+      - name: Render release page
+        run: sed "s/__VERSION__/${{ steps.ver.outputs.version }}/g" .github/RELEASE_BODY.md > release-notes.md
+
       - name: Publish Offline Release on GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: latest-offline
-          name: The Celestial Cel · Offline Releases (APK · EXE · AppImage)
-          body: |
-            Automated offline-ready builds for Android (`.apk`), Windows (`.exe` Portable), and Linux (`.AppImage` x86_64).
+          tag_name: v${{ steps.ver.outputs.version }}
+          name: The Celestial Cel · v${{ steps.ver.outputs.version }}
+          body_path: release-notes.md
           make_latest: true
           fail_on_unmatched_files: false
           files: |

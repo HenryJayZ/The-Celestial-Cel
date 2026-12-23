@@ -40,13 +40,3 @@ jobs:
           name: TheCelestialCel-APK-${{ github.ref_name }}
           path: apk/TheCelestialCel-2612.23.1.apk
           retention-days: 90
-
-      - name: Attach APK to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.ref_name }}
-          files: |
-            apk/TheCelestialCel-2612.23.1.apk
-            apk/TheCelestialCel-2612.23.1-offline.apk
-          generate_release_notes: true
