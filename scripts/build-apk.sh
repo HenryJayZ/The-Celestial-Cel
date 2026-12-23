@@ -10,8 +10,8 @@ npm run build
 # Strip non-runtime chat attachment archive from APK web payload so APK stays tiny
 rm -rf dist/assets/aistudio
 
-echo "[2/4] Syncing offline bundle into Android project..."
-npx cap copy android
+echo "[2/4] Syncing offline bundle + Android plugin scaffolding..."
+npx cap sync android
 
 echo "[3/4] Compiling Android APK via Gradle (release: R8 + resource shrinking)..."
 cd "$ROOT_DIR/android"
