@@ -55,6 +55,8 @@ Also playable in the browser via the local/installable PWA build.
 
 ## 🛠 What Changed in This Release
 
+- **Visibility & occlusion culling overhaul:** screen-space HZB hides chunks, props, vehicles and pedestrians fully behind buildings; off-camera geometry is skipped
+- **Ironport optimization:** 256m building chunks packed into Three.js BatchedMesh (one draw call per material), static props/vehicles merged — Ironport ~1,158 → ~512 draw calls and ~504k → ~277k triangles
 - Dynamic space near-plane depth precision — far planets and orbit lines no longer shimmer
 - Restored original planet sizes (only stars and black holes render 2×)
 - Mobile 44px+ touch targets, edge clamping and short-landscape HUD fixes

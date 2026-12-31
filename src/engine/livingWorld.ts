@@ -1,9 +1,91 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { PedestrianAiState } from '../game/types';
 import { stepPedestrianAi } from '../game/mechanics';
 import { createSeededRng, getRoadSurface, stepVehicleOverWater } from '../game/worldMath';
 import { CityTextures } from './textures';
 import { setCulledGroupVisible } from './renderUtils';
+
+/**
+ * Merge a vehicle's rigid opaque parts by material inside its local group.
+ * Wheels / fire / siren are excluded because they animate or change colour.
+ */
+function batchVehicleStaticParts(group: THREE.Group, excluded: ReadonlySet<THREE.Object3D>): void {
+  group.updateWorldMatrix(true, true);
+  const rootInverse = group.matrixWorld.clone().invert();
+  interface Bucket {
+    material: THREE.Material;
+    castShadow: boolean;
+    receiveShadow: boolean;
+    parts: THREE.BufferGeometry[];
+    sources: THREE.Mesh[];
+  }
+  const buckets = new Map<string, Bucket>();
+  const visit = (obj: THREE.Object3D) => {
+    if (obj !== group && excluded.has(obj)) return;
+    const mesh = obj as THREE.Mesh;
+    if (mesh.isMesh) {
+      const material = mesh.material;
+      const geometry = mesh.geometry;
+      const canMerge =
+        !Array.isArray(material) &&
+        !material.transparent &&
+        !(mesh instanceof THREE.InstancedMesh) &&
+        !(mesh as THREE.SkinnedMesh).isSkinnedMesh &&
+        mesh.visible &&
+        mesh.renderOrder === 0 &&
+        geometry.attributes.position &&
+        geometry.drawRange.count === Infinity &&
+        Object.keys(geometry.morphAttributes).length === 0;
+      if (canMerge) {
+        const transform = new THREE.Matrix4().multiplyMatrices(rootInverse, mesh.matrixWorld);
+        if (transform.determinant() >= 0) {
+          const attrKey = Object.keys(geometry.attributes).sort().join(',');
+          const key = `${material.uuid}|${mesh.castShadow ? 1 : 0}|${mesh.receiveShadow ? 1 : 0}|${attrKey}`;
+          let bucket = buckets.get(key);
+          if (!bucket) {
+            bucket = { material, castShadow: mesh.castShadow, receiveShadow: mesh.receiveShadow, parts: [], sources: [] };
+            buckets.set(key, bucket);
+          }
+          const part = geometry.clone();
+          part.applyMatrix4(transform);
+          bucket.parts.push(part);
+          bucket.sources.push(mesh);
+        }
+      }
+      return;
+    }
+    for (const child of [...obj.children]) visit(child);
+  };
+  visit(group);
+  for (const bucket of buckets.values()) {
+    if (bucket.sources.length < 2) {
+      for (const part of bucket.parts) part.dispose();
+      continue;
+    }
+    const normalized: THREE.BufferGeometry[] = [];
+    for (const part of bucket.parts) {
+      const g = part.index ? part.toNonIndexed() : part;
+      if (!g.attributes.normal) g.computeVertexNormals();
+      if (!g.attributes.uv) {
+        const count = g.attributes.position.count;
+        g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(count * 2), 2));
+      }
+      normalized.push(g);
+    }
+    const merged = mergeGeometries(normalized, false);
+    for (const g of normalized) g.dispose();
+    if (!merged) continue;
+    merged.computeBoundingSphere();
+    const batch = new THREE.Mesh(merged, bucket.material);
+    batch.castShadow = bucket.castShadow;
+    batch.receiveShadow = bucket.receiveShadow;
+    batch.name = 'vehicle_static_batch';
+    batch.matrixAutoUpdate = false;
+    for (const source of bucket.sources) source.removeFromParent();
+    group.add(batch);
+  }
+}
 
 export interface TrafficVehicle {
   id: string;
@@ -193,6 +275,7 @@ export interface LivingWorld {
     onVehicleExplode?: (x: number, y: number, z: number, colorHex: number) => void,
     frustum?: THREE.Frustum | null,
     renderDistance?: number,
+    occlusion?: ((x: number, y: number, z: number, radius: number) => boolean) | null,
   ) => void;
   dispose: () => void;
 }
@@ -614,6 +697,15 @@ function buildSculptedVehicleMesh(
   shadow.rotation.x = -Math.PI / 2;
   shadow.position.y = 0.03;
   group.add(shadow);
+
+  // Merge all rigid opaque parts of this vehicle by material (paint, trim,
+  // seats, occupants, lights...) into one draw call each. Wheels (animated),
+  // fire emitters and siren bars stay separate dynamic objects.
+  {
+    const excluded = new Set<THREE.Object3D>([fireGroup, ...wheels]);
+    if (sirenBar) excluded.add(sirenBar);
+    batchVehicleStaticParts(group, excluded);
+  }
 
   return { group, wheels, sirenBar, fireGroup };
 }
@@ -2164,6 +2256,7 @@ export function createLivingWorld(
     onVehicleExplode,
     frustum,
     renderDistance,
+    occlusion,
   ) => {
     // Drain any chain-reaction vehicle explosion callbacks
     while (pendingExplosions.length > 0) {
@@ -2201,12 +2294,14 @@ export function createLivingWorld(
       const dxV = playerX - v.x;
       const dzV = playerZ - v.z;
       const distVSq = dxV * dxV + dzV * dzV;
+      const vehRadius = v.kind === 'bus' ? 5.6 : 3.5;
       const inFrustum =
         v.hijacked ||
         !frustum ||
-        frustum.intersectsSphere(_lwCullSphere.set(_lwCullCenter.set(v.x, v.y + 1.0, v.z), v.kind === 'bus' ? 5.6 : 3.5));
-      const isHd = (v.hijacked || v.burning || v.isInterceptor || distVSq < VEH_HD_SQ) && inFrustum;
-      const isLod = !isHd && inFrustum && distVSq < VEH_LOD_SQ;
+        frustum.intersectsSphere(_lwCullSphere.set(_lwCullCenter.set(v.x, v.y + 1.0, v.z), vehRadius));
+      const vehOccluded = !v.hijacked && !!occlusion && occlusion(v.x, v.y + 1.0, v.z, vehRadius);
+      const isHd = (v.hijacked || v.burning || v.isInterceptor || distVSq < VEH_HD_SQ) && inFrustum && !vehOccluded;
+      const isLod = !isHd && inFrustum && !vehOccluded && distVSq < VEH_LOD_SQ;
       setCulledGroupVisible(v.group, isHd || v.hijacked);
 
       // GTA Vice City 4-Second Burning Fuse Countdown!
@@ -2531,7 +2626,8 @@ export function createLivingWorld(
 
       const hDistSq = (h.x - playerX) * (h.x - playerX) + (h.z - playerZ) * (h.z - playerZ);
       const heliInFrustum = !frustum || frustum.intersectsSphere(_lwCullSphere.set(_lwCullCenter.set(h.x, h.y + 1.0, h.z), 7.0));
-      setCulledGroupVisible(h.group, h.hijacked || (hDistSq < heliMaxDistSq && heliInFrustum));
+      const heliOccluded = !h.hijacked && !!occlusion && occlusion(h.x, h.y + 1.0, h.z, 7.0);
+      setCulledGroupVisible(h.group, h.hijacked || (hDistSq < heliMaxDistSq && heliInFrustum && !heliOccluded));
       if (h.group.visible && !h.submerged && (h.hijacked || hDistSq < 190 * 190)) {
         h.mainRotor.rotation.y += dt * 26;
         h.tailRotor.rotation.x += dt * 32;
@@ -2620,6 +2716,7 @@ export function createLivingWorld(
       }
       const pedInFrustum =
         !frustum || frustum.intersectsSphere(_lwCullSphere.set(_lwCullCenter.set(p.x, p.y + 1.0, p.z), 1.8));
+      const pedOccluded = !!(occlusion && occlusion(p.x, p.y + 1.0, p.z, 1.8));
       if (pDistSq > PED_HD_SQ) {
         // Mid-distance Instanced LOD silhouette: 2 draw calls total, Sodium frustum-culled
         p.group.visible = false;
@@ -2627,7 +2724,7 @@ export function createLivingWorld(
           p.deadTimer = Math.max(0, p.deadTimer - dt);
           pedLodBodyInst.setMatrixAt(pi, zeroMat);
           pedLodHeadInst.setMatrixAt(pi, zeroMat);
-        } else if (!pedInFrustum) {
+        } else if (!pedInFrustum || pedOccluded) {
           pedLodBodyInst.setMatrixAt(pi, zeroMat);
           pedLodHeadInst.setMatrixAt(pi, zeroMat);
         } else if ((pi & 1) === (livingWorldFrameTick & 1)) {
@@ -2660,7 +2757,7 @@ export function createLivingWorld(
 
       pedLodBodyInst.setMatrixAt(pi, zeroMat);
       pedLodHeadInst.setMatrixAt(pi, zeroMat);
-      setCulledGroupVisible(p.group, pedInFrustum);
+      setCulledGroupVisible(p.group, pedInFrustum && !pedOccluded);
       const surf = getRoadSurface(p.x, p.z);
       const floorY = surf.onLand ? surf.y : 0;
 

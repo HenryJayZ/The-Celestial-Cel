@@ -6398,6 +6398,7 @@ export function createGameEngine(
         player.x,
         player.z,
         frameFrustum,
+        camera,
       );
       living.setEarthOnlyMode(true);
       living.update(
@@ -6427,6 +6428,7 @@ export function createGameEngine(
         },
         frameFrustum,
         save.graphics.renderDistance,
+        city.isSphereOccluded,
       );
       miniTasks.update(
         dt,
@@ -7935,7 +7937,7 @@ export function createGameEngine(
         emitHud();
       }
     } else if (phase === 'title') {
-      city.update(dt, elapsed, () => {}, player.x, player.z, frameFrustum);
+      city.update(dt, elapsed, () => {}, player.x, player.z, frameFrustum, camera);
       living.setEarthOnlyMode(true);
       living.update(
         dt,

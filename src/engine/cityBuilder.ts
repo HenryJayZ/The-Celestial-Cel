@@ -12,6 +12,7 @@ import {
 import { CityTextures } from './textures';
 import { buildOldTownDistrict } from './oldTownDistrict';
 import { createCityChunker } from './cityChunker';
+import { createOcclusionField, type OcclusionField } from './occlusionCuller';
 import { patchMaterialWithCraterClip } from './craterSystem';
 
 function mergeStaticGeometries(parts: THREE.BufferGeometry[]): THREE.BufferGeometry | null {
@@ -263,6 +264,8 @@ export interface CityWorld {
   setTextureRenderDistance: (dist: number) => void;
   /** Restore an intact chunked building to destructible individual meshes. */
   activateBuildingDetail: (id: string) => void;
+  /** True when the last HZB frame occludes a sphere at this world position. */
+  isSphereOccluded: (x: number, y: number, z: number, radius: number) => boolean;
   damageBuilding: (
     id: string,
     amount: number,
@@ -277,6 +280,7 @@ export interface CityWorld {
     focusX?: number,
     focusZ?: number,
     frustum?: THREE.Frustum | null,
+    camera?: THREE.PerspectiveCamera | null,
   ) => void;
   dispose: () => void;
 }
@@ -3719,17 +3723,18 @@ export function buildCityWorld(
     roughness: 0.58,
     metalness: 0.38,
   });
-  const containerInst = new THREE.InstancedMesh(containerGeo, containerInstMat, containerCoords.length);
-  containerInst.receiveShadow = true;
   const cColor = new THREE.Color();
+  const containerGroups = new Map<string, Array<{ cx: number; cz: number; cy: number; i: number }>>();
   containerCoords.forEach(([cx, cz, cy], i) => {
-    dummy.position.set(cx, cy + 2.1, cz);
-    dummy.rotation.set(0, 0, 0);
-    dummy.scale.set(1, 1, 1);
-    dummy.updateMatrix();
-    containerInst.setMatrixAt(i, dummy.matrix);
-    cColor.setHex(containerColors[i % containerColors.length]);
-    containerInst.setColorAt(i, cColor);
+    // Split the yard into spatial instanced batches: a visible container must
+    // never force the whole port's containers into the draw list.
+    const key = `${Math.floor(cx / 64)},${Math.floor(cz / 64)}`;
+    let bucket = containerGroups.get(key);
+    if (!bucket) {
+      bucket = [];
+      containerGroups.set(key, bucket);
+    }
+    bucket.push({ cx, cz, cy, i });
     grid.insert({
       id: `container_${i}`,
       minX: cx - 5.5,
@@ -3741,21 +3746,43 @@ export function buildCityWorld(
       tag: 'prop',
     });
   });
-  if (containerInst.instanceColor) containerInst.instanceColor.needsUpdate = true;
-  root.add(containerInst);
+  let instanceCursor = 0;
+  for (const bucket of containerGroups.values()) {
+    const containerInst = new THREE.InstancedMesh(containerGeo, containerInstMat, bucket.length);
+    containerInst.receiveShadow = true;
+    bucket.forEach(({ cx, cz, cy, i }, j) => {
+      dummy.position.set(cx, cy + 2.1, cz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      containerInst.setMatrixAt(j, dummy.matrix);
+      cColor.setHex(containerColors[i % containerColors.length]);
+      containerInst.setColorAt(j, cColor);
+    });
+    if (containerInst.instanceColor) containerInst.instanceColor.needsUpdate = true;
+    containerInst.computeBoundingSphere();
+    root.add(containerInst);
+    instanceCursor += bucket.length;
+  }
+  void instanceCursor;
 
+  // Both cranes merged into one static draw call (was 6 meshes).
   const craneMat = new THREE.MeshStandardMaterial({ color: 0xe39e25, roughness: 0.45, metalness: 0.55 });
+  const craneParts: THREE.BufferGeometry[] = [];
   for (const cx of [-165, 165]) {
-    const crane = new THREE.Group();
-    crane.position.set(cx, 0, 565);
-    const leg1 = new THREE.Mesh(new THREE.BoxGeometry(2.2, 38, 2.2), craneMat);
-    leg1.position.set(-6, 19, 0);
-    const leg2 = new THREE.Mesh(new THREE.BoxGeometry(2.2, 38, 2.2), craneMat);
-    leg2.position.set(6, 19, 0);
-    const boom = new THREE.Mesh(new THREE.BoxGeometry(36, 2.4, 3.2), craneMat);
-    boom.position.set(0, 38, 0);
-    crane.add(leg1, leg2, boom);
-    root.add(crane);
+    const legA = new THREE.BoxGeometry(2.2, 38, 2.2);
+    legA.translate(cx - 6, 19, 565);
+    const legB = new THREE.BoxGeometry(2.2, 38, 2.2);
+    legB.translate(cx + 6, 19, 565);
+    const boom = new THREE.BoxGeometry(36, 2.4, 3.2);
+    boom.translate(cx, 38, 565);
+    craneParts.push(legA, legB, boom);
+  }
+  const mergedCranes = mergeStaticGeometries(craneParts);
+  if (mergedCranes) {
+    const craneMesh = new THREE.Mesh(mergedCranes, craneMat);
+    craneMesh.matrixAutoUpdate = false;
+    root.add(craneMesh);
   }
 
   // =========================================================================
@@ -3778,22 +3805,31 @@ export function buildCityWorld(
     fog: false,
   });
   const ringGeo = new THREE.TorusGeometry(4.8, 0.14, 6, 20);
+  const tunnelRingMatrices: THREE.Matrix4[] = [];
+  const ringDummy = new THREE.Object3D();
 
   for (const [start, end] of tunnelSpecs) {
     const dir = new THREE.Vector3().subVectors(end, start);
     const length = dir.length();
     dir.normalize();
-    const tGroup = new THREE.Group();
     const ringCount = Math.max(4, Math.floor(length / 44));
     for (let r = 0; r <= ringCount; r++) {
-      const rm = new THREE.Mesh(ringGeo, tunnelRingMat);
-      rm.position.copy(start).addScaledVector(dir, (r / ringCount) * length);
-      rm.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
-      tGroup.add(rm);
+      ringDummy.position.copy(start).addScaledVector(dir, (r / ringCount) * length);
+      ringDummy.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
+      ringDummy.scale.set(1, 1, 1);
+      ringDummy.updateMatrix();
+      tunnelRingMatrices.push(ringDummy.matrix.clone());
     }
-    root.add(tGroup);
-    windTunnels.push({ start, end, dir, length, radius: 6.2, mesh: tGroup });
+    windTunnels.push({ start, end, dir, length, radius: 6.2, mesh: root });
   }
+  // All wind-tunnel rings share one material + geometry: 1 draw call total
+  // instead of ~40 individual ring meshes.
+  const allRings = new THREE.InstancedMesh(ringGeo, tunnelRingMat, tunnelRingMatrices.length);
+  tunnelRingMatrices.forEach((m, i) => allRings.setMatrixAt(i, m));
+  allRings.instanceMatrix.needsUpdate = true;
+  allRings.frustumCulled = false;
+  for (const wt of windTunnels) wt.mesh = allRings;
+  root.add(allRings);
 
   // =========================================================================
   // 9. LUSH MULTI-CLUSTER ORGANIC TREES (NO LOLLIPOP BALLS!), CURBS & BILLBOARDS
@@ -4222,6 +4258,22 @@ export function buildCityWorld(
   const chunker = createCityChunker(root, buildings, () => {
     slodDirty = true;
   });
+  // Merge every safe static prop globally by material (traffic signals, shelter
+  // roofs, billboards, hydrants, oldtown decor, ...). Buildings are owned by the
+  // chunker, destructibles/deformables/dynamic subtrees are explicitly excluded.
+  {
+    const excluded = new Set<THREE.Object3D>();
+    for (let i = 0; i < buildings.length; i++) {
+      excluded.add(buildings[i].group);
+      excluded.add(buildings[i].rubbleGroup);
+    }
+    for (let i = 0; i < destructibles.length; i++) excluded.add(destructibles[i].mesh);
+    for (let i = 0; i < deformableMeshes.length; i++) excluded.add(deformableMeshes[i].mesh);
+    batchStaticMeshes(root, excluded);
+  }
+  const occlusionField = createOcclusionField();
+  let occlusionReady = false;
+  let lastOcclusionElapsed = -1;
 
   // =========================================================================
   // 11. ROCKSTAR RAGE GPU-INSTANCED SLOD SKYLINE STREAMING ENGINE
@@ -4471,14 +4523,22 @@ export function buildCityWorld(
   });
   const instanceCullSphere = new THREE.Sphere();
   const instanceCullCenter = new THREE.Vector3();
-  const updateStaticInstanceCulling = (frustum?: THREE.Frustum | null) => {
+  const updateStaticInstanceCulling = (
+    frustum?: THREE.Frustum | null,
+    occlusion?: OcclusionField | null,
+  ) => {
     for (const entry of staticInstanceCulls) {
       let visibleCount = 0;
       // Pass 1 only records indices. Do not compact/upload buffers until we
       // know the visible set actually changed (usually it does not).
       for (let i = 0; i < entry.count; i++) {
-        instanceCullCenter.set(entry.centers[i * 3], entry.centers[i * 3 + 1], entry.centers[i * 3 + 2]);
-        if (frustum && !frustum.intersectsSphere(instanceCullSphere.set(instanceCullCenter, entry.radii[i]))) continue;
+        const cx = entry.centers[i * 3];
+        const cy = entry.centers[i * 3 + 1];
+        const cz = entry.centers[i * 3 + 2];
+        const r = entry.radii[i];
+        instanceCullCenter.set(cx, cy, cz);
+        if (frustum && !frustum.intersectsSphere(instanceCullSphere.set(instanceCullCenter, r))) continue;
+        if (occlusion && occlusion.isSphereOccluded(cx, cy, cz, r)) continue;
         entry.visibleIndices[visibleCount++] = i;
       }
       entry.mesh.count = visibleCount;
@@ -4689,12 +4749,34 @@ export function buildCityWorld(
     focusX?: number,
     focusZ?: number,
     frustum?: THREE.Frustum | null,
+    camera?: THREE.PerspectiveCamera | null,
   ) => {
+    // Build a tiny screen-space occluder depth buffer at ~30Hz. Every large
+    // intact building is an occluder; chunks + static instances hidden fully
+    // behind them are skipped before Three even sees them.
+    if (camera && elapsed - lastOcclusionElapsed >= 1 / 30) {
+      lastOcclusionElapsed = elapsed;
+      occlusionField.begin(camera);
+      for (let i = 0; i < buildings.length; i++) {
+        const b = buildings[i];
+        if (b.collapsed) continue;
+        const by = b.baseY ?? 0;
+        occlusionField.addBox(
+          b.x - b.w * 0.5, by, b.z - b.d * 0.5,
+          b.x + b.w * 0.5, by + b.h, b.z + b.d * 0.5,
+        );
+      }
+      occlusionField.end();
+      occlusionReady = true;
+    }
+    if (camera) {
+      chunker.updateVisibility(frustum, occlusionReady ? occlusionField : null);
+    }
     // Static prop culling does not need 60/120Hz precision. 24Hz is smooth at
     // the screen edge and cuts thousands of sphere tests + buffer uploads.
     if (elapsed - lastStaticCullElapsed >= 1 / 24) {
       lastStaticCullElapsed = elapsed;
-      updateStaticInstanceCulling(frustum);
+      updateStaticInstanceCulling(frustum, occlusionReady ? occlusionField : null);
     }
     tunnelRingMat.opacity = 0.24 + Math.sin(elapsed * 3.2) * 0.12;
 
@@ -4815,6 +4897,8 @@ export function buildCityWorld(
     debugDeformableMeshes: deformableMeshes.map((d) => d.mesh),
     setTextureRenderDistance,
     activateBuildingDetail: chunker.activateBuildingDetail,
+    isSphereOccluded: (x, y, z, radius) =>
+      occlusionReady && occlusionField.isSphereOccluded(x, y, z, radius),
     damageBuilding,
     update,
     dispose: () => {

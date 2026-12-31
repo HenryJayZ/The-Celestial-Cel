@@ -149,5 +149,5 @@ Every release ships the same offline-ready game for:
 ---
 
 <div align="center">
-  <sub>Made for fun with AI · The Celestial Cel · v2612.23.1</sub>
+  <sub>Made for fun with AI · The Celestial Cel · v2612.31.1</sub>
 </div>

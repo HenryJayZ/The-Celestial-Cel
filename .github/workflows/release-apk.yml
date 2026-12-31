@@ -38,5 +38,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: TheCelestialCel-APK-${{ github.ref_name }}
-          path: apk/TheCelestialCel-2612.23.1.apk
+          path: apk/TheCelestialCel-2612.31.1.apk
           retention-days: 90
